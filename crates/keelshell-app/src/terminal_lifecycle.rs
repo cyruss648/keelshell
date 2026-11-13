@@ -111,6 +111,11 @@ impl TerminalView {
         }
         true
     }
+
+    #[cfg(test)]
+    pub(crate) fn poll_lifecycle_for_test(&mut self) -> bool {
+        self.poll_lifecycle()
+    }
 }
 fn end_message(reason: &ShellEnd) -> Message {
     match reason {
