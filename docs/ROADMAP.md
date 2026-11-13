@@ -9,17 +9,19 @@
 状态文本；关闭按钮增加双语 tooltip。状态点只消费 `Palette` 的语义 token，三套
 主题共用同一会话视图，不改变会话实体、草稿、焦点和关闭路由。
 
-`session_tabs` 定向回归为 `7 passed / 0 failed / 1123 filtered out`，
-`workbench_layout` 为 `10 passed / 0 failed / 1120 filtered out`，focused app
-Clippy 通过；完整 `python3 scripts/check.py` 退出 `0`，当前 app 测试清单为
-`1130` 项，普通测试全部通过，2 项 ignored，workspace 测试、14 项 doctest、
-依赖策略和三组 AI controller 通过。设计与证据见
+实现修订已固定在
+`e3b9060d7b7733e0aaea121728f3fa21b7f5186b`。上一轮独立复核发现的状态测试和
+交接状态两个 P2 已完成修订：新的生命周期回归覆盖真实 source、producer 关闭后的
+fail-safe、`muted/success/warning` 语义颜色、双语状态 description 和关闭动作的
+双语 tooltip 语义。当前定向回归为 `session_tabs` `8 passed / 0 failed / 1123
+filtered out`、`workbench_layout` `10 passed / 0 failed / 1121 filtered out`，
+focused app Clippy 通过。设计与证据见
 [ADR 0126](adr/0126-session-tab-status-affordance.md) 和
 [测试记录](testing/records/2026-11-13-session-tab-status-affordance.md)。
 
-本片仍需新的精确源码提交、独立严格只读复核和原生 macOS 窗口观察；Windows/Linux
-原生窗口、IME、VoiceOver/NVDA、真实 SSH/Podman、像素对比度、安装包和签名继续保持
-未验收边界。
+新的 exact SHA 独立复核、完整 `python3 scripts/check.py` 和原生 macOS 窗口观察
+仍待执行；Windows/Linux 原生窗口、IME、VoiceOver/NVDA、真实 SSH/Podman、像素
+对比度、安装包和签名继续保持未验收边界。
 
 ## 2026-11-13 响应式工作区视觉切片
 

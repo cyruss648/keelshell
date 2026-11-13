@@ -15,17 +15,20 @@
 - 既有标签身份、焦点、关闭事件、SSH 草稿和传输边界保持不变；
 - 视图只消费 `Palette` 语义 token，不按 Frost、Graphite 或 Lavender 分支。
 
-定向结果为：`session_tabs` `7 passed / 0 failed / 1123 filtered out`，
-`workbench_layout` `10 passed / 0 failed / 1120 filtered out`，app 严格 Clippy
-通过。随后完整 `python3 scripts/check.py` 退出 `0`，当前 app 测试清单为
-`1130` 项，普通测试全部通过，2 项 ignored；workspace 测试、14 项 doctest、
-依赖策略和 readiness/observer/small-stack AI controller 通过。
+实现修订已固定在
+`e3b9060d7b7733e0aaea121728f3fa21b7f5186b`，基于上一提交
+`8c35da215a5a9af8d1fa93be74c57b33b6f9be30`。上一轮独立严格只读复核发现的两个
+P2 已在本片修订中关闭：状态投影抽成共享的 `SessionTabStatus`，回归现在驱动真实
+lifecycle source 覆盖 `Starting → Ready/Ended` 和 producer 关闭后的 fail-safe，
+并核对三种 registry 语义颜色、双语状态 description 和关闭动作的双语 tooltip
+语义。当前定向结果为：`session_tabs` `8 passed / 0 failed / 1123 filtered out`、
+`workbench_layout` `10 passed / 0 failed / 1121 filtered out`，严格 app Clippy
+通过。新的独立复核、完整工程门禁和绑定本片修订的 macOS 包仍需继续执行。
 
 设计和测试证据见 [ADR 0126](adr/0126-session-tab-status-affordance.md) 与
 [测试记录](testing/records/2026-11-13-session-tab-status-affordance.md)。
-本片源码尚未固定最终提交 SHA，下一步是提交后以 exact SHA 进行新的独立严格只读
-复核，再重新生成绑定该 SHA 的 macOS 包。当前 CUA 仍报告 macOS 锁定，真实窗口
-观察需用户手动解锁后继续。
+原生窗口观察仍使用隔离 staging 和数据目录；Windows/Linux 原生窗口、IME、
+VoiceOver/NVDA、真实 SSH/Podman、像素对比度、安装包和签名继续保持未验收边界。
 
 ## 2026-11-13 当前片：响应式工作区层级
 

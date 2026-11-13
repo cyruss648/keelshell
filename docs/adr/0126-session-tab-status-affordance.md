@@ -1,7 +1,7 @@
 # ADR 0126：SSH 会话标签状态提示
 
 - 日期：2026-11-13
-- 状态：已实现；focused 与完整工程门禁通过；原生桌面验收仍待完成
+- 状态：已实现；focused 修订门禁通过；新的完整门禁、独立复核和原生桌面验收仍待完成
 - 范围：工作区会话标签、状态语义、关闭操作提示
 - 关联：[原生工作区](../product/NATIVE_WORKBENCH.md)、[测试记录](../testing/records/2026-11-13-session-tab-status-affordance.md)
 
@@ -26,14 +26,17 @@
 
 ## 验证
 
-- `session_tabs`：`7 passed / 0 failed / 1123 filtered out`；
-- `workbench_layout`：`10 passed / 0 failed / 1120 filtered out`；
+- 实现修订 SHA：
+  `e3b9060d7b7733e0aaea121728f3fa21b7f5186b`；
+- `session_tabs`：`8 passed / 0 failed / 1123 filtered out`；
+- `workbench_layout`：`10 passed / 0 failed / 1121 filtered out`；
 - app 严格 Clippy：通过；
-- `python3 scripts/check.py`：退出 `0`，包含 `1130` 项 app 测试清单、14 项
-  doctest、workspace Clippy、依赖策略和 readiness/observer/small-stack AI controller。
+- 上一提交 `8c35da2` 的独立复核指出的状态测试覆盖和交接状态两个 P2 已在本片
+  修订中关闭；新的 exact SHA 独立复核与 `python3 scripts/check.py` 仍需执行。
 
 ## 边界
 
-这些结果证明真实 GPUI 渲染树、状态语义和事件路由。macOS/Windows/Linux 原生
+这些结果证明真实 GPUI 渲染树、状态语义、生命周期 fail-safe 投影和事件路由。
+macOS/Windows/Linux 原生
 窗口、VoiceOver/NVDA、IME、像素对比度、真实 SSH 长流程、安装包和签名仍需单独
 验收；headless 测试不代签这些边界。
