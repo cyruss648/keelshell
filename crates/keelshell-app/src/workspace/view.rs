@@ -547,6 +547,22 @@ impl Workspace {
         }
         for (index, terminal) in self.tabs.iter().enumerate() {
             let terminal_id = terminal.entity_id();
+            let terminal_view = terminal.read(cx);
+            let ended = terminal_view.end_reason().is_some();
+            let connected = terminal_view.is_open();
+            let status_description = format!(
+                "{}: {}",
+                t(cx, "状态", "Status"),
+                terminal_view.status.render(cx)
+            );
+            let status_color = if ended {
+                visual.muted
+            } else if connected {
+                visual.success
+            } else {
+                visual.warning
+            };
+            let session_title = self.session_title(terminal_id, cx);
             tabs = tabs.child(
                 div()
                     .id(("session-tab", index))
@@ -563,8 +579,9 @@ impl Workspace {
                     .aria_label(format!(
                         "{}: {}",
                         t(cx, "SSH 会话", "SSH session"),
-                        self.session_title(terminal_id, cx)
+                        session_title
                     ))
+                    .aria_description(status_description)
                     .bg(rgb(if self.active == index {
                         visual.surface_active
                     } else {
@@ -592,6 +609,16 @@ impl Workspace {
                     }))
                     .child(
                         div()
+                            .id(("session-status-dot", index))
+                            .test_support()
+                            .w(px(7.))
+                            .h(px(7.))
+                            .flex_shrink_0()
+                            .rounded_full()
+                            .bg(rgb(status_color)),
+                    )
+                    .child(
+                        div()
                             .id(("session-tab-title", index))
                             .test_support()
                             .flex_1()
@@ -606,7 +633,7 @@ impl Workspace {
                                     } else {
                                         FontWeight::NORMAL
                                     })
-                                    .child(self.session_title(terminal_id, cx)),
+                                    .child(session_title.clone()),
                             )
                             .when_some(self.restored_status(terminal_id, cx), |title, status| {
                                 title.child(
@@ -636,8 +663,9 @@ impl Workspace {
                             .accessibility_label(format!(
                                 "{}: {}",
                                 t(cx, "关闭 SSH 会话", "Close SSH session"),
-                                self.session_title(terminal_id, cx),
+                                session_title,
                             ))
+                            .localized_tooltip("关闭 SSH 会话", "Close SSH session")
                             .on_click(cx.listener(move |view, _, window, cx| {
                                 cx.stop_propagation();
                                 view.close_session_tab(terminal_id, window, cx);

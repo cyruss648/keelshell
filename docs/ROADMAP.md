@@ -3,6 +3,24 @@
 完整产品目标保持进行中。精确SHA、执行会话和Cargo归属从[当前交接](HANDOFF.md)接续；
 [历史路线](history/2026-11-06-roadmap-before-editor-traceroute.md)保留上轮冻结状态。
 
+## 2026-11-13 SSH 会话标签状态提示
+
+会话标签现在以小型状态点表达当前终端生命周期，并通过双语 AX description 公开
+状态文本；关闭按钮增加双语 tooltip。状态点只消费 `Palette` 的语义 token，三套
+主题共用同一会话视图，不改变会话实体、草稿、焦点和关闭路由。
+
+`session_tabs` 定向回归为 `7 passed / 0 failed / 1123 filtered out`，
+`workbench_layout` 为 `10 passed / 0 failed / 1120 filtered out`，focused app
+Clippy 通过；完整 `python3 scripts/check.py` 退出 `0`，当前 app 测试清单为
+`1130` 项，普通测试全部通过，2 项 ignored，workspace 测试、14 项 doctest、
+依赖策略和三组 AI controller 通过。设计与证据见
+[ADR 0126](adr/0126-session-tab-status-affordance.md) 和
+[测试记录](testing/records/2026-11-13-session-tab-status-affordance.md)。
+
+本片仍需新的精确源码提交、独立严格只读复核和原生 macOS 窗口观察；Windows/Linux
+原生窗口、IME、VoiceOver/NVDA、真实 SSH/Podman、像素对比度、安装包和签名继续保持
+未验收边界。
+
 ## 2026-11-13 响应式工作区视觉切片
 
 KeelShell 工作区已收紧窄窗口的工作台层级。900×580 下，AI、新建工作区窗口、

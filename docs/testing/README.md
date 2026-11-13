@@ -10,6 +10,8 @@
 
 | 日期（Asia/Shanghai） | 记录与范围 |
 | --- | --- |
+| 2026-11-13 | [SSH 会话标签状态提示](records/2026-11-13-session-tab-status-affordance.md)：状态点、双语状态 description、关闭 tooltip，focused 与完整工程门禁通过，原生桌面仍待验收。 |
+| 2026-11-13 | [响应式工作区视觉切片](records/2026-11-13-responsive-workbench-polish.md)：窄窗口工作台层级、AI/连接/监控布局和辅助技术语义，focused 与完整工程门禁通过，原生桌面仍待验收。 |
 | 2026-11-08 | [工作区窗口切换器](records/2026-11-08-workspace-window-switcher.md)：窗口摘要、真实原生窗口激活、稳定序号，以及 modal/Dialog、focus trap、Escape 和焦点恢复；作者完整工程门禁与独立复核通过，原生多窗口仍待收口。 |
 | 2026-11-06 | [文本与路由诊断组合](records/2026-11-06-editor-traceroute-integration.md)：543输入/21源码路径，2355 ordinary/23 ignored、14 rustdoc、Python131/1 skip通过；combined-r3/r4限定批准源码和新包。 |
 | 2026-11-06 | [文本与路径探测原生](records/2026-11-06-editor-traceroute-native.md)：38组macOS AX/JPEG，BOM/CRLF取消与保存、SSH UDP双栈一跳获native-r1限定批准；inline动作P2与合并验收开放，完整native HOLD。 |

@@ -5,6 +5,28 @@
 原始回执 UTC 保持。上一阶段完整过程保存在
 [原生收口前交接](history/2026-11-06-handoff-before-editor-native-closeout.md)。
 
+## 2026-11-13 当前片：SSH 会话标签状态提示
+
+当前工作树在响应式工作区提交之后增加了会话标签视觉和辅助技术切片：
+
+- 每个标签显示由终端生命周期计算的状态点；
+- 标签 `aria_description` 复用当前双语终端状态；
+- 关闭按钮增加双语 tooltip；
+- 既有标签身份、焦点、关闭事件、SSH 草稿和传输边界保持不变；
+- 视图只消费 `Palette` 语义 token，不按 Frost、Graphite 或 Lavender 分支。
+
+定向结果为：`session_tabs` `7 passed / 0 failed / 1123 filtered out`，
+`workbench_layout` `10 passed / 0 failed / 1120 filtered out`，app 严格 Clippy
+通过。随后完整 `python3 scripts/check.py` 退出 `0`，当前 app 测试清单为
+`1130` 项，普通测试全部通过，2 项 ignored；workspace 测试、14 项 doctest、
+依赖策略和 readiness/observer/small-stack AI controller 通过。
+
+设计和测试证据见 [ADR 0126](adr/0126-session-tab-status-affordance.md) 与
+[测试记录](testing/records/2026-11-13-session-tab-status-affordance.md)。
+本片源码尚未固定最终提交 SHA，下一步是提交后以 exact SHA 进行新的独立严格只读
+复核，再重新生成绑定该 SHA 的 macOS 包。当前 CUA 仍报告 macOS 锁定，真实窗口
+观察需用户手动解锁后继续。
+
 ## 2026-11-13 当前片：响应式工作区层级
 
 本片最终源码提交为
