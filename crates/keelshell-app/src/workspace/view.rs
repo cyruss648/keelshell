@@ -7,6 +7,37 @@ use gpui_kit::{
     component::{Icon, Selectable},
 };
 
+/// The semantic state projected into one session tab.
+///
+/// Keeping the projection beside the renderer makes the visual dot, AX
+/// description and tests consume the same terminal lifecycle facts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SessionTabStatus {
+    Ended,
+    Connected,
+    Pending,
+}
+
+impl SessionTabStatus {
+    pub(crate) fn from_terminal(terminal: &TerminalView) -> Self {
+        if terminal.end_reason().is_some() {
+            Self::Ended
+        } else if terminal.is_open() {
+            Self::Connected
+        } else {
+            Self::Pending
+        }
+    }
+
+    pub(crate) fn color(self, palette: crate::design::Palette) -> u32 {
+        match self {
+            Self::Ended => palette.muted,
+            Self::Connected => palette.success,
+            Self::Pending => palette.warning,
+        }
+    }
+}
+
 impl Workspace {
     fn responsive_assistant_width(viewport_width: Pixels) -> Pixels {
         // Keep a narrow empty workspace usable when the assistant is open:
@@ -618,20 +649,13 @@ impl Workspace {
             let active = self.active == index;
             let offline = terminal.read(cx).end_reason().is_some();
             let terminal_view = terminal.read(cx);
-            let ended = terminal_view.end_reason().is_some();
-            let connected = terminal_view.is_open();
+            let tab_status = SessionTabStatus::from_terminal(terminal_view);
             let status_description = format!(
                 "{}: {}",
                 t(cx, "状态", "Status"),
                 terminal_view.status.render(cx)
             );
-            let status_color = if ended {
-                visual.muted
-            } else if connected {
-                visual.success
-            } else {
-                visual.warning
-            };
+            let status_color = tab_status.color(visual);
             let session_title = self.session_title(terminal_id, cx);
             tabs = tabs.child(
                 div()

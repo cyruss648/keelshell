@@ -61,6 +61,8 @@ mod tunnel_rule_tests;
 mod updates;
 mod vault;
 mod view;
+#[cfg(test)]
+pub(crate) use view::SessionTabStatus;
 mod window_configuration;
 pub(crate) mod window_lifecycle;
 

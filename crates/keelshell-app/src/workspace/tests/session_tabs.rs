@@ -1,7 +1,10 @@
 //! Actual GPUI bounds and pointer routing; these are not native desktop screenshots.
 use super::*;
 use crate::workspace::CloseTab;
+use crate::{terminal::TransportState, workspace::SessionTabStatus};
 use gpui_kit::{MouseButton, Window};
+use keelshell_session::ShellEnd;
+use tokio::sync::watch;
 
 fn render_and_reveal(window: &mut Window, cx: &mut gpui_kit::App) {
     window.render_frame(cx);
@@ -258,30 +261,175 @@ fn keyboard_session_navigation_keeps_the_active_target_and_exposes_count(cx: &mu
 }
 
 #[gpui_kit::test]
-fn session_tabs_expose_status_dots_and_bilingual_status_descriptions(cx: &mut TestAppContext) {
+fn session_tabs_project_lifecycle_statuses_bilingually_and_use_registry_colors(
+    cx: &mut TestAppContext,
+) {
     let fixture = mount_sized(cx, Vec::new(), 900., 580.);
-    let panes = attach_remote_panes(&fixture, cx);
-    cx.update_window(fixture.window, |_, window, cx| {
+    let mut panes = attach_remote_panes(&fixture, cx);
+    panes.extend(attach_remote_panes(&fixture, cx));
+    let panes = &panes[..3];
+    let (closed_sender, closed_source) = watch::channel(TransportState::Starting);
+    let (ready_sender, ready_source) = watch::channel(TransportState::Starting);
+    let (ended_sender, ended_source) = watch::channel(TransportState::Starting);
+    for (pane, source) in [
+        (&panes[0].terminal, closed_source),
+        (&panes[1].terminal, ready_source),
+        (&panes[2].terminal, ended_source),
+    ] {
+        pane.update(cx, |terminal, _| terminal.attach_lifecycle(source));
+    }
+    cx.update(|cx| {
+        for pane in panes {
+            assert!(pane.terminal.read(cx).subscribe_lifecycle().is_some());
+        }
         i18n::set_language(Language::En, cx);
+    });
+    cx.update_window(fixture.window, |_, _, cx| {
         fixture.workspace.update(cx, |workspace, cx| {
+            workspace.tabs = panes.iter().map(|pane| pane.terminal.clone()).collect();
             workspace.active = 1;
             cx.notify();
         });
+    })
+    .checked("mount lifecycle-backed session tabs");
+
+    cx.update_window(fixture.window, |_, window, cx| {
+        let visual = crate::design::palette(cx);
+        for pane in panes {
+            pane.terminal.update(cx, |terminal, cx| {
+                terminal.poll_lifecycle_for_test();
+                cx.notify();
+            });
+        }
         render_and_reveal(window, cx);
-        for index in 0..panes.len() {
+        let starting = [
+            (
+                SessionTabStatus::Pending,
+                "Status: Starting…",
+                visual.warning,
+            ),
+            (
+                SessionTabStatus::Pending,
+                "Status: Starting…",
+                visual.warning,
+            ),
+            (
+                SessionTabStatus::Pending,
+                "Status: Starting…",
+                visual.warning,
+            ),
+        ];
+        for (index, (expected_state, expected_description, expected_color)) in
+            starting.into_iter().enumerate()
+        {
+            assert_eq!(
+                window.find(("session-tab", index)).description(),
+                Some(expected_description),
+                "starting description for tab {index}"
+            );
+            let terminal = panes[index].terminal.read(cx);
+            assert_eq!(
+                SessionTabStatus::from_terminal(terminal),
+                expected_state,
+                "starting lifecycle projection for tab {index}"
+            );
+            assert_eq!(
+                expected_state.color(visual),
+                expected_color,
+                "starting registry color mapping for tab {index}"
+            );
+        }
+        ready_sender.send_replace(TransportState::Ready);
+        ended_sender.send_replace(TransportState::Ended(ShellEnd::Exited { code: 0 }));
+        drop(closed_sender);
+        for pane in panes {
+            pane.terminal.update(cx, |terminal, cx| {
+                terminal.poll_lifecycle_for_test();
+                cx.notify();
+            });
+        }
+        render_and_reveal(window, cx);
+        let expected = [
+            (
+                SessionTabStatus::Ended,
+                "Status: SSH connection ended; cause unknown",
+                visual.muted,
+            ),
+            (
+                SessionTabStatus::Connected,
+                "Status: Connected",
+                visual.success,
+            ),
+            (SessionTabStatus::Ended, "Status: Exited (0)", visual.muted),
+        ];
+        for (index, (expected_state, expected_description, expected_color)) in
+            expected.into_iter().enumerate()
+        {
             let dot = window.find(("session-status-dot", index));
             assert!(dot.visible());
             assert!(dot.bounds().size.width >= px(6.));
             assert!(dot.bounds().size.height >= px(6.));
             let tab = window.find(("session-tab", index));
-            let description = tab
-                .description()
-                .checked_option("session status description");
-            assert!(description.contains("Status:"));
+            assert_eq!(
+                tab.description(),
+                Some(expected_description),
+                "English lifecycle description for tab {index}"
+            );
+            let terminal = panes[index].terminal.read(cx);
+            assert_eq!(
+                SessionTabStatus::from_terminal(terminal),
+                expected_state,
+                "lifecycle projection for tab {index}"
+            );
+            assert_eq!(
+                expected_state.color(visual),
+                expected_color,
+                "registry color mapping for tab {index}"
+            );
+        }
+        i18n::set_language(Language::ZhCn, cx);
+        render_and_reveal(window, cx);
+        let expected_zh = [
+            "状态: SSH 连接已结束，原因未知",
+            "状态: 已连接",
+            "状态: 会话已退出（0）",
+        ];
+        for (index, expected_description) in expected_zh.into_iter().enumerate() {
+            assert_eq!(
+                window.find(("session-tab", index)).description(),
+                Some(expected_description),
+                "Chinese lifecycle description for tab {index}"
+            );
         }
         assert_active_close_visible(&fixture, window, cx);
     })
-    .checked("expose session connection state without hiding the close control");
+    .checked("project lifecycle state into bilingual session tabs");
+    assert!(panes.iter().all(|pane| writes(pane).is_empty()));
+}
+
+#[gpui_kit::test]
+fn session_tab_close_action_exposes_bilingual_tooltip_semantics(cx: &mut TestAppContext) {
+    let fixture = mount_sized(cx, Vec::new(), 900., 580.);
+    let panes = attach_remote_panes(&fixture, cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        i18n::set_language(Language::En, cx);
+        render_and_reveal(window, cx);
+        assert!(
+            window
+                .find(("close-tab", 0_usize))
+                .label()
+                .is_some_and(|label| label.starts_with("Close SSH session:"))
+        );
+        i18n::set_language(Language::ZhCn, cx);
+        render_and_reveal(window, cx);
+        assert!(
+            window
+                .find(("close-tab", 0_usize))
+                .label()
+                .is_some_and(|label| label.starts_with("关闭 SSH 会话:"))
+        );
+    })
+    .checked("expose the session close tooltip in both languages");
     assert!(panes.iter().all(|pane| writes(pane).is_empty()));
 }
 
