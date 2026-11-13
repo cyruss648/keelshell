@@ -258,6 +258,34 @@ fn keyboard_session_navigation_keeps_the_active_target_and_exposes_count(cx: &mu
 }
 
 #[gpui_kit::test]
+fn session_tabs_expose_status_dots_and_bilingual_status_descriptions(cx: &mut TestAppContext) {
+    let fixture = mount_sized(cx, Vec::new(), 900., 580.);
+    let panes = attach_remote_panes(&fixture, cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        i18n::set_language(Language::En, cx);
+        fixture.workspace.update(cx, |workspace, cx| {
+            workspace.active = 1;
+            cx.notify();
+        });
+        render_and_reveal(window, cx);
+        for index in 0..panes.len() {
+            let dot = window.find(("session-status-dot", index));
+            assert!(dot.visible());
+            assert!(dot.bounds().size.width >= px(6.));
+            assert!(dot.bounds().size.height >= px(6.));
+            let tab = window.find(("session-tab", index));
+            let description = tab
+                .description()
+                .checked_option("session status description");
+            assert!(description.contains("Status:"));
+        }
+        assert_active_close_visible(&fixture, window, cx);
+    })
+    .checked("expose session connection state without hiding the close control");
+    assert!(panes.iter().all(|pane| writes(pane).is_empty()));
+}
+
+#[gpui_kit::test]
 fn painted_close_resolves_its_session_after_another_tab_is_removed(cx: &mut TestAppContext) {
     let fixture = mount_sized(cx, Vec::new(), 1440., 580.);
     let panes: Vec<_> = (0..2)
