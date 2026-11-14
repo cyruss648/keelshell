@@ -16,9 +16,9 @@ app `1138 passed / 2 ignored`，14 项 doctest、依赖策略、fmt、workspace 
 Clippy 和 readiness/observer/small-stack controller 均通过。新增两条 GPUI 回归
 覆盖成功保存后的 BOM-less 首个 U+FEFF 和 UTF-16 LE/BE 差异预览。
 
-当前源码与文档已本地提交为
-`bfdc06633666a4cfa419ff2f0e47ce5f73a1ae10`；必须以该最终 SHA 启动新的独立严格
-只读复核，并取得 P0/P1/P2/P3 计数及 `APPROVE`/`REQUEST_CHANGES`。公司内网不可用，
+当前源码与测试已由实现提交 `c31468b` 固定；随后只追加文档绑定提交。必须以文档
+绑定后的最终 SHA 启动新的独立严格只读复核，并取得 P0/P1/P2/P3 计数及
+`APPROVE`/`REQUEST_CHANGES`。公司内网不可用，
 本片只做本地 commit，不执行 push。原生桌面、跨平台窗口、IME、辅助技术、真实
 SSH、Podman 联调和发行验收继续保持开放。
 

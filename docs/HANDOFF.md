@@ -29,9 +29,8 @@ controller 均通过；日志和 exit 回执保存在
 `editor_format_successful_save_preserves_bomless_leading_feff` 与
 `editor_format_utf16_diff_preview_uses_decoded_bodies`。
 
-源码、测试和文档已本地提交为
-`bfdc06633666a4cfa419ff2f0e47ce5f73a1ae10`；之后只通过文档 amend 回填该 SHA。
-下一步是在该最终提交上启动新的独立严格只读复核，返回 P0/P1/P2/P3、绝对路径/行号、
+源码和测试已由实现提交 `c31468b` 固定；随后只追加文档绑定提交。下一步是在
+文档绑定后的最终提交上启动新的独立严格只读复核，返回 P0/P1/P2/P3、绝对路径/行号、
 实际验证命令和 `APPROVE` 或 `REQUEST_CHANGES`。公司内网不可用，本片只允许本地
 commit，不执行 push。macOS 当前桌面、Windows/Linux 原生窗口、IME、辅助技术、
 真实客户 SSH、Podman 联调、签名、公证、安装升级仍不由本片门禁代签。
