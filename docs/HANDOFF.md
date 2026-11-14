@@ -30,10 +30,20 @@ controller 均通过；日志和 exit 回执保存在
 `editor_format_utf16_diff_preview_uses_decoded_bodies`。
 
 源码和测试已由实现提交 `c31468b` 固定；随后只追加文档绑定提交。下一步是在
-文档绑定后的最终提交上启动新的独立严格只读复核，返回 P0/P1/P2/P3、绝对路径/行号、
-实际验证命令和 `APPROVE` 或 `REQUEST_CHANGES`。公司内网不可用，本片只允许本地
-commit，不执行 push。macOS 当前桌面、Windows/Linux 原生窗口、IME、辅助技术、
-真实客户 SSH、Podman 联调、签名、公证、安装升级仍不由本片门禁代签。
+文档绑定后的最终提交
+`b96b395db214eadcfdf1aab97f74379f29fd07a0` 上启动的新独立严格只读复核已完成，
+返回 `APPROVE`，P0/P1/P2/P3 均为 `0`。独立回执见
+`work/unicode-review-fix-20261114/review/final-review-b96b395.md`。
+
+独立复核实际重跑 core Unicode `23`、session `9`、app `editor_format` `18` 项，
+并通过三 crate 严格 Clippy、fmt、diff check；app `--list` 为 `1140` 项，与
+作者门禁 `1138 passed / 2 ignored` 一致。独立 worktree 没有父工作树保留的完整
+门禁日志、r2 exit JSON 或上一轮 b239 原始回执，因此作者完整门禁计数仍按作者
+证据记录，未被独立复核继承为独立通过；该缺失没有形成代码 finding。
+
+公司内网不可用，本片只允许本地 commit，不执行 push。macOS 当前桌面、Windows/
+Linux 原生窗口、IME、辅助技术、真实客户 SSH、Podman 联调、签名、公证、安装升级
+仍不由本片门禁或范围内独立复核代签。
 
 ## 2026-11-14 连接状态灯审查修复与完整门禁
 

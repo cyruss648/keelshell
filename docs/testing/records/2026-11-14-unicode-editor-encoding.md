@@ -68,13 +68,29 @@ exit 0，未将该警告记为测试失败。
   门禁计数。
 - P3：session 错误文案改为准确描述当前入口实际校验的编码合同。
 
-当前源码提交后的新独立严格只读复核尚未完成；在复核返回前，本片状态保持
-`AUTHOR_GATE_PASS / NON_AUTHOR_REVIEW_PENDING`。
+## 最终提交独立复核
+
+针对文档绑定后的最终提交
+`b96b395db214eadcfdf1aab97f74379f29fd07a0`，新独立严格只读复核已返回
+`APPROVE`：P0 `0`、P1 `0`、P2 `0`、P3 `0`。独立回执见
+[`final-review-b96b395.md`](../../../work/unicode-review-fix-20261114/review/final-review-b96b395.md)；
+复核使用独立 worktree 和独立 Cargo target，未修改父工作树。
+
+复核实际重跑并通过 core Unicode `23 passed / 0 failed / 189 filtered`、session
+`9 passed / 0 failed / 145 filtered`、app `editor_format` `18 passed / 0 failed /
+1122 filtered`、三 crate 严格 Clippy、fmt、diff check；app `--list` 为 `1140`
+项，与作者门禁的 `1138 passed / 2 ignored` 一致。复核确认成功保存读回、
+BOM-less U+FEFF、UTF-16 LE/BE 差异预览和 session 编码文案均无新的 P0/P1/P2/P3。
+
+独立 worktree 没有父工作树保留的完整门禁日志、r2 exit JSON 或上一轮 b239 原始
+回执，因此这些文件只作为当前 checkout 的作者证据，未被独立复核计为通过；复核
+没有把该缺失视为代码 finding。当前状态为
+`AUTHOR_GATE_PASS / NON_AUTHOR_REVIEW_APPROVED`。
 
 ## 验收边界
 
 当前记录证明 core 编解码、loopback SFTP 写入和 GPUI 文件面板中的 UTF-16 LE/BE
 打开、编辑、合并、审核、备份、成功保存读回和差异预览路径；完整工程门禁也已
-在本轮修复工作树上通过。最终提交的新独立代码与功能复核仍待完成；精确新包、
-macOS 当前桌面观察、Windows/Linux 原生桌面、IME/辅助技术或真实客户 SSH 验收
-仍未完成，完整门禁不代签这些边界。
+在本轮修复工作树上通过，最终提交的独立代码与功能复核也已在受控源码范围内
+通过。精确新包、macOS 当前桌面观察、Windows/Linux 原生桌面、IME/辅助技术或
+真实客户 SSH 验收仍未完成，完整门禁和范围内独立复核都不代签这些边界。
