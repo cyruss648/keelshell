@@ -62,7 +62,7 @@ mod updates;
 mod vault;
 mod view;
 #[cfg(test)]
-pub(crate) use view::SessionTabStatus;
+pub(crate) use view::{SessionTabProjection, SessionTabStatus, apply_session_status_dot_style};
 mod window_configuration;
 pub(crate) mod window_lifecycle;
 
