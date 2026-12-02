@@ -28,13 +28,36 @@ impl TerminalView {
     }
     /// A typed cause only; display strings and cleanup warnings never decide reconnect eligibility.
     pub(crate) fn end_reason(&self) -> Option<ShellEnd> {
-        self.lifecycle
-            .ended
-            .clone()
-            .or_else(|| match &*self.lifecycle.source.as_ref()?.borrow() {
-                TransportState::Ended(reason) => Some(reason.clone()),
-                _ => None,
-            })
+        if let Some(reason) = &self.lifecycle.ended {
+            return Some(reason.clone());
+        }
+        let source = self.lifecycle.source.as_ref()?;
+        if source.is_closed() {
+            return Some(ShellEnd::ConnectionClosed(ConnectionEnd::Unknown));
+        }
+        match &*source.borrow() {
+            TransportState::Ended(reason) => Some(reason.clone()),
+            _ => None,
+        }
+    }
+    /// Project the freshest lifecycle message for session-tab semantics.
+    ///
+    /// The tab strip can repaint before the normal 16 ms foreground poll runs.
+    /// Read the watch state directly here so its status text, state dot and
+    /// accessibility description all observe the same source. A closed watch
+    /// producer is treated as an unknown end immediately.
+    pub(crate) fn session_tab_status(&self) -> Message {
+        if let Some(reason) = self.end_reason() {
+            return end_message(&reason);
+        }
+        let Some(source) = &self.lifecycle.source else {
+            return self.status.clone();
+        };
+        match &*source.borrow() {
+            TransportState::Starting => Message::new("正在连接…", "Starting…"),
+            TransportState::Ready => Message::new("已连接", "Connected"),
+            TransportState::Ended(reason) => end_message(reason),
+        }
     }
     /// History can move only after the old bridge has delivered all output and
     /// normal frame-budgeted parsing has consumed it. Never drain on the UI thread
@@ -70,10 +93,9 @@ impl TerminalView {
         cx.notify();
     }
     pub(super) fn lifecycle_ready(&self) -> bool {
-        self.lifecycle
-            .source
-            .as_ref()
-            .is_none_or(|source| matches!(*source.borrow(), TransportState::Ready))
+        self.lifecycle.source.as_ref().is_none_or(|source| {
+            !source.is_closed() && matches!(*source.borrow(), TransportState::Ready)
+        })
     }
     pub(super) fn lifecycle_managed(&self) -> bool {
         self.lifecycle.source.is_some()

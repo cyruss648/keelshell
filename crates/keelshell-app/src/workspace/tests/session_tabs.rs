@@ -1,9 +1,13 @@
 //! Actual GPUI bounds and pointer routing; these are not native desktop screenshots.
 use super::*;
 use crate::workspace::CloseTab;
-use crate::{terminal::TransportState, workspace::SessionTabStatus};
-use gpui_kit::{MouseButton, Window};
+use crate::{
+    terminal::TransportState,
+    workspace::{SessionTabProjection, SessionTabStatus},
+};
+use gpui_kit::{InteractiveElement, MouseButton, Styled, Window, div};
 use keelshell_session::ShellEnd;
+use std::time::Duration;
 use tokio::sync::watch;
 
 fn render_and_reveal(window: &mut Window, cx: &mut gpui_kit::App) {
@@ -295,12 +299,6 @@ fn session_tabs_project_lifecycle_statuses_bilingually_and_use_registry_colors(
 
     cx.update_window(fixture.window, |_, window, cx| {
         let visual = crate::design::palette(cx);
-        for pane in panes {
-            pane.terminal.update(cx, |terminal, cx| {
-                terminal.poll_lifecycle_for_test();
-                cx.notify();
-            });
-        }
         render_and_reveal(window, cx);
         let starting = [
             (
@@ -329,7 +327,7 @@ fn session_tabs_project_lifecycle_statuses_bilingually_and_use_registry_colors(
             );
             let terminal = panes[index].terminal.read(cx);
             assert_eq!(
-                SessionTabStatus::from_terminal(terminal),
+                SessionTabProjection::from_terminal(terminal).status,
                 expected_state,
                 "starting lifecycle projection for tab {index}"
             );
@@ -342,6 +340,29 @@ fn session_tabs_project_lifecycle_statuses_bilingually_and_use_registry_colors(
         ready_sender.send_replace(TransportState::Ready);
         ended_sender.send_replace(TransportState::Ended(ShellEnd::Exited { code: 0 }));
         drop(closed_sender);
+        // The producer can disappear between two foreground polls. The
+        // rendered projection must fail closed before any poll catches up.
+        render_and_reveal(window, cx);
+        let before_poll = [
+            (
+                SessionTabStatus::Ended,
+                "Status: SSH connection ended; cause unknown",
+            ),
+            (SessionTabStatus::Connected, "Status: Connected"),
+            (SessionTabStatus::Ended, "Status: Exited (0)"),
+        ];
+        for (index, (expected_state, expected_description)) in before_poll.into_iter().enumerate() {
+            assert_eq!(
+                window.find(("session-tab", index)).description(),
+                Some(expected_description),
+                "pre-poll lifecycle description for tab {index}"
+            );
+            assert_eq!(
+                SessionTabProjection::from_terminal(panes[index].terminal.read(cx)).status,
+                expected_state,
+                "pre-poll lifecycle projection for tab {index}"
+            );
+        }
         for pane in panes {
             pane.terminal.update(cx, |terminal, cx| {
                 terminal.poll_lifecycle_for_test();
@@ -377,7 +398,7 @@ fn session_tabs_project_lifecycle_statuses_bilingually_and_use_registry_colors(
             );
             let terminal = panes[index].terminal.read(cx);
             assert_eq!(
-                SessionTabStatus::from_terminal(terminal),
+                SessionTabProjection::from_terminal(terminal).status,
                 expected_state,
                 "lifecycle projection for tab {index}"
             );
@@ -414,22 +435,45 @@ fn session_tab_close_action_exposes_bilingual_tooltip_semantics(cx: &mut TestApp
     cx.update_window(fixture.window, |_, window, cx| {
         i18n::set_language(Language::En, cx);
         render_and_reveal(window, cx);
-        assert!(
-            window
-                .find(("close-tab", 0_usize))
-                .label()
-                .is_some_and(|label| label.starts_with("Close SSH session:"))
+        window.hover(("close-tab-tooltip", 0_usize), cx);
+    })
+    .checked("hover the real session close button");
+    cx.run_until_parked();
+    cx.dispatcher.advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("localized-tooltip-content").label(),
+            Some("Close SSH session")
         );
         i18n::set_language(Language::ZhCn, cx);
-        render_and_reveal(window, cx);
-        assert!(
-            window
-                .find(("close-tab", 0_usize))
-                .label()
-                .is_some_and(|label| label.starts_with("关闭 SSH 会话:"))
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("localized-tooltip-content").label(),
+            Some("关闭 SSH 会话")
         );
     })
     .checked("expose the session close tooltip in both languages");
+    assert!(panes.iter().all(|pane| writes(pane).is_empty()));
+}
+
+#[gpui_kit::test]
+fn session_status_dot_render_style_uses_the_projected_registry_color(cx: &mut TestAppContext) {
+    let fixture = mount_sized(cx, Vec::new(), 900., 580.);
+    let panes = attach_remote_panes(&fixture, cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        let visual = crate::design::palette(cx);
+        let projection = SessionTabProjection::from_terminal(panes[0].terminal.read(cx));
+        let mut dot = div().id("status-dot-style-probe");
+        super::super::apply_session_status_dot_style(&mut dot, &projection, visual);
+        assert_eq!(
+            dot.style().background,
+            Some(gpui_kit::rgb(projection.color(visual)).into())
+        );
+        window.render_frame(cx);
+    })
+    .checked("bind the rendered status dot to the registry color");
     assert!(panes.iter().all(|pane| writes(pane).is_empty()));
 }
 

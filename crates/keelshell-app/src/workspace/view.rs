@@ -39,6 +39,37 @@ impl SessionTabStatus {
     }
 }
 
+/// The complete session-tab projection used by the renderer and accessibility.
+///
+/// Keeping the message beside the state prevents a repaint between foreground
+/// lifecycle polls from showing a fresh dot with stale accessibility text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SessionTabProjection {
+    pub(crate) status: SessionTabStatus,
+    pub(crate) description: Message,
+}
+
+impl SessionTabProjection {
+    pub(crate) fn from_terminal(terminal: &TerminalView) -> Self {
+        Self {
+            status: SessionTabStatus::from_terminal(terminal),
+            description: terminal.session_tab_status(),
+        }
+    }
+
+    pub(crate) fn color(&self, palette: crate::design::Palette) -> u32 {
+        self.status.color(palette)
+    }
+}
+
+pub(crate) fn apply_session_status_dot_style<E: gpui_kit::Styled>(
+    element: &mut E,
+    projection: &SessionTabProjection,
+    palette: crate::design::Palette,
+) {
+    element.style().background = Some(rgb(projection.color(palette)).into());
+}
+
 impl Workspace {
     fn responsive_assistant_width(viewport_width: Pixels) -> Pixels {
         px(360.).min(viewport_width * 0.34).max(px(240.))
@@ -579,13 +610,21 @@ impl Workspace {
         for (index, terminal) in self.tabs.iter().enumerate() {
             let terminal_id = terminal.entity_id();
             let terminal_view = terminal.read(cx);
-            let tab_status = SessionTabStatus::from_terminal(terminal_view);
+            let projection = SessionTabProjection::from_terminal(terminal_view);
+            let tab_status = projection.status;
             let status_description = format!(
                 "{}: {}",
                 t(cx, "状态", "Status"),
-                terminal_view.status.render(cx)
+                projection.description.render(cx)
             );
-            let status_color = tab_status.color(visual);
+            let mut status_dot = div()
+                .id(("session-status-dot", index))
+                .test_support()
+                .w(px(7.))
+                .h(px(7.))
+                .flex_shrink_0()
+                .rounded_full();
+            apply_session_status_dot_style(&mut status_dot, &projection, visual);
             let session_title = self.session_title(terminal_id, cx);
             tabs = tabs.child(
                 div()
@@ -631,16 +670,7 @@ impl Workspace {
                             view.select_session_tab(index, window, cx);
                         }
                     }))
-                    .child(
-                        div()
-                            .id(("session-status-dot", index))
-                            .test_support()
-                            .w(px(7.))
-                            .h(px(7.))
-                            .flex_shrink_0()
-                            .rounded_full()
-                            .bg(rgb(status_color)),
-                    )
+                    .child(status_dot)
                     .child(
                         div()
                             .id(("session-tab-title", index))
@@ -669,7 +699,7 @@ impl Workspace {
                                 )
                             }),
                     )
-                    .when(terminal.read(cx).end_reason().is_some(), |tab| {
+                    .when(tab_status == SessionTabStatus::Ended, |tab| {
                         tab.child(
                             div()
                                 .flex_shrink_0()
@@ -679,24 +709,26 @@ impl Workspace {
                         )
                     })
                     .child(
-                        Button::new(("close-tab", index))
-                            .ghost()
-                            .compact()
+                        div()
+                            .id(("close-tab-tooltip", index))
+                            .test_support()
                             .flex_shrink_0()
-                            .label("×")
-                            .accessibility_label(format!(
-                                "{}: {}",
-                                t(cx, "关闭 SSH 会话", "Close SSH session"),
-                                session_title,
-                            ))
                             .localized_tooltip("关闭 SSH 会话", "Close SSH session")
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                cx.stop_propagation();
-                                view.close_session_tab(terminal_id, window, cx);
-                            }))
-                            .map(|button| {
-                                self.retain_modal_button(("close-tab", index), button, cx)
-                            }),
+                            .child(
+                                Button::new(("close-tab", index))
+                                    .ghost()
+                                    .compact()
+                                    .label("×")
+                                    .accessibility_label(format!(
+                                        "{}: {}",
+                                        t(cx, "关闭 SSH 会话", "Close SSH session"),
+                                        session_title,
+                                    ))
+                                    .on_click(cx.listener(move |view, _, window, cx| {
+                                        cx.stop_propagation();
+                                        view.close_session_tab(terminal_id, window, cx);
+                                    })),
+                            ),
                     ),
             );
         }
