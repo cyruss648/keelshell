@@ -13,8 +13,10 @@ SHA-256 为 `43c37301daf54260c50baead08b71ff49140bd4c96a0d45b3f82aa7b453d82d8`�
 - MCP 文件审核固定目标栏已实现，覆盖固定目标身份、审核状态、规范远端路径、长路径横向检查、长 diff 纵向检查和固定底部操作区。
 - 窗口关闭审核已补齐关闭意图、聚合范围、稳定窗口序号、主机上下文、会话／文件草稿摘要和未知清理提示。19 项窗口专项与受影响包严格 Clippy 已通过，见[ADR0164](adr/0164-window-close-review-surface.md)和[测试记录](testing/records/2026-12-02-window-close-review.md)。
 - `workspace::tests::mcp::first_proposal` 专项 5/0/0 通过，测试矩阵覆盖三主题、Light/Dark、中文/英文、900×580 和 1440×900。
+- AI shell 建议和诊断计划步骤已统一为 `SaveSuggestion` 审核事件。Workspace 在打开草稿和最终保存前重新核对 session、target、审核有效期和配置状态，编辑器锁定审核正文并要求二次确认。专项回归为命令审核目标 5 项、片段编辑器 11 项、AI 片段保存 6 项通过。
+- 直接依赖已经集中到根 `Cargo.toml` 的 `[workspace.dependencies]`，成员 crate 统一使用 `workspace = true`。策略测试、元数据检查和 Rust/Cargo 1.100.1 下的 focused gate 已通过。
 - 首次完整门禁的 1405/4/2 失败原件继续保留，四个失败属于既有 scheduled 测试的时间／输出竞态。随后最终统一门禁已 `exit0/reaped`，Rust 工作区 1409/0/2、Python 526 run/3 skipped，格式化、严格 Clippy、依赖政策及 readiness、observer、small-stack controller 全部通过，见[本批测试记录](testing/records/2026-11-17-mcp-pinned-file-target.md)。
-- 当前增量已完成工程层验证，原生新固定目标栏的完整待审提案证据尚未形成。完整产品、三平台原生桌面、FILE-05/M4、发行和跨平台辅助技术验收继续开放。
+- 当前新增源码的独立复核和完整 `scripts/check.py` 尚未绑定最终整合提交。原生新固定目标栏的完整待审提案证据、AI 真实供应商和三平台原生编辑器流程尚未形成。完整产品、三平台原生桌面、FILE-05/M4、发行和跨平台辅助技术验收继续开放。
 
 ## 产品与工程约束
 

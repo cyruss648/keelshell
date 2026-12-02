@@ -32,21 +32,21 @@ KeelShell 的 AI 助手把解释、请求准备、回复审核和本地知识整
 
 ## 把已审核命令保存为片段
 
-回复中的 shell 建议和诊断计划中的每一步都可以点击“审核并保存为片段”。这个
+回复中的 shell 建议和诊断计划中的每一步都可以点击“保存为命令片段”。这个
 入口会复用现有 `CommandProposal::review`：只有命令提取结果、当前 SSH target
 和 session identity 都通过 review 后，AssistantPanel 才发出一次性的
-`AssistantEvent::SaveSnippet`。事件携带命令正文、原始 target、session identity
-和内存中的 review ID；AssistantPanel 不直接写 StateStore。
+`AssistantEvent::SaveSuggestion`。事件携带命令正文、原始 target、session identity、
+review ID 和审核时间；AssistantPanel 不直接写 StateStore。
 
 Workspace 接收事件时会重新确认活动 SSH tab、terminal/session、远端 target、
-configuration gate 和 modal scope。目标切换、会话关闭、配置恢复/重新加载/关闭或
+configuration gate 和审核有效期。目标切换、会话关闭、配置恢复/重新加载/关闭或
 操作范围被替换时，候选被丢弃并显示双语错误。草稿已经打开后，保存边界还会再次
 执行同样的确认，因此迟到的 AI 事件不会改写当前状态。
 
 片段编辑器中的审核命令正文默认只读锁定。名称、说明和标签可以修改；第一次点击
 保存只进入二次确认，第二次点击才提交给 Workspace 的后台 StateStore persist。
-如果需要修改命令，用户必须点击“取消并重新审核命令”，回到命令栏重新审核；
-取消和保存都不会执行命令。StateStore 冲突或失败会保留完整草稿和错误，成功后
+如果需要修改命令，用户必须取消当前草稿并回到助手重新审核；取消和保存都不会执行命令。
+StateStore 冲突或失败会保留完整草稿和错误，成功后
 片段才进入本地搜索和命令建议。
 
 保存结果是普通本地片段，不带 session ID、host、凭据、AI profile、review token

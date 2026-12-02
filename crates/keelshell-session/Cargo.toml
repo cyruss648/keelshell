@@ -5,9 +5,9 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-keelshell-core = { path = "../keelshell-core" }
+keelshell-core.workspace = true
 # Portable local-name exclusion plus the isolated Windows native boundary.
-keelshell-platform = { path = "../keelshell-platform" }
+keelshell-platform.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["signal"] }
 russh.workspace = true
@@ -20,15 +20,15 @@ serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
-rustix = { version = "1.1", features = ["fs"] }
+rustix.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Safe, descriptor-bound ACL access; no subprocess or pathname-based ACL probe.
-calcifer-macos-acl = "0.1"
+calcifer-macos-acl.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
-rand = "0.10"
+rand.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [lints]

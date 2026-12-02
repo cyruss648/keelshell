@@ -73,7 +73,7 @@ use crate::assistant::{
 use crate::command_history::CommandHistory;
 use crate::jump_host_picker::JumpHostPicker;
 use crate::proxy_editor::ProxyEditor;
-use crate::snippet_editor::{SnippetEditor, SnippetEditorEvent};
+use crate::snippet_editor::{ReviewedCommandSource, SnippetEditor, SnippetEditorEvent};
 use crate::terminal::TerminalView;
 use crate::updater::{UpdatePanel, UpdatePanelEvent};
 use crate::vault_settings::{VaultSettings, VaultSettingsEvent};
@@ -315,19 +315,6 @@ enum AfterSave {
     },
 }
 
-/// Binding retained by an AI snippet draft until its ordinary local save.
-///
-/// It contains only process-local identity needed for a second Workspace
-/// admission check. It is never serialized into the saved [`Snippet`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct AiSnippetReviewBinding {
-    command: String,
-    target: String,
-    session_id: String,
-    terminal: EntityId,
-    review_id: uuid::Uuid,
-}
-
 struct NewRemoteTab {
     session: SshSession,
     title: String,
@@ -441,7 +428,6 @@ pub struct Workspace {
     snippet_editor: Option<Entity<SnippetEditor>>,
     snippet_subscription: Option<Subscription>,
     snippet_editing: bool,
-    ai_snippet_review: Option<AiSnippetReviewBinding>,
     snippet_delete: Option<keelshell_core::Snippet>,
     snippet_parameters: Option<Entity<crate::snippet_parameters::SnippetParameters>>,
     parameter_subscription: Option<Subscription>,
@@ -806,18 +792,19 @@ impl Workspace {
                         cx.notify();
                     }
                 }
-                AssistantEvent::SaveSnippet {
+                AssistantEvent::SaveSuggestion {
                     command,
                     target,
                     session_id,
                     review_id,
-                } => view.handle_ai_snippet_save(
-                    panel,
-                    commands::AiSnippetSaveRequest {
-                        command: command.clone(),
+                    reviewed_at,
+                } => view.open_ai_snippet_editor(
+                    ReviewedCommandSource {
+                        original_command: command.clone(),
                         target: target.clone(),
                         session_id: session_id.clone(),
                         review_id: *review_id,
+                        reviewed_at: *reviewed_at,
                     },
                     window,
                     cx,
@@ -1052,7 +1039,6 @@ impl Workspace {
             snippet_editor: None,
             snippet_subscription: None,
             snippet_editing: false,
-            ai_snippet_review: None,
             snippet_delete: None,
             snippet_parameters: None,
             parameter_subscription: None,
@@ -2504,6 +2490,14 @@ impl Workspace {
                 "请先关闭配置管理面板，再修改配置。",
                 "Close the configuration management panel before changing configuration.",
             );
+            self.report_snippet_save_preflight_failure(
+                &after,
+                Message::new(
+                    "配置管理面板正在使用配置写入，片段草稿已保留；关闭面板后可重试。",
+                    "Configuration management is using the configuration write gate; the snippet draft was retained. Close the panel and retry.",
+                ),
+                cx,
+            );
             cx.notify();
             return;
         }
@@ -2512,11 +2506,27 @@ impl Workspace {
                 "正在保存或重新加载，请完成后重试本次修改。",
                 "A save or reload is in progress. Wait for it to finish, then retry this change.",
             );
+            self.report_snippet_save_preflight_failure(
+                &after,
+                Message::new(
+                    "保存或重新加载正在进行，片段草稿已保留；完成后可重试。",
+                    "A save or reload is in progress; the snippet draft was retained. Retry after it finishes.",
+                ),
+                cx,
+            );
             cx.notify();
             return;
         }
         let update_history = matches!(&after, AfterSave::UpdateHistory);
         let Some(write_lease) = self.acquire_configuration_write(cx) else {
+            self.report_snippet_save_preflight_failure(
+                &after,
+                Message::new(
+                    "配置写入被阻止，片段草稿已保留；请查看工作区状态后重试。",
+                    "Configuration write was blocked; the snippet draft was retained. Check the workspace status and retry.",
+                ),
+                cx,
+            );
             return;
         };
         if let AfterSave::KnowledgeLibrary { panel, review_id } = &after
@@ -2627,7 +2637,6 @@ impl Workspace {
                                 if view.snippet_editor.as_ref().is_some_and(|editor| editor.entity_id() == panel) {
                                     view.snippet_editor = None; view.snippet_subscription = None;
                                 }
-                                view.ai_snippet_review = None;
                                 view.status = Message::new("命令片段已保存", "Command snippet saved");
                                 view.focus_current_surface(window, cx);
                             }
@@ -2976,6 +2985,24 @@ impl Workspace {
         })
         .detach();
         cx.notify();
+    }
+
+    fn report_snippet_save_preflight_failure(
+        &self,
+        after: &AfterSave,
+        message: Message,
+        cx: &mut Context<Self>,
+    ) {
+        let AfterSave::SnippetSaved { panel } = after else {
+            return;
+        };
+        if let Some(editor) = self
+            .snippet_editor
+            .as_ref()
+            .filter(|editor| editor.entity_id() == *panel)
+        {
+            editor.update(cx, |editor, cx| editor.set_error(message, cx));
+        }
     }
 
     fn import_openssh_connections(&mut self, window: &mut Window, cx: &mut Context<Self>) {

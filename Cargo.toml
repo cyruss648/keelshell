@@ -44,6 +44,44 @@ tar = { version = "0.4", default-features = false }
 zip = { version = "9.6", default-features = false, features = ["deflate-flate2"] }
 rmcp = { version = "3.10", default-features = false, features = ["server", "transport-io"] }
 tokio-util = { version = "0.7", features = ["rt"] }
+toml = "1.2"
+process-wrap = { version = "10.0", default-features = false, features = [
+    "tokio1",
+    "kill-on-drop",
+    "process-group",
+    "job-object",
+] }
+nix = { version = "0.32", default-features = false, features = [
+    "fs",
+    "poll",
+    "process",
+    "signal",
+    "socket",
+    "user",
+] }
+win32job = "2.1"
+winresource = "0.1"
+hmac = "0.13"
+windows-sys = { version = "0.61", features = [
+    "Wdk_Foundation",
+    "Wdk_Storage_FileSystem",
+    "Wdk_System_SystemServices",
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Memory",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+] }
+rustix = { version = "1.1", features = ["fs"] }
+calcifer-macos-acl = "0.1"
+keelshell-ai = { path = "crates/keelshell-ai" }
+keelshell-core = { path = "crates/keelshell-core" }
+keelshell-session = { path = "crates/keelshell-session" }
+keelshell-mcp = { path = "crates/keelshell-mcp" }
+keelshell-platform = { path = "crates/keelshell-platform" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

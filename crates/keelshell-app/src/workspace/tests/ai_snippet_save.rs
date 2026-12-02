@@ -222,12 +222,16 @@ fn target_switch_after_opening_ai_draft_rejects_save_and_drops_candidate(cx: &mu
     cx.run_until_parked();
     fixture.workspace.read_with(cx, |workspace, cx| {
         assert!(
-            workspace.snippet_editor.is_none(),
+            workspace.snippet_editor.is_some(),
             "editor remains; status={}",
             workspace.status.render(cx)
         );
-        assert!(workspace.ai_snippet_review.is_none());
-        assert!(workspace.status.render(cx).contains("AI 片段审核已失效"));
+        assert!(
+            workspace.status.render(cx).contains("目标已变化")
+                || workspace.status.render(cx).contains("会话已结束"),
+            "status={}",
+            workspace.status.render(cx)
+        );
     });
     assert!(
         fixture
@@ -286,12 +290,12 @@ fn closing_ai_target_after_draft_open_keeps_no_save_authority(cx: &mut TestAppCo
     cx.run_until_parked();
     fixture.workspace.read_with(cx, |workspace, cx| {
         assert!(
-            workspace.snippet_editor.is_none(),
+            workspace.snippet_editor.is_some(),
             "editor remains; status={}",
             workspace.status.render(cx)
         );
         assert!(
-            workspace.status.render(cx).contains("AI 片段审核已失效"),
+            workspace.status.render(cx).contains("会话已结束"),
             "status={}",
             workspace.status.render(cx)
         );

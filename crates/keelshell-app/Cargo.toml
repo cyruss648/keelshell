@@ -22,10 +22,10 @@ tokio.workspace = true
 uuid.workspace = true
 zip.workspace = true
 chrono.workspace = true
-keelshell-ai = { path = "../keelshell-ai" }
-keelshell-core = { path = "../keelshell-core" }
-keelshell-session = { path = "../keelshell-session" }
-keelshell-mcp = { path = "../keelshell-mcp" }
+keelshell-ai.workspace = true
+keelshell-core.workspace = true
+keelshell-session.workspace = true
+keelshell-mcp.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 image.workspace = true
@@ -37,7 +37,7 @@ russh.workspace = true
 russh-sftp.workspace = true
 
 [build-dependencies]
-winresource = "0.1"
+winresource.workspace = true
 
 [lints]
 workspace = true

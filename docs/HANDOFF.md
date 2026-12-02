@@ -19,6 +19,24 @@ SHA-256 分别为 `a8287b43bd112ffa569bae6fe0dc1021e0341819e15b45425d5061048bbab
 
 ## 2026-12-02 最新接续
 
+当前交接工作树的源码基线为 `8013011`，工作区还包含待提交的 AI 审核命令片段保存、
+workspace 依赖集中化和对应测试变更。Rust/Cargo 实测为 `1.100.1`，仓库没有
+`rust-version`、`rust-toolchain.toml` 或其它工具链 pin，因此 Cargo 默认使用当前开发
+环境或 CI 提供的工具链。直接 registry 依赖继续只使用 `x.y`，Cargo.lock 保留解析出的
+patch 版本。
+
+AI 助手的 shell 建议和诊断计划步骤现在统一通过 `AssistantEvent::SaveSuggestion` 进入
+片段保存流程。事件携带审核后的命令正文、target、session identity、review ID 和
+`reviewed_at`。Workspace 在打开草稿和最终保存前重新检查活动会话、会话状态、target、
+审核有效期和配置写入状态。已审核命令正文在编辑器中锁定，第一次保存点击只进入二次
+确认，配置冲突或失败会保留完整草稿。保存结果只写普通本地片段，不写入 session、
+target、凭据、AI 上下文或 review 状态。当前专项已通过命令审核目标 5 项、片段编辑器
+11 项和 AI 片段保存 6 项，完整门禁与独立复核仍待绑定最终提交。
+
+workspace 依赖策略已经集中到根 `Cargo.toml` 的 `[workspace.dependencies]`。成员 crate
+中的直接依赖均通过 `workspace = true` 继承，`scripts/check.py --policy-only`、
+`scripts/test_check.py` 和 `cargo metadata --locked` 已通过。
+
 窗口关闭审核信息层级增量已完成源码实现和受影响包验证。关闭窗口、退出应用和安装更新
 分别显示精确意图与范围；每个参与窗口显示稳定序号、主机上下文、已拥有 SSH 会话数和
 文件草稿数。未知清理继续保留 owner，显示原始意图并要求人工核对后重新生成审核票据，
@@ -340,11 +358,11 @@ Python 主 discovery 各 293 run，skipped 为 34／2／2；包装与 helper 独
   凭据默认短暂驻留，显式保存只用 OS store 或认证加密 vault，不写明文或主密码。
 - 保留 UNKNOWN、quarantine、pending mutation 与 close hold，不自动重放未知写入。
 - 直接 registry 依赖只用 x.y，Cargo.lock 保留 patch；不 pin toolchain、不设 rust-version。
-  本机已观察 Rust/Cargo1.100.0；zip锁9.6.1、声明9.6，uuid锁1.29.3、声明1.29。
+  本机已观察 Rust/Cargo1.100.1；zip锁9.6.1、声明9.6，uuid锁1.29.3、声明1.29。
   2026-11-17本批最新完整官方metadata快照37包／113声明全部通过；
   前批部分失败保留，不扩大到间接依赖、Actions或未来版本。
 - 用户已授权及时普通提交／推送和 tag Releases、本地 Podman 联调；不含覆盖安装或遥测。
-  当前分支 `feature/editor-unicode-codec-20261114`；不强推，读回三方 SHA。
+  当前整合分支为 `feature/window-lifecycle-close-reconnect-20261202`；不强推，读回三方 SHA。
   `origin/main` 独立状态文档不直接覆盖。
 - 按批次并行实现、专项、新非作者复核，关闭发现后冻结，一次最终完整门禁；
   源码、CI、真实联调、原生、发行分开。及时关闭自有 agent、核对原件后回收自有副本。

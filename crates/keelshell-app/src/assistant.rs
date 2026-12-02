@@ -83,14 +83,12 @@ pub enum AssistantEvent {
         command: String,
         session_id: String,
     },
-    /// A command that passed the one-use command review may open a local
-    /// snippet draft. The Workspace must re-check the target before opening
-    /// the editor; this event never writes the StateStore.
-    SaveSnippet {
+    SaveSuggestion {
         command: String,
         target: String,
         session_id: String,
         review_id: Uuid,
+        reviewed_at: std::time::Instant,
     },
     SaveKnowledge {
         review_id: Uuid,
@@ -189,20 +187,20 @@ enum PreparedAssistantRequest {
     Local(PreparedLocalAsk),
 }
 
+struct ReviewedCommandSuggestion {
+    command: String,
+    target: String,
+    session_id: String,
+    review_id: Uuid,
+    reviewed_at: std::time::Instant,
+}
+
 struct LocalRequestProgress {
     revision: u64,
     target: (String, String),
     facts: Vec<LocalAskStage>,
     outcome: Option<bool>,
     expanded: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct PendingSnippetSave {
-    command: String,
-    target: String,
-    session_id: String,
-    review_id: Uuid,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -452,7 +450,6 @@ pub struct AssistantPanel {
     diagnostic_plan: Option<DiagnosticPlan>,
     request_revision: u64,
     response_target: Option<(String, String)>,
-    pending_snippet_save: Option<PendingSnippetSave>,
     local_progress: Option<LocalRequestProgress>,
     knowledge_preview: Option<KnowledgePreview>,
     pub(crate) knowledge_library: Entity<knowledge_library::KnowledgeLibrary>,
@@ -541,7 +538,6 @@ impl AssistantPanel {
             diagnostic_plan: None,
             request_revision: 0,
             response_target: None,
-            pending_snippet_save: None,
             local_progress: None,
             knowledge_preview: None,
             knowledge_library,
@@ -1122,7 +1118,6 @@ impl AssistantPanel {
         self.suggestions.clear();
         self.diagnostic_plan = None;
         self.response_target = None;
-        self.pending_snippet_save = None;
         self.local_progress = None;
         self.status = Message::new(
             "请求已修改，请重新预览后再发送；已请求取消旧请求。",
@@ -1448,7 +1443,6 @@ impl AssistantPanel {
         self.response.clear();
         self.suggestions.clear();
         self.diagnostic_plan = None;
-        self.pending_snippet_save = None;
         self.preview = false;
         self.local_progress = None;
         match request {
@@ -1628,7 +1622,6 @@ impl AssistantPanel {
         match result {
             Ok(text) => {
                 self.response_target = Some(target);
-                self.pending_snippet_save = None;
                 // A response may reflect a credential from another configuration.
                 // Revision admission precedes redaction, so obsolete results never
                 // reach the UI after their owning slots have been replaced/cleared.
@@ -1662,20 +1655,51 @@ impl AssistantPanel {
         cx.notify();
     }
 
-    fn suggest(&mut self, index: usize, cx: &mut Context<Self>) {
+    fn review_proposal(
+        &self,
+        proposal: CommandProposal,
+    ) -> Result<ReviewedCommandSuggestion, Message> {
+        let target = proposal.target.clone();
+        let session_id = proposal.session_id.clone();
+        let ticket = proposal
+            .review(crate::snippet_editor::AI_REVIEW_LIFETIME)
+            .map_err(|error| ai_error(&error))?;
+        let reviewed_at = std::time::Instant::now();
+        let review_id = ticket.id();
+        let command = ticket
+            .into_suggestion(&proposal, &session_id)
+            .map_err(|error| ai_error(&error))?;
+        Ok(ReviewedCommandSuggestion {
+            command,
+            target,
+            session_id,
+            review_id,
+            reviewed_at,
+        })
+    }
+
+    fn reviewed_suggestion(
+        &self,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> Result<ReviewedCommandSuggestion, Message> {
         if let Some(reason) = self.review_target_unavailable() {
-            self.status = reason;
-            cx.notify();
-            return;
+            return Err(reason);
         }
         let Some(command) = self.suggestions.get(index).cloned() else {
-            return;
+            return Err(Message::new(
+                "命令建议已过期，请重新生成回复。",
+                "The command suggestion is stale. Generate a new reply.",
+            ));
         };
         let Some((target, session_id)) = self.response_target.clone() else {
-            return;
+            return Err(Message::new(
+                "命令建议缺少审核目标，请重新生成回复。",
+                "The command suggestion has no review target. Generate a new reply.",
+            ));
         };
         let proposal = CommandProposal {
-            command,
+            command: command.clone(),
             explanation: t(
                 cx,
                 "AI 生成的建议；执行前请核对全部参数与目标主机",
@@ -1693,53 +1717,32 @@ impl AssistantPanel {
             target,
             session_id: session_id.clone(),
         };
-        match proposal
-            .review(Duration::from_secs(120))
-            .and_then(|ticket| ticket.into_suggestion(&proposal, &session_id))
-        {
-            Ok(command) => cx.emit(AssistantEvent::Suggestion {
-                command,
-                session_id,
+        self.review_proposal(proposal)
+    }
+
+    fn suggest(&mut self, index: usize, cx: &mut Context<Self>) {
+        match self.reviewed_suggestion(index, cx) {
+            Ok(reviewed) => cx.emit(AssistantEvent::Suggestion {
+                command: reviewed.command,
+                session_id: reviewed.session_id,
             }),
-            Err(error) => self.status = ai_error(&error),
+            Err(error) => self.status = error,
         }
         cx.notify();
     }
 
     fn save_suggestion(&mut self, index: usize, cx: &mut Context<Self>) {
-        if let Some(reason) = self.review_target_unavailable() {
-            self.status = reason;
-            cx.notify();
-            return;
+        match self.reviewed_suggestion(index, cx) {
+            Ok(reviewed) => cx.emit(AssistantEvent::SaveSuggestion {
+                command: reviewed.command,
+                target: reviewed.target,
+                session_id: reviewed.session_id,
+                review_id: reviewed.review_id,
+                reviewed_at: reviewed.reviewed_at,
+            }),
+            Err(error) => self.status = error,
         }
-        let Some(command) = self.suggestions.get(index).cloned() else {
-            return;
-        };
-        let Some((target, session_id)) = self.response_target.clone() else {
-            return;
-        };
-        self.review_and_emit_snippet_save(
-            CommandProposal {
-                command,
-                explanation: t(
-                    cx,
-                    "AI 生成的建议；保存前请核对命令正文与目标主机",
-                    "AI-generated suggestion; verify the command and target before saving",
-                )
-                .into(),
-                risks: vec![
-                    t(
-                        cx,
-                        "模型输出不可信，可能包含错误或敏感内容",
-                        "Model output is untrusted and may be incorrect or sensitive",
-                    )
-                    .into(),
-                ],
-                target,
-                session_id,
-            },
-            cx,
-        );
+        cx.notify();
     }
 
     fn build_diagnostic_plan(&mut self, cx: &mut Context<Self>) {
@@ -1768,165 +1771,61 @@ impl AssistantPanel {
         cx.notify();
     }
 
-    fn suggest_diagnostic_step(&mut self, index: usize, cx: &mut Context<Self>) {
+    fn reviewed_diagnostic_step(
+        &self,
+        index: usize,
+        _cx: &mut Context<Self>,
+    ) -> Result<ReviewedCommandSuggestion, Message> {
         if let Some(reason) = self.review_target_unavailable() {
-            self.status = reason;
-            cx.notify();
-            return;
+            return Err(reason);
         }
         let Some((target, session_id)) = self.response_target.as_ref() else {
-            return;
+            return Err(Message::new(
+                "诊断步骤缺少审核目标，请重新生成回复。",
+                "The diagnostic step has no review target. Generate a new reply.",
+            ));
         };
         let Some(plan) = self.diagnostic_plan.as_ref() else {
-            return;
+            return Err(Message::new(
+                "诊断计划已过期，请重新生成。",
+                "The diagnostic plan is stale. Generate it again.",
+            ));
         };
         if plan.target() != target || plan.session_id() != session_id {
-            self.status = ai_error(&AiError::DiagnosticPlanMismatch);
-            cx.notify();
-            return;
+            return Err(ai_error(&AiError::DiagnosticPlanMismatch));
         }
         let Ok(review) = plan.review_step(index, Duration::from_secs(120)) else {
-            self.status = ai_error(&AiError::InvalidDiagnosticPlan);
-            cx.notify();
-            return;
+            return Err(ai_error(&AiError::InvalidDiagnosticPlan));
         };
         let proposal = match review.into_proposal(plan, session_id) {
             Ok(proposal) => proposal,
-            Err(error) => {
-                self.status = ai_error(&error);
-                cx.notify();
-                return;
-            }
+            Err(error) => return Err(ai_error(&error)),
         };
-        match proposal
-            .review(Duration::from_secs(120))
-            .and_then(|ticket| ticket.into_suggestion(&proposal, session_id))
-        {
-            Ok(command) => cx.emit(AssistantEvent::Suggestion {
-                command,
-                session_id: session_id.clone(),
+        self.review_proposal(proposal)
+    }
+
+    fn suggest_diagnostic_step(&mut self, index: usize, cx: &mut Context<Self>) {
+        match self.reviewed_diagnostic_step(index, cx) {
+            Ok(reviewed) => cx.emit(AssistantEvent::Suggestion {
+                command: reviewed.command,
+                session_id: reviewed.session_id,
             }),
-            Err(error) => self.status = ai_error(&error),
+            Err(error) => self.status = error,
         }
         cx.notify();
     }
 
     fn save_diagnostic_step(&mut self, index: usize, cx: &mut Context<Self>) {
-        if let Some(reason) = self.review_target_unavailable() {
-            self.status = reason;
-            cx.notify();
-            return;
+        match self.reviewed_diagnostic_step(index, cx) {
+            Ok(reviewed) => cx.emit(AssistantEvent::SaveSuggestion {
+                command: reviewed.command,
+                target: reviewed.target,
+                session_id: reviewed.session_id,
+                review_id: reviewed.review_id,
+                reviewed_at: reviewed.reviewed_at,
+            }),
+            Err(error) => self.status = error,
         }
-        let Some((target, session_id)) = self.response_target.as_ref() else {
-            return;
-        };
-        let Some(plan) = self.diagnostic_plan.as_ref() else {
-            return;
-        };
-        if plan.target() != target || plan.session_id() != session_id {
-            self.status = ai_error(&AiError::DiagnosticPlanMismatch);
-            cx.notify();
-            return;
-        }
-        let Ok(review) = plan.review_step(index, Duration::from_secs(120)) else {
-            self.status = ai_error(&AiError::InvalidDiagnosticPlan);
-            cx.notify();
-            return;
-        };
-        let proposal = match review.into_proposal(plan, session_id) {
-            Ok(proposal) => proposal,
-            Err(error) => {
-                self.status = ai_error(&error);
-                cx.notify();
-                return;
-            }
-        };
-        self.review_and_emit_snippet_save(proposal, cx);
-    }
-
-    fn review_and_emit_snippet_save(&mut self, proposal: CommandProposal, cx: &mut Context<Self>) {
-        let target = proposal.target.clone();
-        let session_id = proposal.session_id.clone();
-        let review = match proposal.review(Duration::from_secs(120)) {
-            Ok(review) => review,
-            Err(error) => {
-                self.status = ai_error(&error);
-                cx.notify();
-                return;
-            }
-        };
-        let review_id = review.id();
-        match review.into_suggestion(&proposal, &session_id) {
-            Ok(command) => {
-                self.pending_snippet_save = Some(PendingSnippetSave {
-                    command: command.clone(),
-                    target: target.clone(),
-                    session_id: session_id.clone(),
-                    review_id,
-                });
-                self.status = Message::new(
-                    "命令已审核，正在打开片段草稿；保存仍需二次确认。",
-                    "Command reviewed. Opening a snippet draft; saving requires a second confirmation.",
-                );
-                cx.emit(AssistantEvent::SaveSnippet {
-                    command,
-                    target,
-                    session_id,
-                    review_id,
-                });
-            }
-            Err(error) => self.status = ai_error(&error),
-        }
-        cx.notify();
-    }
-
-    /// Consume the exact pending review that created a snippet event.
-    ///
-    /// The event is only useful during the same response/target lifetime. A
-    /// replayed or stale event is rejected before the Workspace can open a
-    /// persistence-capable editor.
-    pub(crate) fn consume_snippet_save_review(
-        &mut self,
-        command: &str,
-        target: &str,
-        session_id: &str,
-        review_id: Uuid,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let accepted = self.pending_snippet_save.as_ref().is_some_and(|pending| {
-            pending.command == command
-                && pending.target == target
-                && pending.session_id == session_id
-                && pending.review_id == review_id
-                && self
-                    .response_target
-                    .as_ref()
-                    .is_some_and(|(host, id)| host == target && id == session_id)
-                && self.host == target
-                && self.session_id == session_id
-        });
-        if accepted {
-            self.pending_snippet_save = None;
-            cx.notify();
-        }
-        accepted
-    }
-
-    /// Discard an event candidate that failed Workspace admission.
-    pub(crate) fn reject_snippet_save_review(
-        &mut self,
-        review_id: Uuid,
-        message: Message,
-        cx: &mut Context<Self>,
-    ) {
-        if self
-            .pending_snippet_save
-            .as_ref()
-            .is_some_and(|pending| pending.review_id == review_id)
-        {
-            self.pending_snippet_save = None;
-        }
-        self.status = message;
         cx.notify();
     }
 
@@ -2803,7 +2702,7 @@ impl AssistantPanel {
                     .overflow_y_scroll()
                     .p_2()
                     .bg(rgb(visual.surface))
-                    .font_family("monospace")
+                    .font_family(crate::design::typography(cx).code_font_family)
                     .child(Label::new(preview.markdown.text().to_owned()).text_xs()),
             )
             .child(
@@ -3038,7 +2937,7 @@ impl Render for AssistantPanel {
                                 .p_2()
                                 .pr_5()
                                 .pb_5()
-                                .font_family("monospace")
+                                .font_family(crate::design::typography(cx).code_font_family)
                                 .child(
                                     Label::new(request.preview_json().to_owned())
                                         .text_xs()
@@ -3132,11 +3031,12 @@ impl Render for AssistantPanel {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(div().text_xs().font_family("monospace").child(format!(
-                                "{}. {}",
-                                index + 1,
-                                step.command()
-                            )))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_family(crate::design::typography(cx).code_font_family)
+                                    .child(format!("{}. {}", index + 1, step.command())),
+                            )
                             .child(div().text_xs().text_color(rgb(visual.muted)).child(format!(
                                 "line {} · {}",
                                 step.source_line(),
@@ -3149,36 +3049,22 @@ impl Render for AssistantPanel {
                                 ),
                             )
                             .child(
-                                div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .gap_2()
-                                    .child(
-                                        Button::new(("review-diagnostic-step", index))
-                                            .ghost()
-                                            .disabled(self.review_target_unavailable().is_some())
-                                            .label(t(
-                                                cx,
-                                                "送入命令审阅区",
-                                                "Place in command review",
-                                            ))
-                                            .on_click(cx.listener(move |view, _, _, cx| {
-                                                view.suggest_diagnostic_step(index, cx)
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new(("save-diagnostic-step", index))
-                                            .ghost()
-                                            .disabled(self.review_target_unavailable().is_some())
-                                            .label(t(
-                                                cx,
-                                                "审核并保存为片段",
-                                                "Review and save snippet",
-                                            ))
-                                            .on_click(cx.listener(move |view, _, _, cx| {
-                                                view.save_diagnostic_step(index, cx)
-                                            })),
-                                    ),
+                                Button::new(("review-diagnostic-step", index))
+                                    .ghost()
+                                    .disabled(self.review_target_unavailable().is_some())
+                                    .label(t(cx, "送入命令审阅区", "Place in command review"))
+                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                        view.suggest_diagnostic_step(index, cx)
+                                    })),
+                            )
+                            .child(
+                                Button::new(("save-diagnostic-step", index))
+                                    .ghost()
+                                    .disabled(self.review_target_unavailable().is_some())
+                                    .label(t(cx, "保存为命令片段", "Save as snippet"))
+                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                        view.save_diagnostic_step(index, cx)
+                                    })),
                             ),
                     );
                 }
@@ -3198,35 +3084,29 @@ impl Render for AssistantPanel {
                         .child(
                             div()
                                 .text_xs()
-                                .font_family("monospace")
+                                .font_family(crate::design::typography(cx).code_font_family)
                                 .child(command.clone()),
                         )
                         .child(
                             self.review_target_view(("suggestion-review-target", index).into(), cx),
                         )
                         .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .gap_2()
-                                .child(
-                                    Button::new(("review-suggestion", index))
-                                        .ghost()
-                                        .disabled(self.review_target_unavailable().is_some())
-                                        .label(t(cx, "送入命令审阅区", "Place in command review"))
-                                        .on_click(cx.listener(move |view, _, _, cx| {
-                                            view.suggest(index, cx)
-                                        })),
-                                )
-                                .child(
-                                    Button::new(("save-suggestion", index))
-                                        .ghost()
-                                        .disabled(self.review_target_unavailable().is_some())
-                                        .label(t(cx, "审核并保存为片段", "Review and save snippet"))
-                                        .on_click(cx.listener(move |view, _, _, cx| {
-                                            view.save_suggestion(index, cx)
-                                        })),
+                            Button::new(("review-suggestion", index))
+                                .ghost()
+                                .disabled(self.review_target_unavailable().is_some())
+                                .label(t(cx, "送入命令审阅区", "Place in command review"))
+                                .on_click(
+                                    cx.listener(move |view, _, _, cx| view.suggest(index, cx)),
                                 ),
+                        )
+                        .child(
+                            Button::new(("save-suggestion", index))
+                                .ghost()
+                                .disabled(self.review_target_unavailable().is_some())
+                                .label(t(cx, "保存为命令片段", "Save as snippet"))
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    view.save_suggestion(index, cx)
+                                })),
                         ),
                 );
             }
