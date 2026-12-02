@@ -2,6 +2,7 @@
 
 完整产品继续开发，FILE-05/M4、原生桌面和六目标发行仍开放。
 先读[当前交接](HANDOFF.md)，按[能力台账](product/CAPABILITIES.md)和各批精确记录接续。
+功能级完成项、待完成项、阶段出口和并行推进范围见[功能状态与推进计划](PROJECT_STATUS.md)。
 2026-11-17 版本保存在[前一批路线历史](ROADMAP_HISTORY_2026-11-17.md)。
 本次改写前原文逐字节保存在[本次路线历史](ROADMAP_HISTORY_2026-12-02.md)，
 SHA-256 为 `43c37301daf54260c50baead08b71ff49140bd4c96a0d45b3f82aa7b453d82d8`；
