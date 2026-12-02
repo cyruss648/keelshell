@@ -2,6 +2,27 @@
   {
     "date": "2026-11-17",
     "scope": "app",
+    "shape": "complete-file review with a fixed target header, independently scrolling diff and fixed footer",
+    "theme": [
+      "frost",
+      "graphite",
+      "lavender"
+    ],
+    "signature": "the exact reviewed SSH target and file remain visible at the last diff line",
+    "material": "actual immutable MCP file proposal, escaped connection label, canonical path and complete diff",
+    "preserve": "registry, Palette, chrome, typography, Kit controls, exact approval and unknown-outcome boundaries",
+    "introduce": [
+      "compact fixed target identity and separate action state",
+      "full escaped accessible labels and target tooltip",
+      "horizontal inspection of the complete long path"
+    ],
+    "sweep": "Exact source, headless geometry/behavior, final engineering gate and independent review results are maintained in docs/testing/records/2026-11-17-mcp-pinned-file-target.md. Web render does not apply to native Rust/GPUI.",
+    "native_evidence": "Normal packages and native observations are separately bound in the test record; the earlier unchanged r1 wheel probe does not sign this new header.",
+    "finish_review": "See the verification record for the fresh independent source/function decision and remaining native/platform holds."
+  },
+  {
+    "date": "2026-11-17",
+    "scope": "app",
     "shape": "existing external MCP settings and a separate unknown-outcome review",
     "theme": [
       "frost",

@@ -98,5 +98,27 @@
     "web_render": "not_applicable to native Rust/GPUI; no browser artifact is used as native evidence",
     "verification_record": "docs/testing/records/2026-11-17-mcp-client-history.md",
     "native_status": "LOCKED / GUI_ACTIONS_0 / SCREENSHOTS_0"
+  },
+  "mcp_pinned_file_target_20261117": {
+    "base_sha": "f51b68c2251e1e27b354de48ba5af27c8d476682",
+    "scope": "existing native complete MCP file review",
+    "sources": [
+      "crates/keelshell-app/src/workspace/mcp/view.rs:47",
+      "crates/keelshell-app/src/workspace/tests/mcp_first_proposal.rs",
+      "docs/adr/0163-pinned-mcp-file-target.md"
+    ],
+    "preserve": [
+      "theme registry, Palette, chrome and typography tokens",
+      "exact immutable file proposal and current approval authority",
+      "independent full-content scrolling and fixed review actions"
+    ],
+    "introduce": [
+      "fixed compact connection identity, action state and canonical file path",
+      "complete escaped accessible identity and target tooltip",
+      "horizontal inspection of long paths without expanding the fixed header"
+    ],
+    "verification_record": "docs/testing/records/2026-11-17-mcp-pinned-file-target.md",
+    "web_render": "not_applicable to native Rust/GPUI",
+    "validation": "Source, headless geometry/behavior, final gate, normal package and native evidence are recorded separately in the verification record; old normal r1 screenshots do not sign this increment."
   }
 }

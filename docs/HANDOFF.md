@@ -1,14 +1,43 @@
-# KeelShell 当前交接 — 2026-11-17
+# KeelShell 当前交接 — 2026-12-02
 
 完整产品、FILE-05/M4、三平台原生桌面与发行仍进行中。
 本页维护当前入口；先读[路线](ROADMAP.md)，再查对应精确记录。
-改写前本页 23,090 字节与路线 23,205 字节逐字节保存在
-[交接历史](HANDOFF_HISTORY_2026-11-17.md)及[路线历史](ROADMAP_HISTORY_2026-11-17.md)，
-SHA-256 分别为 `3b6e75e988ef096fd7ec4941241f9a03299c0f1e3933a3100ee5ac7af8496d74`、
-`33f696a154f65b99556037809aab5a291aba2bd45ec9e10b44ed635d86d64e40`。
+本次改写前的 2026-11-17 入口仍保存在
+[交接历史](HANDOFF_HISTORY_2026-11-17.md)及[路线历史](ROADMAP_HISTORY_2026-11-17.md)。
+本次改写前的字节副本保存在
+[本次交接历史](HANDOFF_HISTORY_2026-12-02.md)及[本次路线历史](ROADMAP_HISTORY_2026-12-02.md)，
+SHA-256 分别为 `a8287b43bd112ffa569bae6fe0dc1021e0341819e15b45425d5061048bbabe3c`、
+`43c37301daf54260c50baead08b71ff49140bd4c96a0d45b3f82aa7b453d82d8`。
 更早历史从对应归档及 Git 查阅，不再整段追加历史成绩。
 
-## 当前实现与验证
+## 2026-12-02 最新接续
+
+MCP 完整文件审核固定目标栏增量已经完成源码实现、专项回归和工程门禁复核。
+固定栏显示审阅标题、完整安全化连接名称、审核状态和规范远端路径；
+路径支持独立横向滚动，审核正文保持独立纵向滚动，底部暂不处理、拒绝和确认操作固定在模态底部。
+业务状态仍由提案、租约、generation、撤权、过期和未知结果保护，主题只通过
+registry、Palette、chrome 和 typography token 进入组件。
+当前变更集中在 `view.rs`、`mcp_first_proposal.rs`、ADR、产品记录、Hallmark 记录和测试记录，
+没有把本批写成完整 KeelShell 产品完成。
+
+固定目标栏专项命令
+`cargo test -p keelshell-app --locked workspace::tests::mcp::first_proposal -- --test-threads=1`
+已 `exit0/reaped`，5 项通过、0 失败、0 忽略，覆盖三主题、明暗模式、中英文、
+900×580 与 1440×900、长路径横向滚动、长 diff 往返、可见滚动条和固定操作区。
+第一次完整门禁的工作区阶段为 1405 通过、4 失败、2 忽略，失败集中在既有 scheduled
+测试的真实时间／输出竞态；该失败原件保留。随后最终统一门禁
+`python3 -B scripts/check.py` 已 `exit0/reaped`，耗时 918.482926 秒。
+工作区阶段为 1409 通过、0 失败、2 忽略，Python 脚本为 526 run、3 skipped，
+格式化、严格 Clippy、依赖版本政策、readiness、observer 和 small-stack controller
+均通过。独立 small-stack receipt 也为 `exit0/reaped`，11.704588 秒。
+完整命令与输出见[本批测试记录](testing/records/2026-11-17-mcp-pinned-file-target.md)。
+
+当前原生固定目标栏没有形成新鲜、完整的待审提案闭环证据。已有原生资源已按
+`mcp-pinned-target-native-20261117` owner 精确清理，容器、网络、镜像和临时私钥目录均已回收；
+旧原生包和失败／未知结果继续保留在对应封存目录。新包的固定目标栏原生观察、Windows/Linux GUI、
+物理输入、辅助技术、供应商客户端、完整发行和最终产品验收仍开放。
+
+## 前一批基线与历史上下文
 
 基线e394f6d新正常包的真实Podman SSH／SFTP原生联调发现MCP文件审核滚动裁切：
 提案仅入待审、原文件SHA不变，但完整审核按钮在固定footer下方且滚轮未移出。

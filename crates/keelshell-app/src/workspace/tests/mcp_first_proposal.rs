@@ -160,9 +160,50 @@ const FILE_BASELINE: &str = "受控中文\n";
 
 async fn full_grant_with_pending_files(
     record_count: usize,
+    long_target: bool,
     cx: &mut TestAppContext,
-) -> (Harness, Vec<uuid::Uuid>) {
-    let h = Harness::new(cx);
+) -> (Harness, Vec<uuid::Uuid>, String) {
+    let mut h = Harness::new(cx);
+    let mut path = FILE_PATH.to_owned();
+    if long_target {
+        h.panes[1].terminal.update(cx, |terminal, cx| {
+            terminal.title = format!(
+                "{}\nreviewed identity end\u{202e}\u{001b}",
+                "Reviewed SSH target 中文 ".repeat(8)
+            );
+            cx.notify();
+        });
+        let session = h
+            .fixture
+            .workspace
+            .read_with(cx, |view, _| {
+                view.remote_sessions
+                    .get(&h.panes[1].terminal.entity_id())
+                    .cloned()
+            })
+            .checked_option("owned long-path fixture session");
+        h.runtime.block_on(async {
+            let sftp = session.sftp().await.checked("seed long review path");
+            path = "/approved".to_owned();
+            for index in 0..8 {
+                path.push_str(&format!("/part{index}-{}", "x".repeat(120)));
+                sftp.mkdir(&path).await.checked("seed canonical parent");
+            }
+            path.push_str("/完整目标-final.txt");
+            sftp.write(&path, FILE_BASELINE.as_bytes())
+                .await
+                .checked("seed exact long-path baseline");
+            sftp.close().await.checked("close long-path seed");
+        });
+        assert!(path.len() > 1024 && path.len() < 4096);
+        let label = h.panes[1].terminal.read_with(cx, |terminal, _| {
+            assert!(terminal.title.len() <= 256, "MCP display name byte limit");
+            crate::command_text::visible_command(&terminal.title)
+        });
+        assert!(label.len() > 200);
+        assert!(label.ends_with("reviewed identity end\\u{202e}\\u{001b}"));
+        h.initial_writes = h.files.filesystem.transfer_writes_started();
+    }
     let selection = "KeelShell controlled loopback fixture";
     // First-show terminal resize clears selection; capture only after the
     // actual SFTP pane has received its production layout.
@@ -227,7 +268,7 @@ async fn full_grant_with_pending_files(
                 "keelshell_propose_file_change",
                 json!({
                     "target":target,
-                    "path":FILE_PATH,
+                    "path":path,
                     "expected_sha256":keelshell_mcp::content_sha256(FILE_BASELINE),
                     "replacement":format!("scroll regression proposal {index:02}\n")
                         .repeat(if record_count == 1 { 120 } else { 1 }),
@@ -245,6 +286,17 @@ async fn full_grant_with_pending_files(
                 view.mcp_test_state(id),
                 Some(ActionState::PendingReview)
             ));
+            let (reviewed_path, diff) = view
+                .mcp_test_file_review(id)
+                .checked_option("complete immutable file review");
+            assert_eq!(reviewed_path, path);
+            if record_count == 1 {
+                assert_eq!(
+                    diff.matches("+ scroll regression proposal 00\n").count(),
+                    120
+                );
+                assert!(diff.contains("- 受控中文\n"));
+            }
         });
         actions.push(id);
     }
@@ -254,7 +306,7 @@ async fn full_grant_with_pending_files(
                 "keelshell_propose_file_change",
                 json!({
                     "target":target,
-                    "path":FILE_PATH,
+                    "path":path,
                     "expected_sha256":keelshell_mcp::content_sha256(FILE_BASELINE),
                     "replacement":"must not create record 33\n",
                 }),
@@ -265,7 +317,7 @@ async fn full_grant_with_pending_files(
             "the rendered 32-record case must reach the real admission limit"
         );
     }
-    (h, actions)
+    (h, actions, path)
 }
 
 fn contained(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
@@ -365,6 +417,7 @@ struct ReviewScrollScenario<'a> {
     gutter: bool,
     description: &'a str,
     long_diff: bool,
+    path: &'a str,
 }
 
 fn wheel_to_file_review(
@@ -379,6 +432,7 @@ fn wheel_to_file_review(
         gutter,
         description: scene,
         long_diff,
+        path,
     } = scenario;
     let viewport = window.find("mcp-scroll").bounds();
     assert!(window.find("mcp-scrollbar").visible(), "{scene}");
@@ -487,18 +541,130 @@ fn wheel_to_file_review(
         ));
     });
     assert!(window.try_find("mcp-disable").is_none(), "{scene}");
-    assert_eq!(
-        window.find("mcp-file-review-path").label(),
-        Some(FILE_PATH),
-        "{scene}"
-    );
+    let target_label = crate::command_text::visible_command(&h.panes[1].terminal.read(cx).title);
+    let state_label = i18n::t(cx, "待人工审阅", "Awaiting human review");
+    let review_dialog = window.find("mcp-file-review-dialog").bounds();
+    let review_header = window.find("mcp-file-review-header").bounds();
     let review_footer = window.find("mcp-file-review-footer").bounds();
+    let identity = [
+        "mcp-file-review-title",
+        "mcp-file-review-target",
+        "mcp-file-review-state",
+        "mcp-file-review-path",
+    ]
+    .map(|id| (id, window.find(id).bounds()));
+    let review_actions = [
+        "mcp-file-review-close",
+        "mcp-file-review-reject",
+        "mcp-file-review-approve",
+    ]
+    .map(|id| (id, window.find(id).bounds()));
     assert!(
         window.find("mcp-file-review-scrollbar").visible(),
         "{scene}"
     );
     let diff = window.find("mcp-file-review-diff").bounds();
     let review_viewport = window.find("mcp-file-review-scroll").bounds();
+    let fixed_review = |window: &mut Window| {
+        assert_eq!(
+            window.find("mcp-file-review-header").bounds(),
+            review_header,
+            "{scene}"
+        );
+        assert_eq!(
+            window.find("mcp-file-review-footer").bounds(),
+            review_footer,
+            "{scene}"
+        );
+        assert_eq!(
+            window.find("mcp-file-review-scroll").bounds(),
+            review_viewport,
+            "{scene}"
+        );
+        assert!(
+            contained(review_header, review_dialog)
+                && contained(review_footer, review_dialog)
+                && contained(review_dialog, window.bounds())
+                && review_header.bottom() <= review_viewport.origin.y
+                && review_viewport.bottom() <= review_footer.origin.y
+                && review_viewport.size.height > px(100.),
+            "{scene}: fixed identity must leave room for the complete diff and actions"
+        );
+        for (nodes, container) in [
+            (&identity[..], review_header),
+            (&review_actions[..], review_footer),
+        ] {
+            for &(id, bounds) in nodes {
+                let node = window.find(id);
+                assert_eq!(node.bounds(), bounds, "{scene}: scrolling moved {id}");
+                assert!(
+                    node.visible()
+                        && bounds.size.width > px(0.)
+                        && bounds.size.height > px(0.)
+                        && contained(bounds, container),
+                    "{scene}: {id} is clipped outside its fixed region: {bounds:?}"
+                );
+            }
+        }
+        assert_eq!(
+            window.find("mcp-file-review-target").label(),
+            Some(target_label.as_str()),
+            "{scene}"
+        );
+        assert_eq!(
+            window.find("mcp-file-review-state").label(),
+            Some(state_label),
+            "{scene}"
+        );
+        assert_eq!(
+            window.find("mcp-file-review-path").label(),
+            Some(path),
+            "{scene}"
+        );
+        assert_ne!(
+            window.find("mcp-file-review-approve").disabled(),
+            Some(true),
+            "{scene}"
+        );
+    };
+    fixed_review(window);
+    if path.len() > 1024 {
+        let path_viewport = window.find("mcp-file-review-path").bounds();
+        let path_text = window.find("mcp-file-review-path-text").bounds();
+        assert!(
+            path_text.size.width > path_viewport.size.width,
+            "{scene}: the complete long path must overflow its fixed row"
+        );
+        raw_wheel(
+            path_viewport.center(),
+            ScrollDelta::Pixels(point(px(-100000.), px(0.))),
+            window,
+            cx,
+        );
+        let at_end = window.find("mcp-file-review-path-text").bounds();
+        assert!(
+            at_end.origin.x < path_text.origin.x
+                && at_end.right() > path_viewport.origin.x
+                && at_end.right() <= path_viewport.right(),
+            "{scene}: horizontal wheel must reveal the complete filename at the right end: \
+             text={at_end:?}, viewport={path_viewport:?}"
+        );
+        assert_eq!(at_end.size, path_text.size, "{scene}");
+        assert_eq!(at_end.origin.y, path_text.origin.y, "{scene}");
+        fixed_review(window);
+        raw_wheel(
+            path_viewport.center(),
+            ScrollDelta::Pixels(point(px(100000.), px(0.))),
+            window,
+            cx,
+        );
+        assert_eq!(
+            window.find("mcp-file-review-path-text").bounds(),
+            path_text,
+            "{scene}: reverse horizontal wheel must restore the beginning of the full path"
+        );
+        fixed_review(window);
+    }
     if long_diff {
         assert!(
             diff.size.height > review_viewport.size.height,
@@ -506,6 +672,53 @@ fn wheel_to_file_review(
         );
     }
     if diff.bottom() > review_viewport.bottom() {
+        let position = point(
+            if gutter {
+                review_viewport.origin.x + px(2.)
+            } else {
+                review_viewport.center().x
+            },
+            review_viewport.center().y,
+        );
+        raw_wheel(position, delta, window, cx);
+        fixed_review(window);
+        assert!(
+            window.find("mcp-file-review-diff").bounds().origin.y < diff.origin.y,
+            "{scene}: raw wheel input must move the complete diff"
+        );
+        let at_end = |window: &mut Window| {
+            let scrolled = window.find("mcp-file-review-diff").bounds();
+            assert_eq!(
+                scrolled.size, diff.size,
+                "{scene}: scrolling resized the diff"
+            );
+            assert!(
+                scrolled.bottom() > review_viewport.origin.y
+                    && scrolled.bottom() <= review_viewport.bottom(),
+                "{scene}: the complete diff's final line is not visible: \
+                 diff={scrolled:?}, viewport={review_viewport:?}"
+            );
+        };
+        raw_wheel(
+            position,
+            ScrollDelta::Pixels(point(px(0.), px(-100000.))),
+            window,
+            cx,
+        );
+        fixed_review(window);
+        at_end(window);
+        raw_wheel(
+            position,
+            ScrollDelta::Pixels(point(px(0.), px(100000.))),
+            window,
+            cx,
+        );
+        fixed_review(window);
+        assert_eq!(
+            window.find("mcp-file-review-diff").bounds(),
+            diff,
+            "{scene}: reverse wheel input must restore the start of the full review"
+        );
         let bar = window.find("mcp-file-review-scrollbar").bounds();
         let before = window.find("mcp-file-review-diff").bounds();
         raw_drag(
@@ -518,17 +731,8 @@ fn wheel_to_file_review(
             window.find("mcp-file-review-diff").bounds().origin.y < before.origin.y,
             "{scene}: dragging the visible review scrollbar must move the complete diff"
         );
-        let end = window.find("mcp-file-review-diff").bounds().bottom();
-        assert!(
-            end > review_viewport.origin.y && end <= review_viewport.bottom(),
-            "{scene}: dragging to the end must reveal the complete diff's final line: \
-             end={end:?}, viewport={review_viewport:?}"
-        );
-        assert_eq!(
-            window.find("mcp-file-review-footer").bounds(),
-            review_footer,
-            "{scene}: dragging the diff must keep its review actions fixed"
-        );
+        fixed_review(window);
+        at_end(window);
     }
     let close = window.find("mcp-file-review-close");
     assert!(
@@ -544,22 +748,28 @@ fn wheel_to_file_review(
     });
 }
 
-async fn file_proposal_scroll_matrix(record_count: usize, cx: &mut TestAppContext) {
-    let (h, actions) = full_grant_with_pending_files(record_count, cx).await;
+async fn file_proposal_scroll_matrix(
+    record_count: usize,
+    long_target: bool,
+    cx: &mut TestAppContext,
+) {
+    let (h, actions, path) = full_grant_with_pending_files(record_count, long_target, cx).await;
     let indices = match record_count {
         1 => vec![0],
         6 => vec![0, 5],
         32 => vec![15, 31],
         _ => panic!("unsupported scroll regression fixture"),
     };
-    for family in crate::design::registry() {
+    for (family, theme) in crate::design::registry().iter().flat_map(|family| {
+        [keelshell_core::Theme::Light, keelshell_core::Theme::Dark].map(|theme| (family, theme))
+    }) {
         for language in [Language::ZhCn, Language::En] {
             for (width, height) in [(900., 580.), (1440., 900.)] {
                 cx.simulate_window_resize(h.fixture.window, size(px(width), px(height)));
                 cx.update_window(h.fixture.window, |_, window, cx| {
                     i18n::set_language(language, cx);
                     let mut settings = h.fixture.workspace.read(cx).state.settings.clone();
-                    settings.theme = family.preferred_appearance;
+                    settings.theme = theme;
                     settings.theme_family =
                         keelshell_core::ThemeId::new(family.id).checked("registered MCP theme");
                     settings.language = language;
@@ -586,7 +796,7 @@ async fn file_proposal_scroll_matrix(record_count: usize, cx: &mut TestAppContex
                     );
                     assert!(
                         window.find("mcp-clear-actions").bounds().origin.y < body.origin.y,
-                        "{} {language:?} {width}x{height}: dragging the MCP scrollbar \
+                        "{} {theme:?} {language:?} {width}x{height}: dragging the MCP scrollbar \
                          must move production content",
                         family.id
                     );
@@ -597,8 +807,8 @@ async fn file_proposal_scroll_matrix(record_count: usize, cx: &mut TestAppContex
                     ] {
                         for &index in &indices {
                             let scene = format!(
-                                "{} {language:?} {width}x{height}, {record_count} records, \
-                                 index={index}, delta={delta:?}, gutter={gutter}",
+                                "{} {theme:?} {language:?} {width}x{height}, {record_count} records, \
+                                 index={index}, delta={delta:?}, gutter={gutter}, long_target={long_target}",
                                 family.id
                             );
                             wheel_to_file_review(
@@ -609,6 +819,7 @@ async fn file_proposal_scroll_matrix(record_count: usize, cx: &mut TestAppContex
                                     gutter,
                                     description: &scene,
                                     long_diff: record_count == 1,
+                                    path: &path,
                                 },
                                 window,
                                 cx,
@@ -639,19 +850,26 @@ async fn file_proposal_scroll_matrix(record_count: usize, cx: &mut TestAppContex
 
 #[gpui_kit::test]
 async fn first_pending_file_with_full_grant_scrolls_to_clickable_review(cx: &mut TestAppContext) {
-    file_proposal_scroll_matrix(1, cx).await;
+    file_proposal_scroll_matrix(1, false, cx).await;
 }
 
 #[gpui_kit::test]
 async fn multiple_pending_files_scroll_to_first_and_last_clickable_reviews(
     cx: &mut TestAppContext,
 ) {
-    file_proposal_scroll_matrix(6, cx).await;
+    file_proposal_scroll_matrix(6, false, cx).await;
 }
 
 #[gpui_kit::test]
 async fn saturated_pending_files_scroll_to_middle_and_last_clickable_reviews(
     cx: &mut TestAppContext,
 ) {
-    file_proposal_scroll_matrix(32, cx).await;
+    file_proposal_scroll_matrix(32, false, cx).await;
+}
+
+#[gpui_kit::test]
+async fn long_pending_file_target_stays_pinned_while_complete_diff_scrolls(
+    cx: &mut TestAppContext,
+) {
+    file_proposal_scroll_matrix(1, true, cx).await;
 }
