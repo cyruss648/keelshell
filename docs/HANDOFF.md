@@ -12,6 +12,15 @@ SHA-256 分别为 `a8287b43bd112ffa569bae6fe0dc1021e0341819e15b45425d5061048bbab
 
 ## 2026-12-02 最新接续
 
+窗口关闭审核信息层级增量已完成源码实现和受影响包验证。关闭窗口、退出应用和安装更新
+分别显示精确意图与范围；每个参与窗口显示稳定序号、主机上下文、已拥有 SSH 会话数和
+文件草稿数。未知清理继续保留 owner，显示原始意图并要求人工核对后重新生成审核票据，
+不会自动重试。`workspace::tests::windows::` 为 `19 passed / 0 failed`，受影响包严格
+Clippy 通过，详见[ADR0164](adr/0164-window-close-review-surface.md)和
+[测试记录](testing/records/2026-12-02-window-close-review.md)。
+本批完整 `scripts/check.py`、独立非作者复核、真实 SSH/Podman 长流程、macOS 多窗口、
+Windows/Linux 桌面、IME、VoiceOver、签名、公证和安装验收仍开放。
+
 MCP 完整文件审核固定目标栏增量已经完成源码实现、专项回归和工程门禁复核。
 固定栏显示审阅标题、完整安全化连接名称、审核状态和规范远端路径；
 路径支持独立横向滚动，审核正文保持独立纵向滚动，底部暂不处理、拒绝和确认操作固定在模态底部。

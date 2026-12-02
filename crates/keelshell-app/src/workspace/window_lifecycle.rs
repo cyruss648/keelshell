@@ -1,5 +1,6 @@
 //! Exact window consent precedes authority revocation and bounded owner cleanup.
 use super::*;
+use gpui_kit::{assets::IconName, component::Icon};
 use std::time::Instant;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -7,6 +8,36 @@ pub(crate) enum CloseIntent {
     Window,
     Quit,
     Install,
+}
+
+impl CloseIntent {
+    fn title(self, cx: &App) -> &'static str {
+        match self {
+            Self::Window => t(cx, "关闭工作区窗口", "Close workspace window"),
+            Self::Quit => t(cx, "退出 KeelShell", "Quit KeelShell"),
+            Self::Install => t(cx, "安装更新并退出", "Install update and quit"),
+        }
+    }
+
+    fn summary(self, cx: &App) -> &'static str {
+        match self {
+            Self::Window => t(
+                cx,
+                "确认后只关闭当前窗口，并回收它拥有的 SSH 和后台 worker。",
+                "Only this window will close after confirmation. Its SSH sessions and background workers will be reclaimed.",
+            ),
+            Self::Quit => t(
+                cx,
+                "确认后关闭当前配置组中的全部窗口，再退出应用。",
+                "All windows in this configuration group will close before the application quits.",
+            ),
+            Self::Install => t(
+                cx,
+                "确认后回收当前配置组中的全部窗口，再安装已审核的更新。",
+                "All windows in this configuration group will be reclaimed before the reviewed update is installed.",
+            ),
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -23,6 +54,8 @@ struct Drafts {
 struct Snapshot {
     id: uuid::Uuid,
     native: WindowId,
+    sequence: usize,
+    context: String,
     tabs: Vec<EntityId>,
     pane_revision: u64,
     sessions: Vec<SshSession>,
@@ -33,6 +66,8 @@ impl Snapshot {
     fn same(&self, other: &Self) -> bool {
         self.id == other.id
             && self.native == other.native
+            && self.sequence == other.sequence
+            && self.context == other.context
             && self.tabs == other.tabs
             && self.pane_revision == other.pane_revision
             && self.drafts == other.drafts
@@ -241,9 +276,18 @@ impl Workspace {
         files.sort_by_key(|(id, _)| *id);
         files.dedup_by_key(|(id, _)| *id);
         let sessions = self.owned_window_sessions.clone();
+        let (_, context) = self.current_window_summary(cx);
+        let summary = self
+            .app_windows
+            .read(cx)
+            .summaries()
+            .into_iter()
+            .find(|summary| summary.id == self.window_id);
         Snapshot {
             id: self.window_id,
             native: self.native_window.window_id(),
+            sequence: summary.as_ref().map_or(0, |summary| summary.sequence),
+            context,
             tabs: self.tabs.iter().map(Entity::entity_id).collect(),
             pane_revision: self.pane_generation,
             sessions,
@@ -740,32 +784,154 @@ impl Workspace {
     }
 
     pub(super) fn window_close_modal(&self, cx: &mut Context<Self>) -> AnyElement {
+        let visual = crate::design::palette(cx);
+        let components = crate::design::components(cx);
         let title = div()
-            .text_lg()
-            .child(t(cx, "关闭窗口审核", "Review window close"))
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .p_2()
+                    .rounded(px(components.control_radius))
+                    .bg(rgb(visual.danger_surface))
+                    .text_color(rgb(visual.danger))
+                    .child(Icon::new(IconName::Lock).size_4()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(t(
+                        cx,
+                        "关闭审核",
+                        "Close review",
+                    )))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(visual.muted))
+                            .child(self.close_review_title(cx)),
+                    ),
+            )
             .into_any_element();
         let mut body = div().flex().flex_col().gap_3();
         if let Some(unknown) = &self.cleanup_unknown {
-            body = body.child(unknown.message.render(cx)).child(t(
-                cx,
-                "请核对原连接和 worker 状态，再选择重新审核；也可以保留窗口继续处理。",
-                "Inspect the original connection and worker state, then choose a fresh review. You can also retain the window and continue working.",
-            ));
+            body = body
+                .child(
+                    div()
+                        .id("window-close-unknown-card")
+                        .test_support()
+                        .p_3()
+                        .rounded(px(components.control_radius))
+                        .bg(rgb(visual.danger_surface))
+                        .border_1()
+                        .border_color(rgb(visual.danger_border))
+                        .flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_color(rgb(visual.danger))
+                                .child(Icon::new(IconName::CircleAlert).size_4()),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(visual.danger))
+                                        .child(t(
+                                            cx,
+                                            "清理结果需要人工核对",
+                                            "Cleanup needs a human check",
+                                        )),
+                                )
+                                .child(unknown.message.render(cx))
+                                .child(t(
+                                    cx,
+                                    "请核对原连接和 worker 状态，再选择重新审核。",
+                                    "Inspect the original connection and worker state, then choose a fresh review.",
+                                )),
+                        ),
+                )
+                .child(self.close_review_scope(cx));
         } else if let Some(message) = &self.closing {
-            body = body.child(message.render(cx));
+            body = body.child(
+                div()
+                    .id("window-close-progress-card")
+                    .test_support()
+                    .p_3()
+                    .rounded(px(components.control_radius))
+                    .bg(rgb(visual.canvas))
+                    .border_1()
+                    .border_color(rgb(visual.border))
+                    .flex()
+                    .items_start()
+                    .gap_2()
+                    .child(Icon::new(IconName::Lock).size_4())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child(t(
+                                cx,
+                                "正在回收窗口资源",
+                                "Reclaiming window resources",
+                            )))
+                            .child(message.render(cx)),
+                    ),
+            );
         } else if let Some(review) = &self.close_review {
-            body = body.child(t(cx,
-                "确认后将丢弃这些窗口的未保存草稿、撤销审核，并关闭各自的 SSH。不会自动保存布局。",
-                "Confirmation discards these windows' unsaved drafts, revokes reviews and closes their own SSH. Layouts are not saved automatically.",
-            ));
+            body = body
+                .child(self.close_review_scope(cx))
+                .child(
+                    div()
+                        .id("window-close-warning-card")
+                        .test_support()
+                        .p_3()
+                        .rounded(px(components.control_radius))
+                        .bg(rgb(visual.danger_surface))
+                        .border_1()
+                        .border_color(rgb(visual.danger_border))
+                        .flex()
+                        .items_start()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_color(rgb(visual.danger))
+                                .child(Icon::new(IconName::CircleAlert).size_4()),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(visual.danger))
+                                        .child(t(cx, "确认前请检查待丢弃内容", "Check retained work before confirming")),
+                                )
+                                .child(t(
+                                    cx,
+                                    "确认后会撤销当前审核、关闭 SSH，并丢弃未保存的窗口草稿。布局不会自动保存。",
+                                    "Confirmation revokes current reviews, closes SSH and discards unsaved window drafts. Layout is not saved automatically.",
+                                )),
+                        ),
+                );
             for snapshot in &review.windows {
-                body = body.child(format!(
-                    "{} · {} SSH · {} {}",
-                    &snapshot.id.to_string()[..8],
-                    snapshot.sessions.len(),
-                    snapshot.drafts.files.len(),
-                    t(cx, "文件草稿快照", "file draft snapshots")
-                ));
+                body = body.child(self.close_review_window_card(snapshot, cx));
             }
         }
         let footer = div()
@@ -822,6 +988,185 @@ impl Workspace {
                 body.into_any_element(),
                 footer,
             ))
+            .into_any_element()
+    }
+
+    fn close_review_title(&self, cx: &mut Context<Self>) -> &'static str {
+        self.close_review
+            .as_ref()
+            .map(|review| review.intent)
+            .or_else(|| self.cleanup_unknown.as_ref().map(|unknown| unknown.intent))
+            .or(self.closing_intent)
+            .map_or_else(
+                || t(cx, "资源清理状态", "Resource cleanup status"),
+                |intent| intent.title(cx),
+            )
+    }
+
+    fn close_review_scope(&self, cx: &mut Context<Self>) -> AnyElement {
+        let visual = crate::design::palette(cx);
+        let Some(intent) = self
+            .close_review
+            .as_ref()
+            .map(|review| review.intent)
+            .or_else(|| self.cleanup_unknown.as_ref().map(|unknown| unknown.intent))
+            .or(self.closing_intent)
+        else {
+            return div().into_any_element();
+        };
+        let scope_detail = self.close_review.as_ref().map_or_else(
+            || {
+                t(
+                    cx,
+                    "请核对清理结果后重新审核。",
+                    "Inspect the cleanup result before reviewing again.",
+                )
+                .to_owned()
+            },
+            |review| {
+                format!(
+                    "{} {}",
+                    review.windows.len(),
+                    t(cx, "个窗口参与本次审核", "window(s) in this review")
+                )
+            },
+        );
+        div()
+            .id("window-close-scope-card")
+            .test_support()
+            .role(accesskit::Role::Group)
+            .aria_label(intent.title(cx))
+            .p_3()
+            .rounded(px(crate::design::components(cx).control_radius))
+            .bg(rgb(visual.canvas))
+            .border_1()
+            .border_color(rgb(visual.border))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(intent.title(cx)),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(visual.muted))
+                    .child(intent.summary(cx)),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(visual.muted))
+                    .child(scope_detail),
+            )
+            .into_any_element()
+    }
+
+    fn close_review_window_card(&self, snapshot: &Snapshot, cx: &mut Context<Self>) -> AnyElement {
+        let visual = crate::design::palette(cx);
+        let components = crate::design::components(cx);
+        let sessions = snapshot.sessions.len();
+        let files = snapshot.drafts.files.len();
+        let session_label = t(cx, "SSH 会话", "SSH session");
+        let file_label = t(cx, "文件草稿", "file draft");
+        let accessible_label = if i18n::language(cx) == Language::ZhCn {
+            format!(
+                "{} {}，{}，{} {}，{} {}",
+                t(cx, "窗口", "Window"),
+                snapshot.sequence,
+                snapshot.context,
+                sessions,
+                session_label,
+                files,
+                file_label
+            )
+        } else {
+            format!(
+                "{} {}: {}, {} {}, {} {}",
+                t(cx, "窗口", "Window"),
+                snapshot.sequence,
+                snapshot.context,
+                sessions,
+                session_label,
+                files,
+                file_label
+            )
+        };
+        div()
+            .id(("window-close-window-card", snapshot.sequence))
+            .test_support()
+            .role(accesskit::Role::Group)
+            .aria_label(accessible_label)
+            .p_3()
+            .rounded(px(components.control_radius))
+            .bg(rgb(visual.surface))
+            .border_1()
+            .border_color(rgb(visual.border))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .p_1()
+                            .rounded(px(components.control_radius))
+                            .bg(rgb(visual.selected))
+                            .text_color(rgb(visual.accent))
+                            .child(Icon::new(IconName::PanelsTopLeft).size_3()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child(format!(
+                                "{} {}",
+                                t(cx, "窗口", "Window"),
+                                snapshot.sequence
+                            )))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(visual.muted))
+                                    .child(snapshot.context.clone()),
+                            ),
+                    ),
+            )
+            .child(
+                div().flex().flex_wrap().gap_2().text_xs().children([
+                    div()
+                        .px_2()
+                        .py_1()
+                        .rounded(px(components.control_radius))
+                        .bg(rgb(visual.canvas))
+                        .text_color(rgb(visual.muted))
+                        .child(format!("{} {}", sessions, session_label)),
+                    div()
+                        .px_2()
+                        .py_1()
+                        .rounded(px(components.control_radius))
+                        .bg(rgb(if files == 0 {
+                            visual.canvas
+                        } else {
+                            visual.danger_surface
+                        }))
+                        .text_color(rgb(if files == 0 {
+                            visual.muted
+                        } else {
+                            visual.danger
+                        }))
+                        .child(format!("{} {}", files, file_label)),
+                ]),
+            )
             .into_any_element()
     }
 }

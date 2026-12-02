@@ -801,6 +801,20 @@ Windows/Linux desktop, multi-display geometry, IME and VoiceOver remain separate
 acceptance boundaries. See [ADR 0123](../adr/0123-workspace-window-switcher.md) and the
 [test record](../testing/records/2026-11-08-workspace-window-switcher.md).
 
+## 2026-12-02: window close review surface
+
+Window close, application quit and reviewed update installation now expose their exact
+intent and scope before authority revocation. The review shows each participating
+window's stable sequence, active host context, owned SSH session count and file draft
+count. Unknown cleanup preserves the owner and original intent, shows a human-check
+state, and requires an explicit acknowledgement before a fresh review is generated.
+The existing snapshot, stale-ticket, bounded cleanup, sibling isolation and no-automatic-
+retry rules remain the authorization boundary. Focused GPUI coverage and affected-package
+Clippy pass for this candidate. Full engineering gates, independent review, native
+multi-window behavior, cross-platform desktop input, real SSH/Podman flows and release
+acceptance remain open. See [ADR 0164](../adr/0164-window-close-review-surface.md) and
+the [test record](../testing/records/2026-12-02-window-close-review.md).
+
 ## 2026-11-07: session, connection library and AI assistant surface candidate
 
 The connection library now exposes its active scope, result count, search summary and
