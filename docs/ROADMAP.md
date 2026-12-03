@@ -20,6 +20,7 @@ SHA-256 为 `43c37301daf54260c50baead08b71ff49140bd4c96a0d45b3f82aa7b453d82d8`�
 - 上一轮完整门禁发现 `remote_only` 架构守护测试误读根 workspace 依赖，已修正为区分 package 实际依赖和 workspace 集中声明。修复前源码的第二轮 `scripts/check.py` 为 exit 0，Python 529 通过/3 跳过、应用 1422 通过/0 失败/2 忽略。当前 TransportGate、审核绑定回收和 workspace Rust 最低版本声明源码的完整门禁已返回 0，workspace 为 `3505 passed / 0 failed / 68 ignored`，应用为 `1428 passed / 0 failed / 2 ignored`，三个 controller 阶段均完成。独立复核 P0–P3 均为 0，源码已提交。原生新固定目标栏的完整待审提案证据、AI 真实供应商和三平台原生编辑器流程尚未形成。完整产品、三平台原生桌面、FILE-05/M4、发行和跨平台辅助技术验收继续开放。
 - main 整合后的首轮完整门禁发现磁盘监控选择器的两项布局回归，`98b4aea` 恢复固定高度后重新执行完整 `scripts/check.py`，workspace 为 `3505 passed / 0 failed / 68 ignored`，应用为 `1428 passed / 0 failed / 2 ignored`，Python 为 `529 passed / 3 skipped`，格式、严格 Clippy、依赖策略和三个 controller 全部通过。该提交已推送到远端 `main`。原生新固定目标栏的完整待审提案证据、AI 真实供应商和三平台原生编辑器流程尚未形成。完整产品、三平台原生桌面、FILE-05/M4、发行和跨平台辅助技术验收继续开放。
 - Windows CDB 诊断候选已整合到当前 `main`。`e62aea9` 固定 `-netsyms:no` 为单一参数，`f0e43e2` 增加固定词汇、有限计数和隐私边界解析回执。当前脚本专项为 `85 tests / 83 passed / 2 skipped`，整仓最终门禁为 `3505 passed / 0 failed / 68 ignored`、Python `542 tests / 3 skipped`。这些结果只覆盖离线脚本和受控 POSIX 进程，真实 Windows/CDB、原应用异常原因、三平台桌面和发行仍开放，详见[Windows CDB 整合记录](testing/records/2026-12-03-windows-cdb-main-integration.md)。
+- 最终交接清理已完成。基础仓库为 `/Users/hdh/work/develop/projects/keelshell`，本地和远端只保留 `main`，唯一 worktree 已切换到该分支。其它分支尖端已通过远端 `archive/2026-12-03/` tag 保留，KeelShell 专属 `target`、忽略 `work`、临时 worktree 和临时日志已回收，详见[最终交接清理记录](testing/records/2026-12-03-final-handoff-cleanup.md)。
 
 ## 产品与工程约束
 

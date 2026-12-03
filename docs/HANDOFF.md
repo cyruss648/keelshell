@@ -72,10 +72,18 @@ IME、VoiceOver、签名、公证和安装验收仍开放。
 随后用独立日志回执重新运行完整门禁，`scripts/check.py` 返回 `0`。这些结果只证明
 离线脚本和受控 POSIX 进程边界，真实 Windows/CDB 调试器、原应用异常诊断和三平台
 桌面仍保持未验证。独立复核没有发现源码 P0、P1 或运行时 P2，发现的一个历史测试记录
-证据绑定 P2 已在当前交接文档更新中修复。`main` 已完成本地整合，当前只剩按用户
-交接要求完成资源清理。
-本次功能提交的 local、tracking 和 remote SHA 将在推送后读回，
+证据绑定 P2 已在当前交接文档更新中修复。`main` 已完成本地整合、推送和资源清理。
+最终清理记录见[最终交接清理记录](testing/records/2026-12-03-final-handoff-cleanup.md)。
+当前基础仓库已切换到 `main`，本地与远端各只保留 main 分支。
 完整门禁结果见[main 整合门禁记录](testing/records/2026-12-03-main-integration-gate.md)。
+
+最终交接状态已在 2026-12-03 完成。基础仓库为
+`/Users/hdh/work/develop/projects/keelshell`，唯一 Git worktree 为该目录。
+清理开始前的源码基线、local branch、tracking branch 和 `origin/main` 已读回一致。
+所有其它本地与远端分支已删除，分支尖端通过远端 `archive/2026-12-03/` tag 保留。
+KeelShell 专属 Cargo `target`、忽略的历史 `work`、临时 worktree 目录和 `/tmp` 临时项
+已按来源核对并回收。新主机接续时直接从 `main` 读取本页、`PROJECT_STATUS.md`、
+`PROJECT_STATUS.json` 和 `ROADMAP.md`，用户只需说“继续推进目标”。
 
 MCP 完整文件审核固定目标栏增量已经完成源码实现、专项回归和工程门禁复核。
 固定栏显示审阅标题、完整安全化连接名称、审核状态和规范远端路径；
