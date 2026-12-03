@@ -4,15 +4,15 @@
     "name": "KeelShell",
     "repository": "https://github.com/cyruss648/keelshell",
     "branch": "main",
-    "revision": "98b4aead940a2cddbe22b24888e4c3f2546972b0",
-    "revision_short": "98b4aea",
-    "updated_at": "2026-12-03T14:17:47+08:00",
+    "revision": "f0e43e854f49d290ca47cd35f6210484c3ca788",
+    "revision_short": "f0e43e2",
+    "updated_at": "2026-12-03T15:08:50+08:00",
     "timezone": "Asia/Shanghai"
   },
   "session": {
     "state": "handoff_cleanup_in_progress",
-    "headline": "main 已整合并推送，正在完成分支、worktree 和临时资源清理",
-    "detail": "main 已完成窗口生命周期与视觉整合，AI 审核命令片段保存、一次性审核绑定、保存回调上下文校验、会话标签生命周期投影、TransportGate、磁盘监控选择器回归修复和审核绑定回收专项均已进入 main。Rust/Cargo 实测为 1.100.1，修复后的完整 scripts/check.py 已返回 0，workspace 为 3505 passed / 0 failed / 68 ignored，应用为 1428 passed / 0 failed / 2 ignored，Python 工具测试为 529 passed / 3 skipped。当前正在清理已审计的分支、worktree 和临时资源。",
+    "headline": "main 已整合并完成最终门禁，正在完成分支、worktree 和临时资源清理",
+    "detail": "main 已完成窗口生命周期与视觉整合，AI 审核命令片段保存、一次性审核绑定、保存回调上下文校验、会话标签生命周期投影、TransportGate、磁盘监控选择器回归修复、审核绑定回收和 Windows CDB 离线诊断脚本均已进入 main。Rust/Cargo 实测为 1.100.1，最终 scripts/check.py 已返回 0，workspace 为 3505 passed / 0 failed / 68 ignored，应用为 1428 passed / 0 failed / 2 ignored，Python 工具测试为 542 tests / 3 skipped。当前正在清理已审计的分支、worktree 和临时资源。",
     "started_at": "2026-11-07T14:05:09+08:00",
     "owner": "Codex local session",
     "next": "完成已审计的分支、worktree 和临时资源清理，然后将基础仓库切换到 main 并把状态更新为可交接。"
@@ -20,10 +20,10 @@
   "summary": {
     "headline": "main 已完成当前批次整合，产品目标仍在进行中",
     "facts": [
-      "当前源码提交基线为 98b4aead940a2cddbe22b24888e4c3f2546972b0，local、tracking 和 remote SHA 已一致。",
+      "当前源码提交基线为 f0e43e854f49d290ca47cd35f6210484c3ca788，候选代码已在本地 main 完成整合，推送后补写 local、tracking 和 remote SHA。",
       "本机实际使用 Rust/Cargo 1.100.1，workspace 集中声明最低 Rust 版本 1.100，仓库不固定精确 Rust 工具链，直接 registry 依赖继续集中在 workspace.dependencies 并使用 x.y 声明。",
       "当前续接专项为命令审核目标 1 项、片段编辑器 11 项、AI 片段保存 10 项、审核绑定 3 项、session tabs 9 项、tooltip i18n 5 项、生命周期回归 4 项、审核绑定回收 1 项、SSH bridge 15 项、ZModem 关闭控制 1 项和 worker 启动错误显示 1 项通过，相关源码已整合到 main。",
-      "当前 main 的完整 scripts/check.py 已返回 0，workspace 为 3505 passed / 0 failed / 68 ignored，其中 keelshell-app 为 1428 passed / 0 failed / 2 ignored，Python 工具测试为 529 passed / 3 skipped，格式、严格 Clippy、依赖策略和三个 controller 阶段均通过。98b4aea 的独立复核待以最终报告回写。三平台真实桌面、真实 SSH/Podman 长流程和发行验收仍开放。"
+      "当前 main 的完整 scripts/check.py 已返回 0，workspace 为 3505 passed / 0 failed / 68 ignored，其中 keelshell-app 为 1428 passed / 0 failed / 2 ignored，Python 工具测试为 542 tests / 3 skipped，格式、严格 Clippy、依赖策略和三个 controller 阶段均通过。Windows CDB 脚本专项为 85 tests / 83 passed / 2 skipped。三平台真实桌面、真实 SSH/Podman 长流程和发行验收仍开放。"
     ]
   },
   "workstreams": [
@@ -119,7 +119,7 @@
     "gate": {
       "name": "current-worktree-full-gate",
       "status": "passed",
-      "details": "当前 main 的完整 scripts/check.py 已返回 0。workspace 为 3505 passed / 0 failed / 68 ignored，其中 keelshell-app 为 1428 passed / 0 failed / 2 ignored，Python 工具测试为 529 passed / 3 skipped，格式、严格 Clippy、依赖策略和三个 controller 阶段均通过。98b4aea 的独立复核结果将单独记录。"
+      "details": "当前 main 的完整 scripts/check.py 已返回 0。workspace 为 3505 passed / 0 failed / 68 ignored，其中 keelshell-app 为 1428 passed / 0 failed / 2 ignored，Python 工具测试为 542 tests / 3 skipped，格式、严格 Clippy、依赖策略和三个 controller 阶段均通过。Windows CDB 脚本专项为 85 tests / 83 passed / 2 skipped，真实 Windows/CDB 运行仍开放。"
     },
     "native": {
       "status": "limited",
@@ -127,7 +127,7 @@
     },
     "release": {
       "status": "open",
-      "details": "main 已在 98b4aea 完成本地整合、完整源码门禁和远端推送，local、tracking 和 remote SHA 一致。分支、worktree 和临时资源正在按审计结果清理。三平台原生桌面、签名安装和发行验收继续开放。"
+      "details": "main 已在 f0e43e2 完成本地整合和最终源码门禁，分支、worktree 和临时资源正在按审计结果清理。推送后的 local、tracking 和 remote SHA 将在最终交接读回。三平台原生桌面、签名安装和发行验收继续开放。"
     }
   },
   "blockers": [
@@ -152,6 +152,18 @@
     "secret_policy": "不写入凭据、主密码、私钥、nonce 或带访问权的 URL。"
   },
   "recent_commits": [
+    {
+      "sha": "f0e43e854f49d290ca47cd35f6210484c3ca788",
+      "short_sha": "f0e43e2",
+      "date": "2026-12-03T15:08:50+08:00",
+      "title": "test(windows): expose bounded debugger parser diagnostics"
+    },
+    {
+      "sha": "e62aea9090a7d1d19035da1150d2d13af6c7751f",
+      "short_sha": "e62aea9",
+      "date": "2026-12-03T15:08:50+08:00",
+      "title": "fix(ci): use attached CDB network symbol option"
+    },
     {
       "sha": "98b4aead940a2cddbe22b24888e4c3f2546972b0",
       "short_sha": "98b4aea",

@@ -1,8 +1,14 @@
 # Windows CDB fixed-vocabulary parser trace — 2026-10-08
 
-This is a diagnostic candidate based on `e8c2fdc2a184903251e7b11aebdd80b75cd2d816`.
-It has not been imported, committed, pushed, or dispatched on Windows. Offline
-parser and owned POSIX child checks do not prove CDB or Windows application acceptance.
+This record describes the diagnostic candidate based on
+`e8c2fdc2a184903251e7b11aebdd80b75cd2d816` as it stood on 2026-10-08. At that
+time it had not been imported, committed, pushed, or dispatched on Windows.
+The candidate was later integrated into `main` by
+`e62aea9090a7d1d19035da1150d2d13af6c7751f` and
+`f0e43e241c576aecc49d9323a998d9e25f55f2bc`. Current source counts and the final
+gate are recorded in
+[`2026-12-03-windows-cdb-main-integration.md`](2026-12-03-windows-cdb-main-integration.md).
+Offline parser and owned POSIX child checks do not prove CDB or Windows application acceptance.
 
 ## Observed gap
 
@@ -46,14 +52,13 @@ cause for this run, so this candidate does not change those commands or broaden
 accepted text. The longest generated command is 1,437 characters, within the
 documented [4,096-character command limit](https://learn.microsoft.com/en-us/windows-hardware/drivers/debuggercmds/using-debugger-commands).
 
-## Actual checks
+## Historical candidate checks
 
-- New focused checks: 10/10 PASS; owner wait 0, reaped, original group absent,
+- New focused checks for the historical candidate: 10/10 PASS; owner wait 0, reaped, original group absent,
   no outer timeout, 0.194262 seconds.
-- Full `test_windows_native_crash.py`: 72 tests, 71 PASS and one Windows native
-  control SKIP; owner wait 0, reaped, original group absent, no outer timeout,
-  4.846082 seconds. This is the whole file, not the project-wide Python suite;
-  the six other original script tests are not included in that count.
+- The historical candidate run of `test_windows_native_crash.py` had 72 tests,
+  71 PASS and one Windows native control SKIP. This is a historical result for
+  the pre-integration candidate, not the current `main` count.
 - All 62 original test-method AST bodies are unchanged. Fifty-one unmarked
   parser variants produce identical errors, events and harness output in the
   exact baseline and candidate.
@@ -96,6 +101,8 @@ does not substitute for the new Windows diagnostic.
 
 Original output and receipts are in the ignored
 `work/windows-cdb-parser-trace-root-20261008-v1/gates/` directory. This status
-paragraph is a subsequent documentation-only successor. Functional crash
-repair, exact new Windows controls, original application diagnosis, main
-integration and release acceptance remain open.
+paragraph is a subsequent documentation-only successor. At the time of this
+historical record, functional crash repair, exact new Windows controls, original
+application diagnosis, main integration and release acceptance remained open.
+The current main integration status is maintained in
+[`2026-12-03-windows-cdb-main-integration.md`](2026-12-03-windows-cdb-main-integration.md).

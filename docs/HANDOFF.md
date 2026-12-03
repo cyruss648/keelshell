@@ -19,8 +19,10 @@ SHA-256 分别为 `a8287b43bd112ffa569bae6fe0dc1021e0341819e15b45425d5061048bbab
 
 ## 2026-12-03 最新接续
 
-当前 `main` 最后一个已提交源码基线为 `98b4aea`。`46103c5` 已将已验证候选整合到
-`main`，`98b4aea` 修复整合后发现的磁盘监控选择器布局回归，工作区当前无未提交改动。
+当前 `main` 的本次功能提交基线为 `f0e43e2`。`46103c5` 已将已验证候选整合到
+`main`，`98b4aea` 修复整合后发现的磁盘监控选择器布局回归，`e62aea9` 修正
+Windows CDB 网络符号参数边界，`f0e43e2` 增加固定词汇诊断解析回执。当前工作区
+在文档更新前无未提交源码改动。
 `8013011` 是本批状态文档的前一个基线。Rust/Cargo 实测为 `1.100.1`，workspace
 现在集中声明最低 Rust 版本 `1.100`，六个成员 crate 通过 workspace 继承。项目没有
 `rust-toolchain.toml` 或其它精确 toolchain pin，因此 Cargo 继续使用当前开发环境或
@@ -66,10 +68,13 @@ IME、VoiceOver、签名、公证和安装验收仍开放。
 [传输关闭门禁记录](testing/records/2026-12-03-transport-close-gate-and-review-binding.md)。
 修复后的完整门禁已完成所有阶段，workspace 测试解析为 `3505 passed / 0 failed / 68 ignored`，
 其中 `keelshell-app` 为 `1428 passed / 0 failed / 2 ignored`，Python 工具测试为
-`529 passed / 3 skipped`。随后用独立日志回执重新运行完整门禁，`scripts/check.py`
-返回 `0`。独立复核以当前工作树有效内容为对象，P0–P3 均为 0，没有发现阻断合并的
-问题。`main` 已完成本地整合、完整门禁和远端推送，当前只剩按用户交接要求完成资源清理。
-main 的 local、tracking 和 remote SHA 均为 `98b4aead940a2cddbe22b24888e4c3f2546972b0`，
+`542 tests / 3 skipped`。Windows CDB 脚本专项为 `85 tests / 83 passed / 2 skipped`。
+随后用独立日志回执重新运行完整门禁，`scripts/check.py` 返回 `0`。这些结果只证明
+离线脚本和受控 POSIX 进程边界，真实 Windows/CDB 调试器、原应用异常诊断和三平台
+桌面仍保持未验证。独立复核没有发现源码 P0、P1 或运行时 P2，发现的一个历史测试记录
+证据绑定 P2 已在当前交接文档更新中修复。`main` 已完成本地整合，当前只剩按用户
+交接要求完成资源清理。
+本次功能提交的 local、tracking 和 remote SHA 将在推送后读回，
 完整门禁结果见[main 整合门禁记录](testing/records/2026-12-03-main-integration-gate.md)。
 
 MCP 完整文件审核固定目标栏增量已经完成源码实现、专项回归和工程门禁复核。
