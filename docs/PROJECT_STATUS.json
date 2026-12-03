@@ -3,27 +3,27 @@
   "project": {
     "name": "KeelShell",
     "repository": "https://github.com/cyruss648/keelshell",
-    "branch": "feature/window-lifecycle-close-reconnect-20261202",
-    "revision": "56661c2b38714ef59205632e4cf26ab5a76e58ca",
-    "revision_short": "56661c2",
-    "updated_at": "2026-12-03T00:19:54+08:00",
+    "branch": "main",
+    "revision": "98b4aead940a2cddbe22b24888e4c3f2546972b0",
+    "revision_short": "98b4aea",
+    "updated_at": "2026-12-03T14:17:47+08:00",
     "timezone": "Asia/Shanghai"
   },
   "session": {
-    "state": "in_progress",
-    "headline": "当前完整门禁与独立复核完成，等待远端推送与 main 收口",
-    "detail": "当前工作树继续开发 KeelShell 的原生 GPUI Kit 功能。AI 审核命令片段保存、一次性审核绑定、保存回调上下文校验、会话标签生命周期投影、TransportGate 和审核绑定回收专项已通过。修复后的完整 scripts/check.py 已返回 0，workspace 为 3505 passed / 0 failed / 68 ignored，应用为 1428 passed / 0 failed / 2 ignored，Python 工具测试为 529 passed / 3 skipped。独立复核 P0–P3 均为 0。源码已提交为 56661c2。",
+    "state": "handoff_cleanup_in_progress",
+    "headline": "main 已整合并推送，正在完成分支、worktree 和临时资源清理",
+    "detail": "main 已完成窗口生命周期与视觉整合，AI 审核命令片段保存、一次性审核绑定、保存回调上下文校验、会话标签生命周期投影、TransportGate、磁盘监控选择器回归修复和审核绑定回收专项均已进入 main。Rust/Cargo 实测为 1.100.1，修复后的完整 scripts/check.py 已返回 0，workspace 为 3505 passed / 0 failed / 68 ignored，应用为 1428 passed / 0 failed / 2 ignored，Python 工具测试为 529 passed / 3 skipped。当前正在清理已审计的分支、worktree 和临时资源。",
     "started_at": "2026-11-07T14:05:09+08:00",
     "owner": "Codex local session",
-    "next": "推送当前分支并读回 local、tracking 和 remote SHA，随后完成 main 整合与资源清理。"
+    "next": "完成已审计的分支、worktree 和临时资源清理，然后将基础仓库切换到 main 并把状态更新为可交接。"
   },
   "summary": {
-    "headline": "产品目标仍在进行中，当前批次已完成完整门禁与独立复核",
+    "headline": "main 已完成当前批次整合，产品目标仍在进行中",
     "facts": [
-      "当前源码提交基线为 56661c2b38714ef59205632e4cf26ab5a76e58ca，状态文档将随本次交接回写一并提交。",
+      "当前源码提交基线为 98b4aead940a2cddbe22b24888e4c3f2546972b0，local、tracking 和 remote SHA 已一致。",
       "本机实际使用 Rust/Cargo 1.100.1，workspace 集中声明最低 Rust 版本 1.100，仓库不固定精确 Rust 工具链，直接 registry 依赖继续集中在 workspace.dependencies 并使用 x.y 声明。",
-      "当前续接专项为命令审核目标 1 项、片段编辑器 11 项、AI 片段保存 10 项、审核绑定 3 项、session tabs 9 项、tooltip i18n 5 项、生命周期回归 4 项、审核绑定回收 1 项、SSH bridge 15 项、ZModem 关闭控制 1 项和 worker 启动错误显示 1 项通过。",
-      "当前 TransportGate、审核绑定回收和 workspace Rust 最低版本声明源码的完整 scripts/check.py 已返回 0，workspace 为 3505 passed / 0 failed / 68 ignored，应用为 1428 passed / 0 failed / 2 ignored，Python 工具测试为 529 passed / 3 skipped，独立复核 P0–P3 均为 0。三平台真实桌面、真实 SSH/Podman 长流程和发行验收仍开放。"
+      "当前续接专项为命令审核目标 1 项、片段编辑器 11 项、AI 片段保存 10 项、审核绑定 3 项、session tabs 9 项、tooltip i18n 5 项、生命周期回归 4 项、审核绑定回收 1 项、SSH bridge 15 项、ZModem 关闭控制 1 项和 worker 启动错误显示 1 项通过，相关源码已整合到 main。",
+      "当前 main 的完整 scripts/check.py 已返回 0，workspace 为 3505 passed / 0 failed / 68 ignored，其中 keelshell-app 为 1428 passed / 0 failed / 2 ignored，Python 工具测试为 529 passed / 3 skipped，格式、严格 Clippy、依赖策略和三个 controller 阶段均通过。98b4aea 的独立复核待以最终报告回写。三平台真实桌面、真实 SSH/Podman 长流程和发行验收仍开放。"
     ]
   },
   "workstreams": [
@@ -31,8 +31,8 @@
       "id": "ai-reviewed-snippet",
       "title": "AI 审核命令保存为片段",
       "priority": "P1",
-      "status": "in_progress",
-      "stage": "完整门禁与独立复核完成，提交待完成",
+      "status": "limited_native",
+      "stage": "已整合到 main，工程门禁通过",
       "summary": "shell 建议和诊断步骤统一通过 SaveSuggestion 进入一次性审核绑定，Workspace 在打开和最终保存时都绑定并校验 session、target、审核时间、response revision、editor identity、modal generation 和 configuration epoch。",
       "acceptance": "当前 headless GPUI 专项和完整门禁通过，独立非作者复核 P0–P3 均为 0。",
       "evidence": [
@@ -41,7 +41,7 @@
         "docs/adr/0165-transport-close-gate-and-review-binding-bounds.md",
         "docs/testing/records/2026-12-03-transport-close-gate-and-review-binding.md"
       ],
-      "next": "提交并推送当前改动，真实供应商和三平台原生编辑器仍按后续验收范围推进。"
+      "next": "真实供应商和三平台原生编辑器仍按后续验收范围推进。"
     },
     {
       "id": "remote-text-format",
@@ -75,15 +75,15 @@
       "id": "multiwindow",
       "title": "独立工作窗口",
       "priority": "P1",
-      "status": "in_progress",
-      "stage": "隔离开发中",
-      "summary": "Dewey 正在隔离工作树中实现空白新窗、独立会话/草稿/审核、安全关闭、worker 回收与共享 StateStore 协调。",
-      "acceptance": "尚无实现合入或验收结论。",
+      "status": "limited_native",
+      "stage": "源码已整合到 main，独立复核与原生矩阵开放",
+      "summary": "空白新窗、独立会话/草稿/审核、安全关闭、worker 回收与共享 StateStore 协调已进入 main。",
+      "acceptance": "工程实现已进入 main，独立非作者复核、macOS 多窗口和 Windows/Linux 原生矩阵仍开放。",
       "evidence": [
         "docs/HANDOFF.md",
         "docs/ROADMAP.md"
       ],
-      "next": "等待隔离实现、独立审查和 fresh 完整门禁。"
+      "next": "完成最终独立复核和三平台多窗口原生验收。"
     },
     {
       "id": "editor-accessibility",
@@ -91,7 +91,7 @@
       "priority": "P1",
       "status": "blocked",
       "stage": "修复与复核待完成",
-      "summary": "原生观察发现 inline 编辑器底部动作难以触达，Carver 正在限定文件范围内修复。",
+      "summary": "原生观察发现 inline 编辑器底部动作难以触达，当前仍需专项修复、独立复核和原生回归。",
       "acceptance": "合并采用/保存、late-save 和连续零换行保存仍为 NOT_RUN。",
       "evidence": [
         "docs/testing/records/2026-11-06-editor-traceroute-native.md"
@@ -119,7 +119,7 @@
     "gate": {
       "name": "current-worktree-full-gate",
       "status": "passed",
-      "details": "当前 TransportGate、审核绑定回收和 workspace Rust 最低版本声明源码的完整 scripts/check.py 已返回 0。workspace 为 3505 passed / 0 failed / 68 ignored，其中 keelshell-app 为 1428 passed / 0 failed / 2 ignored，Python 工具测试为 529 passed / 3 skipped，格式、严格 Clippy、依赖策略和三个 controller 阶段均通过。独立复核 P0–P3 均为 0。"
+      "details": "当前 main 的完整 scripts/check.py 已返回 0。workspace 为 3505 passed / 0 failed / 68 ignored，其中 keelshell-app 为 1428 passed / 0 failed / 2 ignored，Python 工具测试为 529 passed / 3 skipped，格式、严格 Clippy、依赖策略和三个 controller 阶段均通过。98b4aea 的独立复核结果将单独记录。"
     },
     "native": {
       "status": "limited",
@@ -127,7 +127,7 @@
     },
     "release": {
       "status": "open",
-      "details": "当前分支已完成源码门禁、独立复核并提交为 56661c2，待远端推送、main 整合与资源清理。三平台原生桌面、签名安装和发行验收继续开放。"
+      "details": "main 已在 98b4aea 完成本地整合、完整源码门禁和远端推送，local、tracking 和 remote SHA 一致。分支、worktree 和临时资源正在按审计结果清理。三平台原生桌面、签名安装和发行验收继续开放。"
     }
   },
   "blockers": [
@@ -153,6 +153,12 @@
   },
   "recent_commits": [
     {
+      "sha": "98b4aead940a2cddbe22b24888e4c3f2546972b0",
+      "short_sha": "98b4aea",
+      "date": "2026-12-03T13:31:34+08:00",
+      "title": "fix(app): preserve disk monitor chooser viewport"
+    },
+    {
       "sha": "56661c2b38714ef59205632e4cf26ab5a76e58ca",
       "short_sha": "56661c2",
       "date": "2026-12-03T11:24:03+08:00",
@@ -169,12 +175,6 @@
       "short_sha": "8013011",
       "date": "2026-12-02T15:53:04+08:00",
       "title": "docs: add auditable project status source"
-    },
-    {
-      "sha": "a55bf199e5440b5426e5bd5d634f29a83465a161",
-      "short_sha": "a55bf19",
-      "date": "2026-12-02T15:52:50+08:00",
-      "title": "fix(app): project session lifecycle state before polling"
     }
   ]
 }

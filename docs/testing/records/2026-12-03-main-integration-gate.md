@@ -6,6 +6,7 @@
 
 本记录覆盖 `feature/main-visual-integration-20261106` 合并到本地 `main` 后的验证。
 合并提交为 `46103c56f2aee781e7ac9f87d8ec31fff0f8a1a3`。
+磁盘监控修复提交为 `98b4aead940a2cddbe22b24888e4c3f2546972b0`，已推送到远端 `main`。
 
 合并树相对已验证窗口生命周期分支只新增了三处工作区 UI 变更，其中磁盘监控选择器
 的嵌套滚动调整触发了两项现有布局回归。修复将磁盘设备选择器恢复为固定
@@ -58,7 +59,33 @@ keelshell-app: 1426 passed / 2 failed / 2 ignored
 | `cargo test -p keelshell-app --locked disk_monitor_minimum_workspace_languages_themes_scroll_and_selection_are_stable -- --test-threads=1` | 1 passed |
 | `cargo test -p keelshell-app --locked independent_disk_samples_survive_production_theme_buttons_and_focused_input -- --test-threads=1` | 1 passed |
 
-修复会在新的 main 提交中记录，完整门禁将在该提交上重新执行。
+## 修复后完整门禁
+
+在 `98b4aea` 上重新执行：
+
+```text
+python3 -B scripts/check.py
+```
+
+结果为 `CHECK_EXIT_CODE=0`。依赖版本策略、Python 工具测试、格式、严格 Clippy、
+workspace 测试和三个 controller 阶段均通过。
+
+workspace 阶段解析了 102 个 Rust 测试套件，统计为：
+
+```text
+3505 passed / 0 failed / 68 ignored
+```
+
+其中 `keelshell-app` 为 `1428 passed / 0 failed / 2 ignored`，
+`keelshell-core` 为 `262 passed / 0 failed`。Python 工具测试为
+`529 passed / 3 skipped`。readiness、observer 和 small-stack controller 均通过，
+没有调用供应商 CLI 或模型。
+
+当前 `main` 的本地、tracking 和远端提交均为：
+
+```text
+98b4aead940a2cddbe22b24888e4c3f2546972b0
+```
 
 ## 边界
 

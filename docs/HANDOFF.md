@@ -19,9 +19,8 @@ SHA-256 分别为 `a8287b43bd112ffa569bae6fe0dc1021e0341819e15b45425d5061048bbab
 
 ## 2026-12-03 最新接续
 
-当前交接工作树最后一个已提交源码基线为 `56661c2`，工作区还包含待提交的状态回写
-绑定一次性消费、保存回调上下文校验、标签栏生命周期投影、tooltip 入口、传输关闭门禁、
-worker 失败终态、尾部输出排空、审核绑定回收和对应测试变更。
+当前 `main` 最后一个已提交源码基线为 `98b4aea`。`46103c5` 已将已验证候选整合到
+`main`，`98b4aea` 修复整合后发现的磁盘监控选择器布局回归，工作区当前无未提交改动。
 `8013011` 是本批状态文档的前一个基线。Rust/Cargo 实测为 `1.100.1`，workspace
 现在集中声明最低 Rust 版本 `1.100`，六个成员 crate 通过 workspace 继承。项目没有
 `rust-toolchain.toml` 或其它精确 toolchain pin，因此 Cargo 继续使用当前开发环境或
@@ -69,7 +68,9 @@ IME、VoiceOver、签名、公证和安装验收仍开放。
 其中 `keelshell-app` 为 `1428 passed / 0 failed / 2 ignored`，Python 工具测试为
 `529 passed / 3 skipped`。随后用独立日志回执重新运行完整门禁，`scripts/check.py`
 返回 `0`。独立复核以当前工作树有效内容为对象，P0–P3 均为 0，没有发现阻断合并的
-问题。源码提交已完成，当前只剩远端推送、main 整合与按用户交接要求完成资源清理。
+问题。`main` 已完成本地整合、完整门禁和远端推送，当前只剩按用户交接要求完成资源清理。
+main 的 local、tracking 和 remote SHA 均为 `98b4aead940a2cddbe22b24888e4c3f2546972b0`，
+完整门禁结果见[main 整合门禁记录](testing/records/2026-12-03-main-integration-gate.md)。
 
 MCP 完整文件审核固定目标栏增量已经完成源码实现、专项回归和工程门禁复核。
 固定栏显示审阅标题、完整安全化连接名称、审核状态和规范远端路径；
@@ -388,7 +389,7 @@ Python 主 discovery 各 293 run，skipped 为 34／2／2；包装与 helper 独
   2026-11-17本批最新完整官方metadata快照37包／113声明全部通过；
   前批部分失败保留，不扩大到间接依赖、Actions或未来版本。
 - 用户已授权及时普通提交／推送和 tag Releases、本地 Podman 联调；不含覆盖安装或遥测。
-  当前整合分支为 `feature/window-lifecycle-close-reconnect-20261202`；不强推，读回三方 SHA。
+  当前整合分支已收口为 `main`；不强推，读回三方 SHA。
   `origin/main` 独立状态文档不直接覆盖。
 - 按批次并行实现、专项、新非作者复核，关闭发现后冻结，一次最终完整门禁；
   源码、CI、真实联调、原生、发行分开。及时关闭自有 agent、核对原件后回收自有副本。
@@ -406,8 +407,8 @@ Python 主 discovery 各 293 run，skipped 为 34／2／2；包装与 helper 独
 3. 英文工具栏已有单窗空连接库三推荐主题的限定原生批准；
    继续旧P2连接上下文余集、真实紧凑尺寸、双语／焦点／IME／辅助技术。
 
-唯一 Cargo target：`work/recovery-batch-integration-20261115/target`，
-`CARGO_BUILD_JOBS=2`、`MACOSX_DEPLOYMENT_TARGET=15.0`。
+本批验证生成的 Cargo target、日志和临时回执在资源清理阶段按来源核对后回收，
+新主机接续时从 `main` 重新构建，不能把本机缓存当作当前源码验收。
 归属为当前 checkout，连续使用不 clean；切换源码归属先依
 [共享 target 合同](testing/SHARED_TARGET.md)失效本项目产物并核对编译库存。
 当前本批正常包为 `work/mcp-scrollbar-native-20261117/package-r1/KeelShell.app`，

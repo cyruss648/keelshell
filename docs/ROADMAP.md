@@ -18,6 +18,7 @@ SHA-256 为 `43c37301daf54260c50baead08b71ff49140bd4c96a0d45b3f82aa7b453d82d8`�
 - 直接依赖已经集中到根 `Cargo.toml` 的 `[workspace.dependencies]`，成员 crate 统一使用 `workspace = true`。策略测试、元数据检查和 Rust/Cargo 1.100.1 下的 focused gate 已通过。
 - 首次完整门禁的 1405/4/2 失败原件继续保留，四个失败属于既有 scheduled 测试的时间／输出竞态。随后最终统一门禁已 `exit0/reaped`，Rust 工作区 1409/0/2、Python 526 run/3 skipped，格式化、严格 Clippy、依赖政策及 readiness、observer、small-stack controller 全部通过，见[本批测试记录](testing/records/2026-11-17-mcp-pinned-file-target.md)。
 - 上一轮完整门禁发现 `remote_only` 架构守护测试误读根 workspace 依赖，已修正为区分 package 实际依赖和 workspace 集中声明。修复前源码的第二轮 `scripts/check.py` 为 exit 0，Python 529 通过/3 跳过、应用 1422 通过/0 失败/2 忽略。当前 TransportGate、审核绑定回收和 workspace Rust 最低版本声明源码的完整门禁已返回 0，workspace 为 `3505 passed / 0 failed / 68 ignored`，应用为 `1428 passed / 0 failed / 2 ignored`，三个 controller 阶段均完成。独立复核 P0–P3 均为 0，源码已提交。原生新固定目标栏的完整待审提案证据、AI 真实供应商和三平台原生编辑器流程尚未形成。完整产品、三平台原生桌面、FILE-05/M4、发行和跨平台辅助技术验收继续开放。
+- main 整合后的首轮完整门禁发现磁盘监控选择器的两项布局回归，`98b4aea` 恢复固定高度后重新执行完整 `scripts/check.py`，workspace 为 `3505 passed / 0 failed / 68 ignored`，应用为 `1428 passed / 0 failed / 2 ignored`，Python 为 `529 passed / 3 skipped`，格式、严格 Clippy、依赖策略和三个 controller 全部通过。该提交已推送到远端 `main`。原生新固定目标栏的完整待审提案证据、AI 真实供应商和三平台原生编辑器流程尚未形成。完整产品、三平台原生桌面、FILE-05/M4、发行和跨平台辅助技术验收继续开放。
 
 ## 产品与工程约束
 
