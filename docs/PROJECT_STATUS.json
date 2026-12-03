@@ -4,23 +4,23 @@
     "name": "KeelShell",
     "repository": "https://github.com/cyruss648/keelshell",
     "branch": "feature/window-lifecycle-close-reconnect-20261202",
-    "revision": "4499c1626aafc3816d4dd285144b5ef5d841b2d8",
-    "revision_short": "4499c16",
+    "revision": "56661c2b38714ef59205632e4cf26ab5a76e58ca",
+    "revision_short": "56661c2",
     "updated_at": "2026-12-03T00:19:54+08:00",
     "timezone": "Asia/Shanghai"
   },
   "session": {
     "state": "in_progress",
-    "headline": "当前完整门禁与独立复核完成，等待提交与 main 收口",
-    "detail": "当前工作树继续开发 KeelShell 的原生 GPUI Kit 功能。AI 审核命令片段保存、一次性审核绑定、保存回调上下文校验、会话标签生命周期投影、TransportGate 和审核绑定回收专项已通过。修复后的完整 scripts/check.py 已返回 0，workspace 为 3505 passed / 0 failed / 68 ignored，应用为 1428 passed / 0 failed / 2 ignored，Python 工具测试为 529 passed / 3 skipped。独立复核 P0–P3 均为 0。",
+    "headline": "当前完整门禁与独立复核完成，等待远端推送与 main 收口",
+    "detail": "当前工作树继续开发 KeelShell 的原生 GPUI Kit 功能。AI 审核命令片段保存、一次性审核绑定、保存回调上下文校验、会话标签生命周期投影、TransportGate 和审核绑定回收专项已通过。修复后的完整 scripts/check.py 已返回 0，workspace 为 3505 passed / 0 failed / 68 ignored，应用为 1428 passed / 0 failed / 2 ignored，Python 工具测试为 529 passed / 3 skipped。独立复核 P0–P3 均为 0。源码已提交为 56661c2。",
     "started_at": "2026-11-07T14:05:09+08:00",
     "owner": "Codex local session",
-    "next": "提交当前改动，推送并读回 local、tracking 和 remote SHA，随后完成 main 整合与资源清理。"
+    "next": "推送当前分支并读回 local、tracking 和 remote SHA，随后完成 main 整合与资源清理。"
   },
   "summary": {
     "headline": "产品目标仍在进行中，当前批次已完成完整门禁与独立复核",
     "facts": [
-      "最后一个已提交源码基线为 4499c1626aafc3816d4dd285144b5ef5d841b2d8，当前工作树仍有待提交改动。",
+      "当前源码提交基线为 56661c2b38714ef59205632e4cf26ab5a76e58ca，状态文档将随本次交接回写一并提交。",
       "本机实际使用 Rust/Cargo 1.100.1，workspace 集中声明最低 Rust 版本 1.100，仓库不固定精确 Rust 工具链，直接 registry 依赖继续集中在 workspace.dependencies 并使用 x.y 声明。",
       "当前续接专项为命令审核目标 1 项、片段编辑器 11 项、AI 片段保存 10 项、审核绑定 3 项、session tabs 9 项、tooltip i18n 5 项、生命周期回归 4 项、审核绑定回收 1 项、SSH bridge 15 项、ZModem 关闭控制 1 项和 worker 启动错误显示 1 项通过。",
       "当前 TransportGate、审核绑定回收和 workspace Rust 最低版本声明源码的完整 scripts/check.py 已返回 0，workspace 为 3505 passed / 0 failed / 68 ignored，应用为 1428 passed / 0 failed / 2 ignored，Python 工具测试为 529 passed / 3 skipped，独立复核 P0–P3 均为 0。三平台真实桌面、真实 SSH/Podman 长流程和发行验收仍开放。"
@@ -127,7 +127,7 @@
     },
     "release": {
       "status": "open",
-      "details": "当前分支已完成源码门禁和独立复核，待提交、远端推送、main 整合与资源清理。三平台原生桌面、签名安装和发行验收继续开放。"
+      "details": "当前分支已完成源码门禁、独立复核并提交为 56661c2，待远端推送、main 整合与资源清理。三平台原生桌面、签名安装和发行验收继续开放。"
     }
   },
   "blockers": [
@@ -152,6 +152,12 @@
     "secret_policy": "不写入凭据、主密码、私钥、nonce 或带访问权的 URL。"
   },
   "recent_commits": [
+    {
+      "sha": "56661c2b38714ef59205632e4cf26ab5a76e58ca",
+      "short_sha": "56661c2",
+      "date": "2026-12-03T11:24:03+08:00",
+      "title": "fix: close transport lifecycle races and declare Rust MSRV"
+    },
     {
       "sha": "4499c1626aafc3816d4dd285144b5ef5d841b2d8",
       "short_sha": "4499c16",
