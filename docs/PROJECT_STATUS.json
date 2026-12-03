@@ -4,9 +4,9 @@
     "name": "KeelShell",
     "repository": "https://github.com/cyruss648/keelshell",
     "branch": "main",
-    "revision": "7bd00cd137ec3f916f617f67e59e906fdd4d4b53",
-    "revision_short": "7bd00cd",
-    "updated_at": "2026-12-03T18:28:13+08:00",
+    "revision": "e0240cd46a356fcdd1cd5247b22dc8d562dccd76",
+    "revision_short": "e0240cd",
+    "updated_at": "2026-12-03T22:44:27+08:00",
     "timezone": "Asia/Shanghai"
   },
   "session": {
@@ -155,6 +155,12 @@
     "secret_policy": "不写入凭据、主密码、私钥、nonce 或带访问权的 URL。"
   },
   "recent_commits": [
+    {
+      "sha": "e0240cd46a356fcdd1cd5247b22dc8d562dccd76",
+      "short_sha": "e0240cd",
+      "date": "2026-12-03T22:44:27+08:00",
+      "title": "docs: record real ssh editor acceptance"
+    },
     {
       "sha": "8c1749e1315d3de3c5d2f35f7c97c2f899cd607a",
       "short_sha": "8c1749e",
