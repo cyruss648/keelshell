@@ -38,14 +38,30 @@ def report_storage(phase, temporary, *, output=None):
         pass
 
 def dependency_policy():
-    for path in [ROOT / "Cargo.toml", *sorted((ROOT / "crates").glob("*/Cargo.toml"))]:
+    root_path = ROOT / "Cargo.toml"
+    root_data = tomllib.loads(root_path.read_text())
+    workspace_dependencies = set(root_data.get("workspace", {}).get("dependencies", {}))
+    paths = [root_path, *sorted((ROOT / "crates").glob("*/Cargo.toml"))]
+    for path in paths:
         data = tomllib.loads(path.read_text())
+
         def visit(value):
             if not isinstance(value, dict):
                 return
             for key, table in value.items():
                 if key in ("dependencies", "dev-dependencies", "build-dependencies"):
                     for name, spec in table.items():
+                        if path != root_path:
+                            if not isinstance(spec, dict) or spec.get("workspace") is not True:
+                                raise ValueError(
+                                    f"{path.relative_to(ROOT)}: {name} must inherit from "
+                                    "[workspace.dependencies]"
+                                )
+                            if name not in workspace_dependencies:
+                                raise ValueError(
+                                    f"{path.relative_to(ROOT)}: {name} is not declared in "
+                                    "[workspace.dependencies]"
+                                )
                         version = spec if isinstance(spec, str) else spec.get("version")
                         if version is not None and not re.fullmatch(r"[0-9]+\.[0-9]+", version):
                             raise ValueError(f"{path.relative_to(ROOT)}: {name} must use x.y, found {version}")

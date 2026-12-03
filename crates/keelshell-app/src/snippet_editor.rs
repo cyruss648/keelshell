@@ -1,6 +1,8 @@
 //! An isolated, explicitly saved command-template draft. Opening it never reads
 //! command history or copies the command bar, and saving never executes commands.
 
+use std::time::{Duration, Instant};
+
 use gpui_kit::{
     component::input::{InputEvent, InputState, TextareaState},
     *,
@@ -14,16 +16,103 @@ use crate::i18n::{Message, t};
 mod tests;
 mod view;
 
+/// The maximum time for which the save editor may rely on the command review
+/// that opened it. The editor still writes only to the local command library;
+/// execution requires the normal command-bar review path later.
+pub(crate) const AI_REVIEW_LIFETIME: Duration = Duration::from_secs(120);
+
 /// The workspace owns persistence and closes the editor only after a successful
 /// save. Failed saves must call [`SnippetEditor::set_error`] to retain the draft.
 pub enum SnippetEditorEvent {
-    Save(Snippet),
+    Save {
+        snippet: Box<Snippet>,
+        source: Option<ReviewedCommandSource>,
+    },
     Cancel,
+}
+
+/// The reviewed AI proposal that opened a new snippet draft.
+///
+/// The command field stays locked after review. The original command, target,
+/// session and review ticket remain available to the workspace until the
+/// explicit snippet save is accepted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ReviewedCommandSource {
+    pub(crate) original_command: String,
+    pub(crate) target: String,
+    pub(crate) session_id: String,
+    pub(crate) review_id: Uuid,
+    pub(crate) reviewed_at: Instant,
+    pub(crate) response_revision: u64,
+}
+
+/// A reviewed AI source cannot be admitted into the snippet save flow when one
+/// of these bounded invariants has failed. Target/session liveness is checked
+/// by the workspace because it owns the live terminal registry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReviewedCommandSourceIssue {
+    EmptyCommand,
+    InvalidCommand,
+    EmptyTarget,
+    InvalidTarget,
+    EmptySession,
+    InvalidSession,
+    MissingReviewId,
+    ResponseChanged,
+    FutureTimestamp,
+    Expired,
+    SessionUnavailable,
+    TargetChanged,
+}
+
+impl ReviewedCommandSource {
+    /// Validate source data and the monotonic review lifetime without I/O.
+    pub(crate) fn content_issue(&self, now: Instant) -> Option<ReviewedCommandSourceIssue> {
+        if self.original_command.trim().is_empty() {
+            return Some(ReviewedCommandSourceIssue::EmptyCommand);
+        }
+        if self
+            .original_command
+            .chars()
+            .any(|character| character.is_control() && !matches!(character, '\n' | '\t'))
+        {
+            return Some(ReviewedCommandSourceIssue::InvalidCommand);
+        }
+        if self.target.trim().is_empty() {
+            return Some(ReviewedCommandSourceIssue::EmptyTarget);
+        }
+        if self.target.chars().any(char::is_control) {
+            return Some(ReviewedCommandSourceIssue::InvalidTarget);
+        }
+        if self.session_id.trim().is_empty() {
+            return Some(ReviewedCommandSourceIssue::EmptySession);
+        }
+        if self.session_id.chars().any(char::is_control) {
+            return Some(ReviewedCommandSourceIssue::InvalidSession);
+        }
+        if self.review_id.is_nil() {
+            return Some(ReviewedCommandSourceIssue::MissingReviewId);
+        }
+        if self.reviewed_at > now {
+            return Some(ReviewedCommandSourceIssue::FutureTimestamp);
+        }
+        if now
+            .checked_duration_since(self.reviewed_at)
+            .is_some_and(|age| age >= AI_REVIEW_LIFETIME)
+        {
+            return Some(ReviewedCommandSourceIssue::Expired);
+        }
+        None
+    }
 }
 
 pub struct SnippetEditor {
     id: Uuid,
     editing: bool,
+    source: Option<ReviewedCommandSource>,
+    command_locked: bool,
+    locked_command: Option<String>,
+    save_confirmed: bool,
     focus: FocusHandle,
     name: Entity<InputState>,
     description: Entity<InputState>,
@@ -64,11 +153,36 @@ impl SnippetEditor {
 
     /// Create a blank draft or preserve the identity and text of an existing one.
     pub fn new(snippet: Option<Snippet>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let editing = snippet.is_some();
+        Self::new_with_source(snippet, None, window, cx)
+    }
+
+    /// Create a new snippet draft from an already reviewed AI command.
+    ///
+    /// The source remains attached to the draft until the workspace either
+    /// persists or rejects it. Saving the draft never executes the command.
+    pub fn new_from_reviewed_command(
+        source: ReviewedCommandSource,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let snippet = Snippet::new("AI 命令建议", source.original_command.clone());
+        Self::new_with_source(Some(snippet), Some(source), window, cx)
+    }
+
+    fn new_with_source(
+        snippet: Option<Snippet>,
+        source: Option<ReviewedCommandSource>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let editing = snippet.is_some() && source.is_none();
         let snippet = snippet.unwrap_or_else(|| Snippet::new("", ""));
+        let command_locked = source.is_some();
+        let locked_command = command_locked.then(|| snippet.command.clone());
         let command = cx.new(|cx| {
             let mut command = TextareaState::new(window, cx).rows(8);
             command.set_value(snippet.command, window, cx);
+            command.set_disabled(command_locked, cx);
             command
         });
         let command_subscription = cx.subscribe(&command, |view, _, event: &InputEvent, cx| {
@@ -80,6 +194,10 @@ impl SnippetEditor {
         let mut editor = Self {
             id: snippet.id,
             editing,
+            source,
+            command_locked,
+            locked_command,
+            save_confirmed: false,
             focus: cx.focus_handle(),
             name: field(snippet.name, window, cx),
             description: field(snippet.description, window, cx),
@@ -114,11 +232,15 @@ impl SnippetEditor {
     /// Freeze input immediately while the workspace persists the emitted snapshot.
     pub fn set_saving(&mut self, saving: bool, cx: &mut Context<Self>) {
         self.saving = saving;
+        if saving {
+            self.save_confirmed = false;
+        }
         for input in [&self.name, &self.description, &self.tags] {
             input.update(cx, |input, cx| input.set_disabled(saving, cx));
         }
-        self.command
-            .update(cx, |input, cx| input.set_disabled(saving, cx));
+        self.command.update(cx, |input, cx| {
+            input.set_disabled(saving || self.command_locked, cx)
+        });
         cx.notify();
     }
 
@@ -127,9 +249,25 @@ impl SnippetEditor {
         self.saving
     }
 
+    #[cfg(test)]
+    pub(crate) fn command_is_editable(&self, cx: &App) -> bool {
+        self.command.read(cx).is_editable()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn command_value_for_test(&self, cx: &App) -> SharedString {
+        self.command.read(cx).value()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_error_for_test(&self) -> bool {
+        self.error.is_some()
+    }
+
     /// Show a persistence failure and make the exact unsaved draft editable again.
     pub fn set_error(&mut self, message: Message, cx: &mut Context<Self>) {
         self.error = Some(message);
+        self.save_confirmed = false;
         self.set_saving(false, cx);
     }
 
@@ -181,12 +319,37 @@ impl SnippetEditor {
         if self.saving {
             return;
         }
+        if self.command_locked
+            && self
+                .locked_command
+                .as_ref()
+                .is_some_and(|command| self.command.read(cx).value().as_ref() != command)
+        {
+            self.error = Some(Message::new(
+                "已审核的命令正文已锁定；如需修改，请取消保存并重新审核。",
+                "The reviewed command body is locked. Cancel this save flow and review the edited command again.",
+            ));
+            self.save_confirmed = false;
+            self.command.read(cx).focus_handle(cx).focus(window, cx);
+            cx.notify();
+            return;
+        }
         match self.draft(cx) {
             Ok(snippet) => {
+                if self.source.is_some() && !self.save_confirmed {
+                    self.error = None;
+                    self.save_confirmed = true;
+                    self.focus(window, cx);
+                    cx.notify();
+                    return;
+                }
                 self.error = None;
                 self.set_saving(true, cx);
                 self.focus.focus(window, cx);
-                cx.emit(SnippetEditorEvent::Save(snippet));
+                cx.emit(SnippetEditorEvent::Save {
+                    snippet: Box::new(snippet),
+                    source: self.source.clone(),
+                });
             }
             Err(error) => {
                 self.error = Some(

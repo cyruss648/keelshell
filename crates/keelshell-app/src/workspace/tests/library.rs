@@ -1,12 +1,61 @@
 use super::*;
 use crate::workspace::library::{DestinationTarget, LibraryFilter};
-use gpui_kit::{Bounds, Pixels};
+use gpui_kit::{App, Bounds, MouseButton, Pixels, Point, Window};
 
 fn contained(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
     inner.origin.x >= outer.origin.x
         && inner.origin.y >= outer.origin.y
         && inner.right() <= outer.right()
         && inner.bottom() <= outer.bottom()
+}
+
+fn click_painted_library_position(position: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    // Keep the old frame's listeners attached while the live profile changes.
+    for event in [
+        gpui_kit::MouseDownEvent {
+            button: MouseButton::Left,
+            position,
+            click_count: 1,
+            ..Default::default()
+        }
+        .to_platform_input(),
+        gpui_kit::MouseUpEvent {
+            button: MouseButton::Left,
+            position,
+            click_count: 1,
+            ..Default::default()
+        }
+        .to_platform_input(),
+    ] {
+        window.dispatch_event(event, cx);
+    }
+}
+
+fn persist_fixture_state_without_repaint(
+    fixture: &Fixture,
+    state: AppState,
+    operation: &str,
+    cx: &mut TestAppContext,
+) -> AppState {
+    let saved = fixture.store.save(&state).checked(operation);
+    let adopted = saved.clone();
+    cx.update_window(fixture.window, |_, _, cx| {
+        fixture.workspace.update(cx, |workspace, cx| {
+            workspace.state = adopted.clone();
+            let gate = workspace.app_windows.read(cx).gate.clone();
+            let reload = crate::app_windows::ConfigurationGate::begin_reload_lease(
+                &gate,
+                workspace.window_id,
+            )
+            .checked("begin no-repaint fixture adoption");
+            reload.finish(Some(&adopted));
+            workspace.configuration_epoch =
+                gate.lock().checked("lock no-repaint fixture gate").epoch();
+            workspace.configuration_invalidated = false;
+        });
+    })
+    .checked("adopt fixture state without repaint");
+    saved
 }
 
 #[gpui_kit::test]
@@ -144,6 +193,417 @@ fn compact_library_keeps_identity_and_actions_visible_with_assistant_open(cx: &m
 }
 
 #[gpui_kit::test]
+fn compact_library_keeps_full_surface_inside_narrow_theme_language_height_matrix(
+    cx: &mut TestAppContext,
+) {
+    for height in [580., 900.] {
+        let fixture = mount_sized(
+            cx,
+            (0..12)
+                .map(|index| {
+                    Connection::new(
+                        format!("审核主机 {index}"),
+                        format!("192.0.2.{}", index + 10),
+                        "operator",
+                    )
+                })
+                .collect(),
+            480.,
+            height,
+        );
+        let mut clicked_scrolled_action = false;
+        cx.update_window(fixture.window, |_, window, cx| {
+            fixture.workspace.update(cx, |workspace, cx| {
+                workspace.show_connections = true;
+                cx.notify();
+            });
+            for definition in crate::design::registry() {
+                for appearance in [Theme::Light, Theme::Dark] {
+                    for language in [Language::ZhCn, Language::En] {
+                        i18n::set_language(language, cx);
+                        fixture.workspace.update(cx, |workspace, cx| {
+                            workspace.state.settings.theme_family =
+                                keelshell_core::ThemeId::new(definition.id)
+                                    .checked("valid theme family");
+                            workspace.state.settings.theme = appearance;
+                            let settings = workspace.state.settings.clone();
+                            crate::design::apply_settings(&settings, Some(window), cx);
+                            cx.notify();
+                        });
+                        window.render_frame(cx);
+
+                        let scene = format!(
+                            "480x{height}/{}/{appearance:?}/{language:?}",
+                            definition.id
+                        );
+                        let dialog = window.find("connection-manager-dialog");
+                        assert!(
+                            dialog.visible() && contained(dialog.bounds(), window.bounds()),
+                            "{scene}: manager escaped window: {:?}",
+                            dialog.bounds()
+                        );
+                        let dialog_bounds = dialog.bounds();
+                        let mut manager = window.within("connection-manager-dialog");
+                        for id in [
+                            "close-manager",
+                            "library-filter-summary",
+                            "library-actions-toolbar",
+                            "connection-folders",
+                            "connection-table-scroll",
+                            "connection-rows",
+                        ] {
+                            let element = manager.find(id);
+                            assert!(element.visible(), "{scene}: {id} is hidden");
+                            assert!(
+                                contained(element.bounds(), dialog_bounds),
+                                "{scene}: {id} escaped manager: {:?}",
+                                element.bounds()
+                            );
+                        }
+
+                        assert_eq!(
+                            manager.find("connection-rows").role(),
+                            Some(gpui_kit::Role::List),
+                            "{scene}: connection list role"
+                        );
+                        let row = manager.find(("connection-row", 0_usize));
+                        let rows = manager.find("connection-rows").bounds();
+                        assert!(
+                            row.visible() && contained(row.bounds(), rows),
+                            "{scene}: first profile row is outside the scroll viewport: {:?} in {rows:?}",
+                            row.bounds()
+                        );
+                        for id in [
+                            "library-select",
+                            "favorite",
+                            "connection-name",
+                            "connection-endpoint",
+                            "connection-actions",
+                            "connect",
+                            "edit",
+                            "move",
+                            "duplicate",
+                            "delete",
+                        ] {
+                            let element = manager.find((id, 0_usize));
+                            assert!(element.visible(), "{scene}: {id} is hidden");
+                            assert!(
+                                contained(element.bounds(), row.bounds()),
+                                "{scene}: {id} escaped row: {:?} in {:?}",
+                                element.bounds(),
+                                row.bounds()
+                            );
+                        }
+
+                        manager.scroll(
+                            "connection-rows",
+                            ScrollDelta::Pixels(point(px(0.), px(-100_000.))),
+                            cx,
+                        );
+                        let last_index = 11_usize;
+                        let last_row = manager.find(("connection-row", last_index));
+                        let rows = manager.find("connection-rows").bounds();
+                        assert!(
+                            last_row.visible() && contained(last_row.bounds(), rows),
+                            "{scene}: last profile row is not reachable after scrolling: {:?} in {rows:?}",
+                            last_row.bounds()
+                        );
+                        for id in [
+                            "library-select",
+                            "favorite",
+                            "connection-name",
+                            "connection-endpoint",
+                            "connection-actions",
+                            "connect",
+                            "edit",
+                            "move",
+                            "duplicate",
+                            "delete",
+                        ] {
+                            let element = manager.find((id, last_index));
+                            assert!(element.visible(), "{scene}: last {id} is hidden");
+                            assert!(
+                                contained(element.bounds(), last_row.bounds()),
+                                "{scene}: last {id} escaped row: {:?} in {:?}",
+                                element.bounds(),
+                                last_row.bounds()
+                            );
+                        }
+                        let opened_editor = if !clicked_scrolled_action {
+                            manager.click(("edit", last_index), cx);
+                            assert!(
+                                fixture.workspace.read(cx).form.is_some(),
+                                "{scene}: last-row edit action did not open the real editor"
+                            );
+                            clicked_scrolled_action = true;
+                            true
+                        } else {
+                            false
+                        };
+                        drop(manager);
+                        if opened_editor {
+                            window.click("cancel-connection", cx);
+                            window.render_frame(cx);
+                        }
+                        let mut manager = window.within("connection-manager-dialog");
+                        manager.scroll(
+                            "connection-rows",
+                            ScrollDelta::Pixels(point(px(0.), px(100_000.))),
+                            cx,
+                        );
+                        window.render_frame(cx);
+                    }
+                }
+            }
+            i18n::set_language(Language::ZhCn, cx);
+            fixture.workspace.update(cx, |workspace, cx| {
+                workspace.state.settings.theme_family =
+                    keelshell_core::ThemeId::default();
+                workspace.state.settings.theme = Theme::Light;
+                let settings = workspace.state.settings.clone();
+                crate::design::apply_settings(&settings, Some(window), cx);
+                cx.notify();
+            });
+        })
+        .checked("keep the complete narrow connection library surface inside the window");
+    }
+}
+
+#[gpui_kit::test]
+async fn painted_library_edit_uses_current_profile_after_same_id_replacement(
+    cx: &mut TestAppContext,
+) {
+    let original = Connection::new("旧配置", "old.invalid", "old-user");
+    let id = original.id;
+    let fixture = mount(cx, vec![original.clone()]);
+    let position = cx
+        .update_window(fixture.window, |_, window, cx| {
+            fixture.workspace.update(cx, |workspace, cx| {
+                workspace.show_connections = true;
+                cx.notify();
+            });
+            window.render_frame(cx);
+            window.find(("edit", 0_usize)).bounds().center()
+        })
+        .checked("paint the original library edit action");
+
+    let mut replacement = original.clone();
+    replacement.name = "当前配置".into();
+    replacement.host = "current.invalid".into();
+    replacement.port = 2222;
+    replacement.username = "current-user".into();
+    let mut replacement_state = fixture.store.load().checked("load original library state");
+    replacement_state.connections[0] = replacement.clone();
+    persist_fixture_state_without_repaint(
+        &fixture,
+        replacement_state,
+        "persist same-id profile replacement",
+        cx,
+    );
+
+    cx.update_window(fixture.window, |_, window, cx| {
+        click_painted_library_position(position, window, cx);
+        fixture.workspace.read_with(cx, |workspace, cx| {
+            let form = workspace
+                .form
+                .as_ref()
+                .checked_option("current profile editor");
+            assert_eq!(form.id, Some(id));
+            assert_eq!(form.host.read(cx).value(), "current.invalid");
+            assert_eq!(form.port.read(cx).value(), "2222");
+            assert_eq!(form.username.read(cx).value(), "current-user");
+        });
+        window.render_frame(cx);
+        window.click("save-connection", cx);
+    })
+    .checked("route painted edit through the current profile");
+    saved(&fixture, cx).await;
+
+    let state = fixture
+        .store
+        .load()
+        .checked("load current profile after edit");
+    let persisted = state
+        .connections
+        .iter()
+        .find(|connection| connection.id == id)
+        .checked_option("persisted replacement profile");
+    assert_eq!(persisted.host, "current.invalid");
+    assert_eq!(persisted.port, 2222);
+    assert_eq!(persisted.username, "current-user");
+}
+
+#[gpui_kit::test]
+async fn painted_library_edit_cannot_resurrect_removed_profile(cx: &mut TestAppContext) {
+    let original = Connection::new("待移除配置", "removed.invalid", "operator");
+    let id = original.id;
+    let fixture = mount(cx, vec![original]);
+    let position = cx
+        .update_window(fixture.window, |_, window, cx| {
+            fixture.workspace.update(cx, |workspace, cx| {
+                workspace.show_connections = true;
+                cx.notify();
+            });
+            window.render_frame(cx);
+            window.find(("edit", 0_usize)).bounds().center()
+        })
+        .checked("paint the removable library edit action");
+
+    let mut removed_state = fixture.store.load().checked("load removable library state");
+    removed_state.connections.clear();
+    persist_fixture_state_without_repaint(&fixture, removed_state, "persist profile removal", cx);
+
+    cx.update_window(fixture.window, |_, window, cx| {
+        click_painted_library_position(position, window, cx);
+        fixture.workspace.read_with(cx, |workspace, cx| {
+            assert!(workspace.form.is_none());
+            assert_eq!(workspace.status.render(cx), "连接已移除，请重新选择。");
+        });
+        fixture.workspace.update(cx, |workspace, cx| {
+            workspace.save_connection(window, cx);
+        });
+    })
+    .checked("reject the stale removed-profile edit before saving");
+    saved(&fixture, cx).await;
+
+    assert!(
+        fixture
+            .store
+            .load()
+            .checked("load library after rejected stale edit")
+            .connections
+            .is_empty()
+    );
+    let active = fixture.workspace.read_with(cx, |workspace, _| {
+        workspace
+            .state
+            .connections
+            .iter()
+            .filter(|connection| connection.id == id)
+            .count()
+    });
+    assert_eq!(active, 0);
+}
+
+#[gpui_kit::test]
+fn compact_library_exposes_bilingual_toolbar_and_batch_semantics(cx: &mut TestAppContext) {
+    let fixture = mount_sized(
+        cx,
+        vec![Connection::new("审核主机", "192.0.2.10", "operator")],
+        480.,
+        580.,
+    );
+    cx.update_window(fixture.window, |_, _, cx| {
+        fixture.workspace.update(cx, |workspace, cx| {
+            workspace.show_connections = true;
+            cx.notify();
+        });
+    })
+    .checked("bilingual compact toolbar and batch semantics");
+    for language in [Language::ZhCn, Language::En] {
+        let actions = match language {
+            Language::ZhCn => [
+                ("new-connection", "新建连接"),
+                ("import-connections", "导入 JSON"),
+                ("import-openssh", "从剪贴板导入 SSH 配置"),
+                ("profile-sync-open", "加密同步"),
+                ("export-connections", "导出 JSON"),
+            ],
+            Language::En => [
+                ("new-connection", "New connection"),
+                ("import-connections", "Import JSON"),
+                ("import-openssh", "Import SSH config from clipboard"),
+                ("profile-sync-open", "Encrypted sync"),
+                ("export-connections", "Export JSON"),
+            ],
+        };
+        let batch_bounds = cx
+            .update_window(fixture.window, |_, window, cx| {
+                i18n::set_language(language, cx);
+                window.render_frame(cx);
+                let manager = window.within("connection-manager-dialog");
+                let toolbar = manager.find("library-actions-toolbar");
+                let batch = manager.find("library-bulk-toolbar");
+                assert_eq!(
+                    toolbar.role(),
+                    Some(gpui_kit::Role::Group),
+                    "{language:?}: connection toolbar role"
+                );
+                assert_eq!(
+                    batch.role(),
+                    Some(gpui_kit::Role::Group),
+                    "{language:?}: batch toolbar role"
+                );
+                assert_eq!(
+                    toolbar.label(),
+                    Some(match language {
+                        Language::ZhCn => "连接库操作",
+                        Language::En => "Connection library actions",
+                    }),
+                    "{language:?}: connection toolbar label"
+                );
+                assert_eq!(
+                    batch.label(),
+                    Some(match language {
+                        Language::ZhCn => "连接批量操作",
+                        Language::En => "Connection bulk actions",
+                    }),
+                    "{language:?}: batch toolbar label"
+                );
+                for &(id, label) in &actions {
+                    let button = manager.find(id);
+                    assert!(
+                        button.visible() && contained(button.bounds(), toolbar.bounds()),
+                        "{language:?}: {id} escaped compact toolbar: {:?} in {:?}",
+                        button.bounds(),
+                        toolbar.bounds()
+                    );
+                    assert_eq!(
+                        button.label(),
+                        Some(label),
+                        "{language:?}: {id} accessibility label"
+                    );
+                }
+                assert!(
+                    contained(
+                        manager.find("library-clear-selection").bounds(),
+                        batch.bounds()
+                    ),
+                    "{language:?}: clear selection escaped batch toolbar"
+                );
+                batch.bounds()
+            })
+            .checked("render bilingual compact connection toolbars");
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.click(("library-select", 0_usize), cx);
+        })
+        .checked("select one compact connection for batch actions");
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.render_frame(cx);
+            let manager = window.within("connection-manager-dialog");
+            let bulk_move = manager.find("library-bulk-move");
+            assert!(
+                bulk_move.visible() && contained(bulk_move.bounds(), batch_bounds),
+                "{language:?}: compact batch move action is not reachable"
+            );
+            assert_eq!(
+                bulk_move.label(),
+                Some(match language {
+                    Language::ZhCn => "移动所选连接",
+                    Language::En => "Move selected profiles",
+                })
+            );
+        })
+        .checked("inspect compact batch action semantics");
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.click("library-clear-selection", cx);
+        })
+        .checked("clear compact connection selection");
+    }
+    cx.update(|cx| i18n::set_language(Language::ZhCn, cx));
+}
+
+#[gpui_kit::test]
 fn connection_actions_distinguish_same_names_by_complete_endpoint_in_both_languages(
     cx: &mut TestAppContext,
 ) {
@@ -168,7 +628,7 @@ fn connection_actions_distinguish_same_names_by_complete_endpoint_in_both_langua
                 );
                 assert_eq!(
                     window.find(("connection-row", index)).role(),
-                    Some(gpui_kit::Role::Group)
+                    Some(gpui_kit::Role::ListItem)
                 );
                 let actions = if language == Language::En {
                     [
@@ -230,6 +690,235 @@ fn connection_actions_distinguish_same_names_by_complete_endpoint_in_both_langua
         i18n::set_language(Language::ZhCn, cx);
     })
     .checked("assert production control names for active and recoverable SSH profiles");
+}
+
+#[gpui_kit::test]
+fn selected_library_row_exposes_state_and_keeps_primary_action_reachable(cx: &mut TestAppContext) {
+    for width in [1440., 720.] {
+        let profile = Connection::new("已选主机", "selected.invalid", "operator");
+        let id = profile.id;
+        let fixture = mount_sized(cx, vec![profile], width, 720.);
+        cx.update_window(fixture.window, |_, window, cx| {
+            fixture.workspace.update(cx, |workspace, cx| {
+                workspace.show_connections = true;
+                workspace.library_selection.insert(id);
+                cx.notify();
+            });
+            for (language, selected_label, unselected_label) in [
+                (
+                    Language::ZhCn,
+                    "取消选择: 已选主机 · operator@selected.invalid:22",
+                    "选择连接: 已选主机 · operator@selected.invalid:22",
+                ),
+                (
+                    Language::En,
+                    "Deselect: 已选主机 · operator@selected.invalid:22",
+                    "Select profile: 已选主机 · operator@selected.invalid:22",
+                ),
+            ] {
+                i18n::set_language(language, cx);
+                window.render_frame(cx);
+
+                {
+                    let manager = window.within("connection-manager-dialog");
+                    assert_eq!(
+                        manager.find("connection-rows").role(),
+                        Some(gpui_kit::Role::List),
+                        "connection list role at width {width} and {language:?}"
+                    );
+                    let row = manager.find(("connection-row", 0_usize));
+                    assert_eq!(
+                        row.role(),
+                        Some(gpui_kit::Role::ListItem),
+                        "connection item role at width {width} and {language:?}"
+                    );
+                    assert_eq!(row.selected(), Some(true), "selected row at width {width}");
+                    assert_eq!(
+                        manager.find(("library-select", 0_usize)).label(),
+                        Some(selected_label),
+                        "selected action label at width {width} and {language:?}"
+                    );
+                    let connect = manager.find(("connect", 0_usize));
+                    assert!(connect.visible());
+                    assert!(
+                        contained(connect.bounds(), row.bounds()),
+                        "connect escaped selected row at width {width}: {:?}",
+                        connect.bounds()
+                    );
+                }
+
+                window.click(("library-select", 0_usize), cx);
+                window.render_frame(cx);
+                let manager = window.within("connection-manager-dialog");
+                assert_eq!(
+                    manager.find(("connection-row", 0_usize)).selected(),
+                    Some(false),
+                    "deselected row at width {width} and {language:?}"
+                );
+                assert_eq!(
+                    manager.find(("library-select", 0_usize)).label(),
+                    Some(unselected_label),
+                    "unselected action label at width {width} and {language:?}"
+                );
+
+                window.click(("library-select", 0_usize), cx);
+            }
+            i18n::set_language(Language::ZhCn, cx);
+        })
+        .checked("preserve selected-row semantics across wide and compact layouts");
+    }
+}
+
+#[gpui_kit::test]
+fn library_summary_exposes_filter_query_and_selection_in_both_languages(cx: &mut TestAppContext) {
+    let mut favorite = Connection::new("收藏主机", "favorite.invalid", "operator");
+    favorite.favorite = true;
+    let other = Connection::new("普通主机", "other.invalid", "operator");
+    let fixture = mount(cx, vec![favorite, other]);
+    cx.update_window(fixture.window, |_, window, cx| {
+        fixture.workspace.update(cx, |workspace, cx| {
+            workspace.show_connections = true;
+            cx.notify();
+        });
+        for language in [Language::ZhCn, Language::En] {
+            i18n::set_language(language, cx);
+            fixture.workspace.update(cx, |workspace, cx| {
+                workspace.set_library_filter(LibraryFilter::All, cx);
+                workspace.library_selection.clear();
+                workspace.search.update(cx, |input, cx| {
+                    input.set_value("", window, cx);
+                });
+            });
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("library-scope-title").label(),
+                Some(if language == Language::ZhCn {
+                    "全部连接"
+                } else {
+                    "All connections"
+                })
+            );
+            assert_eq!(
+                window.find("library-filter-count").label(),
+                Some(if language == Language::ZhCn {
+                    "2 / 2 个连接"
+                } else {
+                    "2 / 2 profiles"
+                })
+            );
+
+            window.click("favorite-connections", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("library-scope-title").label(),
+                Some(if language == Language::ZhCn {
+                    "收藏"
+                } else {
+                    "Favorites"
+                })
+            );
+            assert_eq!(
+                window.find("library-filter-count").label(),
+                Some(if language == Language::ZhCn {
+                    "1 / 1 个连接"
+                } else {
+                    "1 / 1 profiles"
+                })
+            );
+            assert_eq!(
+                fixture.workspace.read(cx).library_filter,
+                LibraryFilter::Favorites
+            );
+
+            window.click(("library-select", 0_usize), cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("library-selection-count").label(),
+                Some(if language == Language::ZhCn {
+                    "1 个连接已选择"
+                } else {
+                    "1 profiles selected"
+                })
+            );
+
+            fixture.workspace.update(cx, |workspace, cx| {
+                workspace.search.update(cx, |input, cx| {
+                    input.set_value("does-not-exist", window, cx);
+                });
+            });
+            window.render_frame(cx);
+            assert!(window.find("library-query-summary").visible());
+            assert!(window.find("library-clear-filter").visible());
+            assert!(window.find("library-empty-state").visible());
+            assert_eq!(
+                window.find("library-empty-title").label(),
+                Some(if language == Language::ZhCn {
+                    "没有匹配的连接"
+                } else {
+                    "No matching profiles"
+                })
+            );
+            window.click("library-empty-clear-filter", cx);
+            window.render_frame(cx);
+            assert!(
+                fixture
+                    .workspace
+                    .read(cx)
+                    .search
+                    .read(cx)
+                    .value()
+                    .is_empty()
+            );
+            assert!(window.try_find("library-empty-state").is_none());
+        }
+        i18n::set_language(Language::ZhCn, cx);
+    })
+    .checked("render library scope, query and explicit selection semantics");
+}
+
+#[gpui_kit::test]
+fn library_empty_state_is_theme_neutral_bilingual_and_actionable(cx: &mut TestAppContext) {
+    let fixture = mount_sized(cx, Vec::new(), 720., 600.);
+    cx.update_window(fixture.window, |_, window, cx| {
+        fixture.workspace.update(cx, |workspace, cx| {
+            workspace.show_connections = true;
+            cx.notify();
+        });
+        for theme in crate::design::registry() {
+            fixture.workspace.update(cx, |workspace, cx| {
+                workspace.state.settings.theme_family =
+                    keelshell_core::ThemeId::new(theme.id).checked("valid theme family");
+                workspace.state.settings.theme = Theme::Light;
+                let settings = workspace.state.settings.clone();
+                crate::design::apply_settings(&settings, Some(window), cx);
+                cx.notify();
+            });
+            for language in [Language::ZhCn, Language::En] {
+                i18n::set_language(language, cx);
+                window.render_frame(cx);
+                let manager = window.find("connection-manager-dialog").bounds();
+                let empty = window.find("library-empty-state");
+                assert!(empty.visible());
+                assert!(contained(empty.bounds(), manager));
+                assert!(window.find("library-empty-card").visible());
+                assert!(window.find("library-scope-icon").visible());
+                assert!(window.find("library-empty-new-connection").visible());
+                assert_eq!(
+                    window.find("library-empty-title").label(),
+                    Some(if language == Language::ZhCn {
+                        "还没有连接配置"
+                    } else {
+                        "No saved profiles"
+                    })
+                );
+            }
+        }
+        window.click("library-empty-new-connection", cx);
+        assert!(fixture.workspace.read(cx).form.is_some());
+        window.click("cancel-connection", cx);
+        i18n::set_language(Language::ZhCn, cx);
+    })
+    .checked("render actionable empty state across registered themes and languages");
 }
 
 async fn saved(fixture: &Fixture, cx: &mut TestAppContext) {

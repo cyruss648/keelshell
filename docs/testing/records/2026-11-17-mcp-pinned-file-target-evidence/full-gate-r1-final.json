@@ -1,0 +1,13 @@
+{
+  "argv": [
+    "python3",
+    "-B",
+    "scripts/check.py"
+  ],
+  "cwd": "/Users/hdh/.codex/worktrees/editor-unicode-codec-20261114/keelshell",
+  "pid": 92695,
+  "exit_code": 0,
+  "reaped": true,
+  "duration_seconds": 918.482926,
+  "log": "/Users/hdh/.codex/worktrees/editor-unicode-codec-20261114/keelshell/work/mcp-pinned-target-finalize-20261202/full-gate-r1/command.log"
+}

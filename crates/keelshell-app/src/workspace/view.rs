@@ -1,63 +1,265 @@
 //! Remote workspace composition: compact tabs, host monitor, terminal, command bar, files.
 use super::*;
-use crate::i18n::LocalizedTooltipExt;
-use gpui_kit::{assets::IconName, component::Selectable};
+use crate::i18n::{LocalizedPrepaintTooltipExt, LocalizedTooltipExt};
+use gpui_kit::{
+    assets::IconName,
+    base::FocusTrapElement,
+    component::{Icon, Selectable},
+};
+
+/// The semantic state projected into one session tab.
+///
+/// Keeping the projection beside the renderer makes the visual dot, AX
+/// description and tests consume the same terminal lifecycle facts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SessionTabStatus {
+    Ended,
+    Connected,
+    Pending,
+}
+
+impl SessionTabStatus {
+    pub(crate) fn from_terminal(terminal: &TerminalView) -> Self {
+        if terminal.end_reason().is_some() {
+            Self::Ended
+        } else if terminal.session_tab_connected() {
+            Self::Connected
+        } else {
+            Self::Pending
+        }
+    }
+
+    pub(crate) fn color(self, palette: crate::design::Palette) -> u32 {
+        match self {
+            Self::Ended => palette.muted,
+            Self::Connected => palette.success,
+            Self::Pending => palette.warning,
+        }
+    }
+}
+
+/// The complete session-tab projection used by the renderer and accessibility.
+///
+/// Keeping the message beside the state prevents a repaint between foreground
+/// lifecycle polls from showing a fresh dot with stale accessibility text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SessionTabProjection {
+    pub(crate) status: SessionTabStatus,
+    pub(crate) description: Message,
+}
+
+impl SessionTabProjection {
+    pub(crate) fn from_terminal(terminal: &TerminalView) -> Self {
+        Self {
+            status: SessionTabStatus::from_terminal(terminal),
+            description: terminal.session_tab_status(),
+        }
+    }
+
+    pub(crate) fn color(&self, palette: crate::design::Palette) -> u32 {
+        self.status.color(palette)
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn apply_session_status_dot_style<E: gpui_kit::Styled>(
+    element: &mut E,
+    projection: &SessionTabProjection,
+    palette: crate::design::Palette,
+) {
+    element.style().background = Some(rgb(projection.color(palette)).into());
+}
 
 impl Workspace {
-    fn session_strip(&self, tabs: AnyElement, cx: &mut Context<Self>) -> AnyElement {
+    fn responsive_assistant_width(viewport_width: Pixels) -> Pixels {
+        // Keep a narrow empty workspace usable when the assistant is open:
+        // the quick-connect form needs a little room for its three endpoint
+        // fields. At the 900px compact-workbench target this still enforces
+        // the 240px assistant budget.
+        let minimum = if viewport_width < px(720.) {
+            px(200.)
+        } else {
+            px(240.)
+        };
+        px(360.).min(viewport_width * 0.34).max(minimum)
+    }
+
+    fn responsive_navigation_width(&self, viewport_width: Pixels) -> Pixels {
+        if self.navigation_panel == NavigationPanel::Monitor || viewport_width >= px(1120.) {
+            px(260.)
+        } else {
+            px(236.)
+        }
+    }
+
+    fn responsive_quick_connect_height(viewport_height: Pixels) -> Pixels {
+        // The connection library keeps a filter row, two action bars, a compact
+        // folder tree and a footer outside its profile-list viewport. Reserve
+        // that chrome in short empty workspaces while keeping the full form
+        // available through the quick-connect scroll surface.
+        if viewport_height < px(680.) {
+            px(120.)
+        } else {
+            px(300.)
+        }
+    }
+
+    fn session_strip(
+        &self,
+        tabs: AnyElement,
+        compact_toolbar: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let visual = crate::design::palette(cx);
+        let chrome = crate::design::chrome(cx);
+        let components = crate::design::components(cx);
+        let mut session_content = div()
+            .id("session-content-group")
+            .test_support()
+            .role(accesskit::Role::Group)
+            .aria_label(t(cx, "活动 SSH 会话", "Active SSH sessions"))
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(tabs)
+            .child(
+                div()
+                    .id("session-count")
+                    .test_support()
+                    .aria_label(if self.tabs.is_empty() {
+                        t(cx, "快速连接", "Quick connect").to_owned()
+                    } else {
+                        format!("{} {}", self.tabs.len(), t(cx, "个会话", "sessions"))
+                    })
+                    .flex_shrink_0()
+                    .px_2()
+                    .text_xs()
+                    .text_color(rgb(visual.muted))
+                    .bg(rgb(visual.surface_active))
+                    .border_1()
+                    .border_color(rgb(visual.border))
+                    .rounded(px(components.control_radius))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(Icon::new(IconName::Server).size_3())
+                    .child(if self.tabs.is_empty() {
+                        t(cx, "快速连接", "Quick connect").to_owned()
+                    } else {
+                        format!("{} {}", self.tabs.len(), t(cx, "个会话", "sessions"))
+                    }),
+            );
+        if !compact_toolbar {
+            session_content = session_content
+                .px_1()
+                .bg(rgb(visual.surface))
+                .border_1()
+                .border_color(rgb(visual.border))
+                .rounded(px(components.control_radius));
+        }
+
+        let new_window = Button::new("new-workspace-window")
+            .ghost()
+            .compact()
+            .icon(IconName::Plus)
+            .accessibility_label(t(cx, "新建工作区窗口", "New workspace window"))
+            .localized_tooltip("新建工作区窗口", "New workspace window")
+            .when(!compact_toolbar, |button| {
+                button.label(t(cx, "新建窗口", "New window"))
+            })
+            .disabled(!self.app_windows.read(cx).can_open() || !self.configuration_current(cx))
+            .on_click(cx.listener(|view, _, window, cx| {
+                view.new_workspace_window(&NewWorkspaceWindow, window, cx)
+            }));
+        let previous_session = Button::new("previous-session")
+            .ghost()
+            .compact()
+            .icon(IconName::ChevronLeft)
+            .accessibility_label(t(cx, "上一个 SSH 会话", "Previous SSH session"))
+            .localized_tooltip("上一个 SSH 会话", "Previous SSH session")
+            .disabled(self.active == 0)
+            .on_click(cx.listener(|view, _, window, cx| {
+                view.select_session_tab(view.active.saturating_sub(1), window, cx);
+            }))
+            .map(|button| self.retain_modal_button("previous-session", button, cx));
+        let next_session = Button::new("next-session")
+            .ghost()
+            .compact()
+            .icon(IconName::ChevronRight)
+            .accessibility_label(t(cx, "下一个 SSH 会话", "Next SSH session"))
+            .localized_tooltip("下一个 SSH 会话", "Next SSH session")
+            .disabled(self.active + 1 >= self.tabs.len())
+            .on_click(cx.listener(|view, _, window, cx| {
+                view.select_session_tab(view.active + 1, window, cx);
+            }))
+            .map(|button| self.retain_modal_button("next-session", button, cx));
+        let new_session = Button::new("new-session")
+            .icon(IconName::Plus)
+            .ghost()
+            .compact()
+            .accessibility_label(t(cx, "新建 SSH 会话", "New SSH session"))
+            .localized_tooltip("新建 SSH 会话", "New SSH session")
+            .on_click(cx.listener(|view, _, window, cx| {
+                view.open_connections(&OpenConnections, window, cx)
+            }))
+            .map(|button| self.retain_modal_button("new-session", button, cx));
+        let mut session_actions = div()
+            .id("session-actions-group")
+            .test_support()
+            .role(accesskit::Role::Group)
+            .aria_label(t(cx, "会话操作", "Session actions"))
+            .flex_shrink_0()
+            .h_full()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(new_window)
+            .child(
+                div()
+                    .id("session-action-divider")
+                    .test_support()
+                    .h(px(20.))
+                    .w(px(1.))
+                    .flex_shrink_0()
+                    .bg(rgb(visual.border)),
+            );
+        if !compact_toolbar {
+            session_actions = session_actions
+                .px_1()
+                .bg(rgb(visual.surface))
+                .border_1()
+                .border_color(rgb(visual.border))
+                .rounded(px(components.control_radius));
+        }
+        if self.tabs.len() > 1 {
+            session_actions = session_actions.child(previous_session).child(next_session);
+        }
+        session_actions = session_actions.child(new_session);
         div()
             .id("session-strip")
             .test_support()
-            .h(px(38.))
+            .role(accesskit::Role::Group)
+            .aria_label(t(cx, "SSH 会话导航", "SSH session navigation"))
+            .aria_description(t(
+                cx,
+                "使用左右按钮或 Command/Control 加 Alt 加左右方向键切换会话。",
+                "Use the arrow buttons or Command/Control plus Alt plus Left/Right to switch sessions.",
+            ))
+            .h(px(chrome.session_strip_height))
             .flex_shrink_0()
             .min_w_0()
             .flex()
             .items_center()
-            .gap_1()
-            .px_1()
-            .bg(rgb(visual.surface))
+            .gap_2()
+            .px_2()
+            .bg(rgb(visual.chrome))
             .border_b_1()
             .border_color(rgb(visual.border))
-            .child(tabs)
-            .when(self.tabs.len() > 1, |toolbar| {
-                toolbar.children([
-                    Button::new("previous-session")
-                        .ghost()
-                        .compact()
-                        .icon(IconName::ChevronLeft)
-                        .accessibility_label(t(cx, "上一个 SSH 会话", "Previous SSH session"))
-                        .localized_tooltip("上一个 SSH 会话", "Previous SSH session")
-                        .disabled(self.active == 0)
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            view.select_session_tab(view.active.saturating_sub(1), window, cx);
-                        }))
-                        .map(|button| self.retain_modal_button("previous-session", button, cx)),
-                    Button::new("next-session")
-                        .ghost()
-                        .compact()
-                        .icon(IconName::ChevronRight)
-                        .accessibility_label(t(cx, "下一个 SSH 会话", "Next SSH session"))
-                        .localized_tooltip("下一个 SSH 会话", "Next SSH session")
-                        .disabled(self.active + 1 >= self.tabs.len())
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            view.select_session_tab(view.active + 1, window, cx);
-                        }))
-                        .map(|button| self.retain_modal_button("next-session", button, cx)),
-                ])
-            })
-            .child(
-                Button::new("new-session")
-                    .icon(IconName::Plus)
-                    .ghost()
-                    .compact()
-                    .accessibility_label(t(cx, "新建 SSH 会话", "New SSH session"))
-                    .localized_tooltip("新建 SSH 会话", "New SSH session")
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        view.open_connections(&OpenConnections, window, cx)
-                    }))
-                    .map(|button| self.retain_modal_button("new-session", button, cx)),
-            )
+            .child(session_content)
+            .child(session_actions)
             .into_any_element()
     }
 
@@ -87,22 +289,53 @@ impl Workspace {
         cx.notify();
     }
 
-    fn empty_workspace_body(&self, width: Pixels, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn previous_session(
+        &mut self,
+        _: &PreviousSession,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.tabs.len() > 1 {
+            self.select_session_tab(self.active.saturating_sub(1), window, cx);
+        }
+    }
+
+    pub(super) fn next_session(
+        &mut self,
+        _: &NextSession,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.tabs.len() > 1 {
+            self.select_session_tab(
+                self.active.saturating_add(1).min(self.tabs.len() - 1),
+                window,
+                cx,
+            );
+        }
+    }
+
+    fn empty_workspace_body(
+        &self,
+        width: Pixels,
+        viewport_height: Pixels,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         div()
-            .size_full()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
             .child(
                 div()
-                    .h(px(300.))
+                    .h(Self::responsive_quick_connect_height(viewport_height))
                     .flex_shrink_0()
-                    .child(self.quick_connect_surface(cx)),
+                    .child(self.quick_connect_surface_with_layout(viewport_height < px(680.), cx)),
             )
             .child(
                 div()
                     .id("connection-library")
+                    .test_support()
                     .flex_1()
                     .min_h_0()
                     .child(self.connection_table(width, cx)),
@@ -110,7 +343,15 @@ impl Workspace {
             .into_any_element()
     }
 
-    fn quick_connect_surface(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn quick_connect_surface(&self, cx: &mut Context<Self>) -> AnyElement {
+        self.quick_connect_surface_with_layout(false, cx)
+    }
+
+    fn quick_connect_surface_with_layout(
+        &self,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let visual = crate::design::palette(cx);
         let field = |label: &'static str, id: &'static str, state: &Entity<InputState>| {
             div()
@@ -137,9 +378,13 @@ impl Workspace {
             .test_support()
             .flex_1()
             .min_h_0()
+            .h_full()
+            .max_h_full()
+            .overflow_y_scroll()
             .flex()
             .items_center()
-            .justify_center()
+            .when(compact, |surface| surface.justify_start())
+            .when(!compact, |surface| surface.justify_center())
             .bg(rgb(visual.canvas))
             .p_4()
             .child(
@@ -267,7 +512,7 @@ impl Workspace {
             .absolute()
             .inset_0()
             .occlude()
-            .bg(rgba(0x00000055))
+            .bg(rgba(visual.scrim))
             .flex()
             .items_center()
             .justify_center()
@@ -361,12 +606,19 @@ impl Workspace {
 }
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.observe_shared_configuration_if_needed(window, cx);
+        if self.close_review.is_some() || self.closing.is_some() || self.cleanup_unknown.is_some() {
+            self.synchronize_modal_focus(window, cx);
+            return self.isolated_modal_surface(modal_scope::ModalKind::WindowClose, window, cx);
+        }
         self.maintain_mcp(cx);
         self.maintain_remote_completion(window, cx);
         self.maintain_command_workflows(cx);
         self.refresh_command_suggestions(window, cx);
         self.synchronize_modal_focus(window, cx);
-        if let Some(kind) = self.active_modal() {
+        if let Some(kind) = self.active_modal()
+            && kind != modal_scope::ModalKind::WindowSwitcher
+        {
             return self.isolated_modal_surface(kind, window, cx);
         }
         self.render_workspace(window, cx)
@@ -374,18 +626,37 @@ impl Render for Workspace {
 }
 
 impl Workspace {
+    fn session_status_color(&self, terminal: Option<&Entity<TerminalView>>, cx: &App) -> u32 {
+        let visual = crate::design::palette(cx);
+        let Some(terminal) = terminal else {
+            return visual.muted;
+        };
+        if let Some(restored) = self.restored_tabs.get(&terminal.entity_id()) {
+            return match restored.availability(&self.state) {
+                keelshell_core::LayoutTabAvailability::Missing => visual.danger,
+                _ => visual.warning,
+            };
+        }
+        SessionTabProjection::from_terminal(terminal.read(cx)).color(visual)
+    }
+
     // Finish each child behind a call boundary so debug builder temporaries
     // do not accumulate in the workspace renderer's stack frame.
     #[inline(never)]
     fn session_tabs(&self, cx: &mut Context<Self>) -> AnyElement {
         let visual = crate::design::palette(cx);
+        let chrome = crate::design::chrome(cx);
         let mut tabs = div()
             .id("session-tabs")
             .test_support()
+            .role(accesskit::Role::TabList)
+            .aria_label(t(cx, "SSH 会话标签", "SSH session tabs"))
+            .aria_orientation(accesskit::Orientation::Horizontal)
             .flex_1()
             .min_w_0()
             .flex()
             .items_center()
+            .gap_1()
             .overflow_x_scroll()
             .track_scroll(&self.session_tab_scroll);
         if self.tabs.is_empty() {
@@ -395,32 +666,82 @@ impl Workspace {
                     .px_4()
                     .flex()
                     .items_center()
-                    .bg(rgb(visual.surface))
+                    .text_color(rgb(visual.muted))
                     .child(t(cx, "快速连接", "Quick connect")),
             );
         }
         for (index, terminal) in self.tabs.iter().enumerate() {
             let terminal_id = terminal.entity_id();
+            let active = self.active == index;
+            let terminal_view = terminal.read(cx);
+            let projection = SessionTabProjection::from_terminal(terminal_view);
+            let tab_status = projection.status;
+            // Both tab indicators must use one effective color. Live sessions
+            // follow the fresh lifecycle projection, while restored tabs keep
+            // their missing-profile state visible.
+            let status_color = if self.restored_tabs.contains_key(&terminal_id) {
+                self.session_status_color(Some(terminal), cx)
+            } else {
+                projection.color(visual)
+            };
+            let status_description = format!(
+                "{}: {}",
+                t(cx, "状态", "Status"),
+                projection.description.render(cx)
+            );
+            let mut status_dot = div()
+                .id(("session-status-dot", index))
+                .test_support()
+                .w(px(7.))
+                .h(px(7.))
+                .flex_shrink_0()
+                .rounded_full();
+            status_dot.style().background = Some(rgb(status_color).into());
+            let session_title = self.session_title(terminal_id, cx);
             tabs = tabs.child(
                 div()
                     .id(("session-tab", index))
                     .test_support()
-                    .h(px(34.))
+                    .role(accesskit::Role::Tab)
+                    .aria_selected(active)
+                    .h(px(chrome.session_tab_height))
                     .w(px(184.))
                     .flex_shrink_0()
                     .rounded(px(crate::design::components(cx).control_radius))
-                    .px_2()
+                    .px_3()
                     .flex()
                     .items_center()
                     .gap_1()
+                    .focusable()
+                    .focus_visible(|style| {
+                        style
+                            .border_color(rgb(visual.focus))
+                            .bg(rgb(visual.surface_hover))
+                    })
                     .cursor_pointer()
+                    .aria_label(format!(
+                        "{}: {}",
+                        t(cx, "SSH 会话", "SSH session"),
+                        session_title
+                    ))
+                    .aria_description(status_description)
                     .bg(rgb(if self.active == index {
-                        visual.selected
+                        visual.surface_active
                     } else {
                         visual.canvas
                     }))
-                    .border_r_1()
-                    .border_color(rgb(visual.border))
+                    .text_color(rgb(if active { visual.text } else { visual.muted }))
+                    .border_1()
+                    .border_color(rgb(if self.active == index {
+                        visual.accent
+                    } else {
+                        visual.border
+                    }))
+                    .when(self.active == index, |tab| {
+                        tab.border_b_2().border_color(rgb(visual.accent))
+                    })
+                    .hover(|style| style.bg(rgb(visual.surface_hover)))
+                    .active(|style| style.bg(rgb(visual.surface_active)))
                     .on_click(cx.listener(move |view, _, window, cx| {
                         if let Some(index) = view
                             .tabs
@@ -430,6 +751,7 @@ impl Workspace {
                             view.select_session_tab(index, window, cx);
                         }
                     }))
+                    .child(status_dot)
                     .child(
                         div()
                             .id(("session-tab-title", index))
@@ -441,7 +763,12 @@ impl Workspace {
                             .child(
                                 div()
                                     .text_ellipsis()
-                                    .child(self.session_title(terminal_id, cx)),
+                                    .font_weight(if self.active == index {
+                                        FontWeight::SEMIBOLD
+                                    } else {
+                                        FontWeight::NORMAL
+                                    })
+                                    .child(session_title.clone()),
                             )
                             .when_some(self.restored_status(terminal_id, cx), |title, status| {
                                 title.child(
@@ -453,7 +780,15 @@ impl Workspace {
                                 )
                             }),
                     )
-                    .when(terminal.read(cx).end_reason().is_some(), |tab| {
+                    .child(
+                        div()
+                            .id(("session-tab-status", index))
+                            .test_support()
+                            .size(px(6.))
+                            .rounded(px(3.))
+                            .bg(rgb(status_color)),
+                    )
+                    .when(tab_status == SessionTabStatus::Ended, |tab| {
                         tab.child(
                             div()
                                 .flex_shrink_0()
@@ -463,23 +798,29 @@ impl Workspace {
                         )
                     })
                     .child(
-                        Button::new(("close-tab", index))
-                            .ghost()
-                            .compact()
+                        div()
+                            .id(("close-tab-tooltip", index))
+                            .test_support()
                             .flex_shrink_0()
-                            .label("×")
-                            .accessibility_label(format!(
-                                "{}: {}",
-                                t(cx, "关闭 SSH 会话", "Close SSH session"),
-                                self.session_title(terminal_id, cx),
-                            ))
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                cx.stop_propagation();
-                                view.close_session_tab(terminal_id, window, cx);
-                            }))
-                            .map(|button| {
-                                self.retain_modal_button(("close-tab", index), button, cx)
-                            }),
+                            .child(
+                                Button::new(("close-tab", index))
+                                    .ghost()
+                                    .compact()
+                                    .localized_prepaint_tooltip(
+                                        "关闭 SSH 会话",
+                                        "Close SSH session",
+                                    )
+                                    .label("×")
+                                    .accessibility_label(format!(
+                                        "{}: {}",
+                                        t(cx, "关闭 SSH 会话", "Close SSH session"),
+                                        session_title,
+                                    ))
+                                    .on_click(cx.listener(move |view, _, window, cx| {
+                                        cx.stop_propagation();
+                                        view.close_session_tab(terminal_id, window, cx);
+                                    })),
+                            ),
                     ),
             );
         }
@@ -493,29 +834,57 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let visual = crate::design::palette(cx);
+        let chrome = crate::design::chrome(cx);
         let mut bottom_tabs = div()
             .id("workspace-tool-tabs")
             .test_support()
-            .h(px(32.))
+            .role(accesskit::Role::TabList)
+            .aria_label(t(cx, "工作区工具标签", "Workspace tool tabs"))
+            .aria_orientation(accesskit::Orientation::Horizontal)
+            .h(px(chrome.tool_tabs_height))
             .flex_shrink_0()
             .flex()
             .items_center()
+            .gap_1()
+            .px_1()
             .border_t_1()
             .border_b_1()
             .border_color(rgb(visual.border))
-            .bg(rgb(visual.canvas));
-        for (id, kind, zh, en) in [
-            ("files", ToolPanel::Files, "文件", "Files"),
-            ("commands", ToolPanel::Commands, "命令", "Commands"),
-            ("tunnels", ToolPanel::Tunnels, "隧道", "Tunnels"),
+            .bg(rgb(visual.chrome));
+        for (id, kind, icon, zh, en) in [
+            (
+                "files",
+                ToolPanel::Files,
+                IconName::FolderOpen,
+                "文件",
+                "Files",
+            ),
+            (
+                "commands",
+                ToolPanel::Commands,
+                IconName::Server,
+                "命令",
+                "Commands",
+            ),
+            (
+                "tunnels",
+                ToolPanel::Tunnels,
+                IconName::Network,
+                "隧道",
+                "Tunnels",
+            ),
         ] {
             bottom_tabs = bottom_tabs.child(
                 Button::new(id)
                     .ghost()
                     .compact()
+                    .role(accesskit::Role::Tab)
+                    .icon(icon)
                     .label(t(cx, zh, en))
                     .selected(self.visible_panel == Some(kind))
                     .toggled(self.visible_panel == Some(kind))
+                    .accessibility_label(t(cx, zh, en))
+                    .localized_tooltip(zh, en)
                     .disabled(
                         kind != ToolPanel::Commands
                             && active_id.is_none_or(|id| self.restored_tabs.contains_key(&id)),
@@ -620,14 +989,52 @@ impl Workspace {
                 }))
                 .map(|button| self.retain_modal_button("connection-manager", button, cx))
                 .into_any_element(),
-            div()
-                .flex_1()
-                .min_w_0()
-                .px_2()
-                .text_ellipsis()
-                .text_color(rgb(visual.muted))
-                .child(t(cx, "远程工作区", "Remote workspace"))
-                .into_any_element(),
+            {
+                let context = active_id
+                    .and_then(|id| self.remote_hosts.get(&id))
+                    .cloned()
+                    .unwrap_or_else(|| t(cx, "选择一个连接", "Select a connection").to_owned());
+                div()
+                    .id("workspace-session-context")
+                    .test_support()
+                    .role(accesskit::Role::Group)
+                    .aria_label(t(cx, "当前工作区上下文", "Current workspace context"))
+                    .flex_1()
+                    .flex_shrink(1.)
+                    .min_w_0()
+                    .when(compact_toolbar, |context| context.min_w(px(112.)))
+                    .px_2()
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .child(
+                        div()
+                            .id("workspace-session-context-label")
+                            .test_support()
+                            .text_xs()
+                            .truncate()
+                            .text_color(rgb(visual.muted))
+                            .child(t(cx, "远程工作区", "Remote workspace")),
+                    )
+                    .child(
+                        div()
+                            .id("workspace-session-context-value")
+                            .test_support()
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .text_color(rgb(visual.text))
+                            .child(context),
+                    )
+                    .when(!compact_toolbar, |context| {
+                        context
+                            .bg(rgb(visual.surface))
+                            .border_1()
+                            .border_color(rgb(visual.border))
+                            .rounded(px(crate::design::components(cx).control_radius))
+                    })
+                    .into_any_element()
+            },
             Button::new("split-session")
                 .icon(IconName::Columns2)
                 .ghost()
@@ -745,6 +1152,7 @@ impl Workspace {
                 .compact()
                 .accessibility_label(t(cx, "AI 助手", "AI assistant"))
                 .localized_tooltip("AI 助手", "AI assistant")
+                .when(compact_toolbar, |button| button.label(t(cx, "AI", "AI")))
                 .when(!compact_toolbar, |button| {
                     button.label(t(cx, "AI 助手", "AI assistant"))
                 })
@@ -756,6 +1164,50 @@ impl Workspace {
         ]
     }
 
+    fn workspace_brand(&self, cx: &mut Context<Self>) -> AnyElement {
+        let visual = crate::design::palette(cx);
+        div()
+            .id("workspace-brand")
+            .test_support()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap_2()
+            .pr_3()
+            .border_r_1()
+            .border_color(rgb(visual.border))
+            .child(
+                div()
+                    .size(px(24.))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(crate::design::components(cx).control_radius))
+                    .bg(rgb(visual.primary))
+                    .text_color(rgb(visual.primary_text))
+                    .child(Icon::new(IconName::Server).size_3()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("KeelShell"),
+                    )
+                    .child(div().text_xs().text_color(rgb(visual.muted)).child(t(
+                        cx,
+                        "远程工作台",
+                        "Remote workbench",
+                    ))),
+            )
+            .into_any_element()
+    }
+
     #[inline(never)]
     fn workspace_settings_actions(
         &self,
@@ -764,9 +1216,14 @@ impl Workspace {
     ) -> [AnyElement; 5] {
         [
             Button::new("vault-settings")
+                .icon(IconName::Lock)
                 .ghost()
                 .compact()
-                .label(t(cx, "凭据库", "Vault"))
+                .accessibility_label(t(cx, "凭据库", "Credential vault"))
+                .localized_tooltip("凭据库", "Credential vault")
+                .when(!compact_toolbar, |button| {
+                    button.label(t(cx, "凭据库", "Vault"))
+                })
                 .disabled(!self.can_open_vault())
                 .on_click(cx.listener(|view, _, window, cx| {
                     view.open_vault_settings(window, cx)
@@ -784,11 +1241,14 @@ impl Workspace {
                 })).map(|button| self.retain_modal_button("about-updates", button, cx))
             .into_any_element(),
             Button::new("configuration-recovery")
+                .icon(IconName::RefreshCw)
                 .ghost()
                 .compact()
                 .disabled(self.state_reloading)
                 .accessibility_label(t(cx, "配置备份与恢复", "Configuration backup and recovery"))
-                .label(t(cx, "配置恢复", "Recovery"))
+                .when(!compact_toolbar, |button| {
+                    button.label(t(cx, "配置恢复", "Recovery"))
+                })
                 .localized_tooltip("备份和恢复本机配置；恢复前先关闭 SSH 标签并停止 AI、批量、定时与 MCP 操作", "Back up and restore local metadata; close SSH tabs and stop AI, batch, scheduled and MCP work before recovery")
                 .on_click(cx.listener(|view, _, window, cx| {
                     view.open_configuration_recovery(window, cx)
@@ -798,7 +1258,9 @@ impl Workspace {
                 .ghost()
                 .compact()
                 .icon(IconName::Settings)
-                .label(t(cx, "主题", "Themes"))
+                .when(!compact_toolbar, |button| {
+                    button.label(t(cx, "主题", "Themes"))
+                })
                 .accessibility_label(t(cx, "主题与外观", "Themes and appearance"))
                 .disabled(self.saving || self.state_reloading)
                 .localized_tooltip("选择霜白、曜石、雾紫及明暗模式", "Choose a theme family and appearance")
@@ -808,7 +1270,9 @@ impl Workspace {
             Button::new("language")
                 .ghost()
                 .compact()
-                .label(t(cx, "中文 / EN", "EN / 中文"))
+                .label(t(cx, "中/EN", "EN/中"))
+                .accessibility_label(t(cx, "切换语言：中文或英文", "Switch language: Chinese or English"))
+                .localized_tooltip("切换中文或英文", "Switch between Chinese and English")
                 .disabled(self.saving || self.state_reloading)
                 .on_click(
                     cx.listener(|view, _, window, cx| view.switch_language(window, cx)),
@@ -822,31 +1286,162 @@ impl Workspace {
         &self,
         show_navigation: bool,
         compact_toolbar: bool,
+        show_brand: bool,
         active_id: Option<EntityId>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let visual = crate::design::palette(cx);
+        let chrome = crate::design::chrome(cx);
+        let components = crate::design::components(cx);
+        let [
+            navigation_toggle,
+            connection_manager,
+            workspace_context,
+            split_horizontal,
+            split_vertical,
+            collapse_pane,
+            zoom_pane,
+            save_layout,
+            assistant,
+        ] = self.workspace_session_actions(show_navigation, compact_toolbar, active_id, cx);
+        self.refresh_window_summary(cx);
+        let window_summaries = self.app_windows.read(cx).summaries();
+        let window_count = window_summaries.len();
+        let window_label = if i18n::language(cx) == Language::ZhCn {
+            format!(
+                "{}，{}",
+                t(cx, "工作区窗口", "Workspace windows"),
+                window_count
+            )
+        } else {
+            format!(
+                "{} {}",
+                t(cx, "工作区窗口", "Workspace windows"),
+                window_count
+            )
+        };
+        let window_switcher = Button::new("workspace-window-switcher")
+            .ghost()
+            .compact()
+            .label(format!("{} {}", t(cx, "工作区", "Workspace"), window_count))
+            .accessibility_label(window_label)
+            .selected(self.show_window_switcher)
+            .toggled(self.show_window_switcher)
+            .on_click(cx.listener(|view, _, window, cx| view.toggle_window_switcher(window, cx)))
+            .map(|button| self.retain_modal_button("workspace-window-switcher", button, cx));
+        let toolbar_group = |id: &'static str, label_zh: &'static str, label_en: &'static str| {
+            let group = div()
+                .id(id)
+                .test_support()
+                .role(accesskit::Role::Group)
+                .aria_label(t(cx, label_zh, label_en))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap_1();
+            if compact_toolbar {
+                group
+                    .bg(rgb(visual.chrome))
+                    .border_1()
+                    .border_color(rgb(visual.border))
+                    .rounded(px(components.control_radius))
+            } else {
+                group
+                    .px_1()
+                    .bg(rgb(visual.chrome))
+                    .border_1()
+                    .border_color(rgb(visual.border))
+                    .rounded(px(components.control_radius))
+            }
+        };
+        let toolbar_separator = |id: &'static str| {
+            let separator = div()
+                .id(id)
+                .test_support()
+                .h(px(20.))
+                .w(px(1.))
+                .flex_shrink_0()
+                .bg(rgb(visual.border));
+            if compact_toolbar {
+                separator
+            } else {
+                separator.mx_1()
+            }
+        };
+        let navigation_group = toolbar_group(
+            "workspace-navigation-group",
+            "连接导航工具",
+            "Connection navigation tools",
+        )
+        .child(navigation_toggle)
+        .child(connection_manager);
+        let context_group = workspace_context;
+        let pane_group = toolbar_group(
+            "workspace-pane-actions",
+            "面板布局操作",
+            "Pane layout actions",
+        )
+        .child(split_horizontal)
+        .child(split_vertical)
+        .child(collapse_pane)
+        .child(zoom_pane)
+        .child(save_layout);
+        let assistant_group =
+            toolbar_group("workspace-assistant-action", "AI 助手", "AI assistant").child(assistant);
+        let settings_group = toolbar_group(
+            "workspace-settings-actions",
+            "工作区设置",
+            "Workspace settings",
+        )
+        .children(self.workspace_settings_actions(compact_toolbar, cx));
         div()
             .id("workspace-toolbar")
             .test_support()
-            .h(px(42.))
-            .bg(rgb(visual.chrome))
+            .role(accesskit::Role::Toolbar)
+            .aria_label(t(cx, "工作区工具栏", "Workspace toolbar"))
+            .h(px(chrome.toolbar_height))
+            .bg(rgb(visual.toolbar))
             .px_2()
-            .gap_1()
+            .gap_2()
             .flex_shrink_0()
             .flex()
             .items_center()
+            .text_color(rgb(visual.text))
             .border_b_1()
             .border_color(rgb(visual.border))
-            // Keep the existing siblings: grouping adds call boundaries, not containers.
-            .children(self.workspace_session_actions(
-                show_navigation,
-                compact_toolbar,
-                active_id,
-                cx,
-            ))
-            .children(self.workspace_settings_actions(compact_toolbar, cx))
+            .when(show_brand, |toolbar| {
+                toolbar.child(self.workspace_brand(cx))
+            })
+            .child(window_switcher)
+            .child(navigation_group)
+            .child(context_group)
+            .child(toolbar_separator("workspace-pane-divider"))
+            .child(pane_group)
+            .child(toolbar_separator("workspace-assistant-divider"))
+            .child(assistant_group)
+            .child(toolbar_separator("workspace-settings-divider"))
+            .child(settings_group)
             .into_any_element()
+    }
+
+    fn move_command_focus(&mut self, reverse: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.active_modal().is_some()
+            || !self.command.read(cx).focus_handle(cx).is_focused(window)
+            || self.command.update(cx, |input, cx| {
+                input.marked_text_range(window, cx).is_some()
+            })
+        {
+            cx.propagate();
+            return;
+        }
+        // PlainText textareas consume Tab as indent/outdent, even with no edit.
+        // Only the command composer substitutes the rendered focus order.
+        if reverse {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+        cx.stop_propagation();
     }
 
     #[inline(never)]
@@ -860,26 +1455,67 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let visual = crate::design::palette(cx);
+        let chrome = crate::design::chrome(cx);
+        let target_color = if reviewed_id != active_id {
+            visual.warning
+        } else {
+            visual.accent
+        };
         div()
+            .id("command-input-bar")
+            .test_support()
+            .role(accesskit::Role::Group)
+            .aria_label(t(
+                cx,
+                "命令输入与审核目标",
+                "Command input and review target",
+            ))
             .flex_shrink_0()
             .px_2()
             .py_1()
             .when(compact_command_tools, |bar| bar.py_0())
-            .bg(rgb(visual.surface))
+            .bg(rgb(visual.chrome))
+            .border_t_1()
+            .border_color(rgb(visual.border))
             .flex()
             .items_center()
             .gap_2()
             .child(
                 div()
+                    .id("command-target-badge")
+                    .test_support()
                     .max_w(px(220.))
-                    .text_xs()
-                    .text_ellipsis()
-                    .text_color(rgb(if reviewed_id != active_id {
-                        visual.warning
-                    } else {
-                        visual.muted
-                    }))
-                    .child(reviewed_target),
+                    .min_w(px(112.))
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .gap(px(1.))
+                    .px_2()
+                    .py_1()
+                    .rounded(px(crate::design::components(cx).control_radius))
+                    .bg(rgb(visual.chrome))
+                    .border_1()
+                    .border_l_2()
+                    .border_color(rgb(target_color))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_xs()
+                            .text_color(rgb(visual.muted))
+                            .child(Icon::new(IconName::Server).size_3())
+                            .child(t(cx, "审核目标", "Review target")),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_xs()
+                            .text_ellipsis()
+                            .text_color(rgb(target_color))
+                            .child(reviewed_target),
+                    ),
             )
             .capture_action(cx.listener(|view, _: &CompleteRemoteCommand, window, cx| {
                 if view.command.read(cx).focus_handle(cx).is_focused(window)
@@ -894,6 +1530,16 @@ impl Workspace {
                 }
             }))
             // Bound input actions run before raw key callbacks in GPUI.
+            .capture_action(cx.listener(
+                |view, _: &gpui_kit::component::input::IndentInline, window, cx| {
+                    view.move_command_focus(false, window, cx);
+                },
+            ))
+            .capture_action(cx.listener(
+                |view, _: &gpui_kit::component::input::OutdentInline, window, cx| {
+                    view.move_command_focus(true, window, cx);
+                },
+            ))
             .capture_action(cx.listener(
                 |view, _: &gpui_kit::component::input::MoveUp, window, cx| {
                     if !view.suggestion_action("up", window, cx) {
@@ -931,7 +1577,11 @@ impl Workspace {
                     .test_support()
                     .flex_1()
                     .min_w_0()
-                    .h(px(64.))
+                    .h(px(chrome.command_input_height))
+                    .rounded(px(crate::design::components(cx).control_radius))
+                    .border_1()
+                    .border_color(rgb(visual.field_border))
+                    .bg(rgb(visual.canvas))
                     .child(Textarea::new(&self.command).h_full()),
             )
             .when(stale_command, |bar| {
@@ -952,6 +1602,7 @@ impl Workspace {
             })
             .child(
                 Button::new("run-command")
+                    .primary()
                     .compact()
                     .label(t(cx, "执行", "Run"))
                     .disabled(
@@ -969,13 +1620,19 @@ impl Workspace {
 
     #[inline(never)]
     fn command_actions(&self, compact_command_tools: bool, cx: &mut Context<Self>) -> AnyElement {
+        let visual = crate::design::palette(cx);
         div()
             .id("command-actions")
             .test_support()
+            .role(accesskit::Role::Group)
+            .aria_label(t(cx, "命令操作", "Command actions"))
             .flex_shrink_0()
             .min_w_0()
             .px_2()
             .py_1()
+            .border_t_1()
+            .border_color(rgb(visual.border))
+            .bg(rgb(visual.chrome))
             .flex()
             .flex_wrap()
             .items_center()
@@ -1064,7 +1721,7 @@ impl Workspace {
                             t(cx, "依赖工作流", "Dependency workflow")
                         },
                     )
-                    .disabled(self.command_surface_blocked())
+                    .disabled(self.command_surface_blocked() && self.workflow_panel.is_none())
                     .on_click(
                         cx.listener(|view, _, window, cx| view.open_workflow(false, window, cx)),
                     )
@@ -1076,26 +1733,48 @@ impl Workspace {
     #[inline(never)]
     fn workspace_status_bar(&self, terminal_status: String, cx: &mut Context<Self>) -> AnyElement {
         let visual = crate::design::palette(cx);
+        let chrome = crate::design::chrome(cx);
+        let status_color = self.session_status_color(self.tabs.get(self.active), cx);
         div()
-            .h(px(30.))
+            .id("workspace-status-bar")
+            .test_support()
+            .role(accesskit::Role::Status)
+            .aria_label(t(cx, "工作区状态", "Workspace status"))
+            .h(px(chrome.status_bar_height))
             .px_3()
             .flex_shrink_0()
             .flex()
             .items_center()
             .gap_3()
+            .bg(rgb(visual.chrome))
             .border_t_1()
             .border_color(rgb(visual.border))
             .text_xs()
             .text_color(rgb(visual.muted))
             .child(
                 div()
+                    .id("workspace-connection-status")
+                    .test_support()
                     .flex_1()
                     .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
                     .text_ellipsis()
+                    .child(
+                        div()
+                            .id("workspace-connection-status-indicator")
+                            .test_support()
+                            .size(px(6.))
+                            .rounded(px(3.))
+                            .bg(rgb(status_color)),
+                    )
                     .child(terminal_status),
             )
             .child(
                 div()
+                    .id("workspace-operation-status")
+                    .test_support()
                     .min_w_0()
                     .text_ellipsis()
                     .child(self.status.render(cx)),
@@ -1121,8 +1800,18 @@ impl Workspace {
     fn render_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.sync_session_panes();
         let visual = crate::design::palette(cx);
+        let chrome = crate::design::chrome(cx);
         let viewport = window.viewport_size();
-        let assistant_width = px(380.).min(viewport.width * 0.42);
+        let assistant_width = Self::responsive_assistant_width(viewport.width);
+        let navigation_width = self.responsive_navigation_width(viewport.width);
+        let navigation_title = match self.navigation_panel {
+            NavigationPanel::Connections => t(cx, "连接导航", "Connection navigation"),
+            NavigationPanel::Monitor => t(cx, "主机监控", "Host monitoring"),
+        };
+        let navigation_icon = match self.navigation_panel {
+            NavigationPanel::Connections => IconName::FolderOpen,
+            NavigationPanel::Monitor => IconName::Activity,
+        };
         // At compact widths keep the terminal usable while the assistant is open.
         let show_navigation = self.navigation_visible(window);
         if !show_navigation {
@@ -1139,7 +1828,16 @@ impl Workspace {
         let tool_height = if self.visible_panel == Some(ToolPanel::Files) {
             crate::files::FilesPanel::workbench_height(viewport.height)
         } else {
-            px(340.).min(viewport.height * 0.40)
+            // Tunnel management has a fixed review/action row in addition to
+            // the endpoint form and named-rule controls. Give it enough
+            // vertical room for the common multi-row case while retaining the
+            // compact-workbench budget at short window heights.
+            let (preferred, viewport_share) = if self.visible_panel == Some(ToolPanel::Tunnels) {
+                (px(500.), 0.45)
+            } else {
+                (px(340.), 0.40)
+            };
+            preferred.min(viewport.height * viewport_share)
                 - if compact_command_tools {
                     px(32.)
                 } else {
@@ -1147,20 +1845,23 @@ impl Workspace {
                 }
         };
         let active_id = self.tabs.get(self.active).map(Entity::entity_id);
-        let compact_toolbar = viewport.width < px(1280.);
+        // Native English labels need more room than the narrow test font.
+        // Keep the context and rightmost settings visible at laptop widths,
+        // while retaining the brand through its separate breakpoint.
+        let compact_toolbar = viewport.width <= px(1800.);
+        let show_brand = viewport.width >= px(1280.);
         // Only reveal after selection or a layout change: continuous renders must
         // not undo a user's manual horizontal scroll through other sessions.
         let update_action = self.update_service.read(cx).action_label(cx);
-        let reveal = active_id.map(|id| {
-            (
-                id,
-                viewport.width,
-                self.tabs.len(),
-                i18n::language(cx),
-                update_action,
-                show_navigation,
-                self.show_assistant,
-            )
+        let reveal = active_id.map(|active_id| SessionTabReveal {
+            active_id,
+            viewport_width: viewport.width,
+            navigation_width,
+            tabs_len: self.tabs.len(),
+            language: i18n::language(cx),
+            update_action,
+            show_navigation,
+            show_assistant: self.show_assistant,
         });
         if self.session_tab_reveal != reveal {
             self.session_tab_reveal = reveal;
@@ -1170,13 +1871,16 @@ impl Workspace {
                 // viewport. Reapply once after layout, against the new bounds.
                 cx.on_next_frame(window, move |view, window, cx| {
                     if view.session_tab_reveal == Some(expected)
-                        && view.tabs.get(view.active).map(Entity::entity_id) == Some(expected.0)
-                        && window.viewport_size().width == expected.1
-                        && view.tabs.len() == expected.2
-                        && i18n::language(cx) == expected.3
-                        && view.update_service.read(cx).action_label(cx) == expected.4
-                        && view.show_assistant == expected.6
-                        && view.navigation_visible(window) == expected.5
+                        && view.tabs.get(view.active).map(Entity::entity_id)
+                            == Some(expected.active_id)
+                        && window.viewport_size().width == expected.viewport_width
+                        && view.responsive_navigation_width(window.viewport_size().width)
+                            == expected.navigation_width
+                        && view.tabs.len() == expected.tabs_len
+                        && i18n::language(cx) == expected.language
+                        && view.update_service.read(cx).action_label(cx) == expected.update_action
+                        && view.navigation_visible(window) == expected.show_navigation
+                        && view.show_assistant == expected.show_assistant
                     {
                         view.session_tab_scroll.scroll_to_item(view.active);
                         cx.notify();
@@ -1185,7 +1889,7 @@ impl Workspace {
             }
         }
         let tabs = self.session_tabs(cx);
-        let session_strip = self.session_strip(tabs, cx);
+        let session_strip = self.session_strip(tabs, compact_toolbar, cx);
         let body = if self.tabs.is_empty() && self.state.workspace_layout.is_none() {
             self.empty_workspace_body(
                 viewport.width
@@ -1194,6 +1898,7 @@ impl Workspace {
                     } else {
                         px(0.)
                     },
+                viewport.height,
                 cx,
             )
         } else {
@@ -1258,9 +1963,45 @@ impl Workspace {
             .text_color(rgb(visual.text))
             .text_sm()
             .on_action(cx.listener(Self::open_connections))
+            .on_action(cx.listener(Self::open_command_palette))
+            .on_action(cx.listener(Self::new_workspace_window))
+            .on_action(cx.listener(Self::close_workspace_window))
             .on_action(cx.listener(Self::close_tab))
             .on_action(cx.listener(Self::toggle_assistant))
-            .child(self.workspace_toolbar(show_navigation, compact_toolbar, active_id, cx))
+            .child(self.workspace_toolbar(
+                show_navigation,
+                compact_toolbar,
+                show_brand,
+                active_id,
+                cx,
+            ))
+            .when(self.show_window_switcher, |surface| {
+                surface.child(self.workspace_window_switcher(window, cx))
+            })
+            .when(self.configuration_invalidated, |surface| {
+                surface.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_3()
+                        .py_1()
+                        .child(t(
+                            cx,
+                            "共享配置已变化；草稿和现有 SSH 保留。",
+                            "Shared configuration changed; drafts and live SSH are retained.",
+                        ))
+                        .child(
+                            Button::new("reload-window-configuration")
+                                .small()
+                                .label(t(cx, "重新加载配置", "Reload configuration"))
+                                .disabled(self.saving || self.state_reloading)
+                                .on_click(cx.listener(|view, _, window, cx| {
+                                    view.reload_window_configuration(window, cx)
+                                })),
+                        ),
+                )
+            })
             .child(
                 div()
                     .flex_1()
@@ -1272,12 +2013,54 @@ impl Workspace {
                                 .id("monitor-column")
                                 .test_support()
                                 .track_focus(&self.navigation_focus)
-                                .w(px(260.))
+                                .w(navigation_width)
                                 .h_full()
                                 .flex_shrink_0()
                                 .border_r_1()
                                 .border_color(rgb(visual.border))
-                                .child(self.navigation_column(window, cx)),
+                                .child(
+                                    div()
+                                        .id("workspace-navigation-rail")
+                                        .test_support()
+                                        .role(accesskit::Role::Group)
+                                        .aria_label(t(cx, "工作区导航", "Workspace navigation"))
+                                        .size_full()
+                                        .min_w_0()
+                                        .min_h_0()
+                                        .flex()
+                                        .flex_col()
+                                        .bg(rgb(visual.sidebar))
+                                        .child(
+                                            div()
+                                                .id("workspace-navigation-header")
+                                                .test_support()
+                                                .aria_label(navigation_title)
+                                                .h(px(chrome.pane_header_height))
+                                                .flex_shrink_0()
+                                                .px_3()
+                                                .flex()
+                                                .items_center()
+                                                .gap_2()
+                                                .bg(rgb(visual.chrome))
+                                                .border_b_1()
+                                                .border_color(rgb(visual.border))
+                                                .text_xs()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .child(
+                                                    div()
+                                                        .text_color(rgb(visual.accent))
+                                                        .child(Icon::new(navigation_icon).size_3()),
+                                                )
+                                                .child(navigation_title),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .min_h_0()
+                                                .child(self.navigation_column(window, cx)),
+                                        ),
+                                ),
                         )
                     })
                     .child(
@@ -1289,7 +2072,7 @@ impl Workspace {
                             .flex()
                             .flex_col()
                             .child(session_strip)
-                            .child(div().flex_1().min_h_0().child(body))
+                            .child(div().flex_1().min_h_0().flex().flex_col().child(body))
                             .when(active_id.is_some(), |el| {
                                 el.child(self.command_input_bar(
                                     active_id,
@@ -1334,5 +2117,143 @@ impl Workspace {
             .capture_key_up(cx.listener(Self::capture_navigation_key_up))
             .into_any_element();
         self.protect_surface_input(surface, cx)
+    }
+
+    pub(super) fn workspace_window_switcher(
+        &self,
+        _window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let visual = crate::design::palette(cx);
+        let chrome = crate::design::chrome(cx);
+        let summaries = self.app_windows.read(cx).summaries();
+        let popover = div()
+            .id("workspace-window-switcher-popover")
+            .test_support()
+            .absolute()
+            .top(px(chrome.toolbar_height))
+            .right(px(12.))
+            .w(px(360.))
+            .max_w(relative(0.92))
+            .max_h(relative(0.72))
+            .min_h_0()
+            .occlude()
+            .p_2()
+            .rounded(px(crate::design::components(cx).panel_radius))
+            .shadow_lg()
+            .bg(rgb(visual.surface))
+            .border_1()
+            .border_color(rgb(visual.border))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px_1()
+                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(t(
+                        cx,
+                        "工作区窗口",
+                        "Workspace windows",
+                    )))
+                    .child(
+                        Button::new("close-workspace-window-switcher")
+                            .ghost()
+                            .compact()
+                            .label("×")
+                            .accessibility_label(t(cx, "关闭窗口列表", "Close window list"))
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.close_window_switcher(window, cx)
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .id("workspace-window-list")
+                    .test_support()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .overflow_y_scroll()
+                    .children(summaries.iter().map(|summary| {
+                        let is_current = summary.id == self.window_id;
+                        let session_label = if summary.session_count == 0 {
+                            t(cx, "0 个会话", "0 sessions").to_owned()
+                        } else {
+                            format!("{} {}", summary.session_count, t(cx, "个会话", "sessions"))
+                        };
+                        let visible_label = format!(
+                            "{} · {} · {}",
+                            summary.sequence, session_label, summary.context
+                        );
+                        let accessible_label = if i18n::language(cx) == Language::ZhCn {
+                            format!(
+                                "{} {}：{}，{}",
+                                t(cx, "窗口", "Window"),
+                                summary.sequence,
+                                session_label,
+                                summary.context
+                            )
+                        } else {
+                            format!(
+                                "{} {}: {}, {}",
+                                t(cx, "窗口", "Window"),
+                                summary.sequence,
+                                session_label,
+                                summary.context
+                            )
+                        };
+                        Button::new(("workspace-window", summary.sequence))
+                            .ghost()
+                            .w_full()
+                            .justify_start()
+                            .selected(is_current)
+                            .toggled(is_current)
+                            .label(visible_label)
+                            .accessibility_label(accessible_label)
+                            .on_click(cx.listener({
+                                let id = summary.id;
+                                move |view, _, window, cx| {
+                                    view.activate_workspace_window(id, window, cx)
+                                }
+                            }))
+                    })),
+            )
+            .child(
+                Button::new("workspace-new-window")
+                    .primary()
+                    .w_full()
+                    .label(t(cx, "新建窗口", "New window"))
+                    .disabled(
+                        !self.app_windows.read(cx).can_open() || !self.configuration_current(cx),
+                    )
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        view.close_window_switcher(window, cx);
+                        view.new_workspace_window(&NewWorkspaceWindow, window, cx);
+                    })),
+            )
+            .into_any_element();
+        div()
+            .id("workspace-window-switcher-overlay")
+            .test_support()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .role(accesskit::Role::Dialog)
+            .accessibility_id("keelshell.workspace-window-switcher")
+            .aria_label(t(cx, "工作区窗口", "Workspace windows"))
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape"
+                    && !event.keystroke.modifiers.modified()
+                    && view.close_active_modal(window, cx)
+                {
+                    cx.stop_propagation();
+                }
+            }))
+            .child(popover)
+            .focus_trap("workspace-window-switcher-trap", &self.modal_focus)
+            .into_any_element()
     }
 }

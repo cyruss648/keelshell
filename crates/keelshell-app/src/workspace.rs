@@ -23,6 +23,7 @@ use gpui_kit::{
 use keelshell_core::{AppState, AuthMethod, Connection, Language, StateStore};
 mod agent;
 mod appearance;
+mod command_palette;
 mod command_workflows;
 mod commands;
 mod configuration_recovery;
@@ -39,6 +40,7 @@ use navigation::NavigationPanel;
 mod openssh_review;
 mod pane_sessions;
 mod pane_view;
+mod path_comparison;
 mod profile_sync;
 mod protocol_selection;
 mod reconnect;
@@ -46,6 +48,7 @@ mod reconnect_editor;
 mod remote_completion;
 mod routing;
 mod startup_restore;
+mod tunnel_reload;
 mod workflow_audit;
 mod workflow_commands;
 use library::{DestinationPrompt, DestinationTarget, FolderForm, LibraryFilter};
@@ -58,6 +61,10 @@ mod tunnel_rule_tests;
 mod updates;
 mod vault;
 mod view;
+#[cfg(test)]
+pub(crate) use view::{SessionTabProjection, SessionTabStatus, apply_session_status_dot_style};
+mod window_configuration;
+pub(crate) mod window_lifecycle;
 
 use crate::ai_settings::{AiSettingsEvent, AiSettingsPanel, EphemeralCredentials};
 use crate::assistant::{
@@ -66,7 +73,7 @@ use crate::assistant::{
 use crate::command_history::CommandHistory;
 use crate::jump_host_picker::JumpHostPicker;
 use crate::proxy_editor::ProxyEditor;
-use crate::snippet_editor::{SnippetEditor, SnippetEditorEvent};
+use crate::snippet_editor::{ReviewedCommandSource, SnippetEditor, SnippetEditorEvent};
 use crate::terminal::TerminalView;
 use crate::updater::{UpdatePanel, UpdatePanelEvent};
 use crate::vault_settings::{VaultSettings, VaultSettingsEvent};
@@ -76,9 +83,14 @@ actions!(
     keelshell,
     [
         OpenConnections,
+        OpenCommandPalette,
         CloseTab,
         ToggleAssistant,
-        CompleteRemoteCommand
+        PreviousSession,
+        NextSession,
+        CompleteRemoteCommand,
+        NewWorkspaceWindow,
+        CloseWorkspaceWindow
     ]
 );
 
@@ -128,6 +140,19 @@ impl KeyboardInteractivePrompt {
         }
     }
 }
+
+#[derive(Clone, Copy, PartialEq)]
+struct SessionTabReveal {
+    active_id: EntityId,
+    viewport_width: Pixels,
+    navigation_width: Pixels,
+    tabs_len: usize,
+    language: keelshell_core::Language,
+    update_action: &'static str,
+    show_navigation: bool,
+    show_assistant: bool,
+}
+
 struct HostApproval {
     attempt: uuid::Uuid,
     index: usize,
@@ -272,8 +297,16 @@ enum AfterSave {
         panel: WeakEntity<crate::tunnels::TunnelsPanel>,
         operation: uuid::Uuid,
     },
+    TunnelRuntime {
+        panel: WeakEntity<crate::tunnels::TunnelsPanel>,
+        operation: uuid::Uuid,
+        snapshot_id: uuid::Uuid,
+        removing: bool,
+    },
     SnippetSaved {
         panel: EntityId,
+        modal_generation: u64,
+        configuration_epoch: u64,
     },
     SnippetDeleted {
         id: uuid::Uuid,
@@ -294,6 +327,26 @@ struct NewRemoteTab {
 }
 
 pub struct Workspace {
+    app_windows: Entity<crate::app_windows::AppWindows>,
+    window_summary: Arc<std::sync::Mutex<crate::app_windows::WindowSummary>>,
+    configuration_gate: Arc<std::sync::Mutex<crate::app_windows::ConfigurationGate>>,
+    window_id: uuid::Uuid,
+    native_window: AnyWindowHandle,
+    configuration_epoch: u64,
+    configuration_invalidated: bool,
+    close_review: Option<window_lifecycle::CloseReview>,
+    closing: Option<Message>,
+    cleanup_unknown: Option<window_lifecycle::CleanupUnknown>,
+    closing_intent: Option<window_lifecycle::CloseIntent>,
+    worker_owners: std::collections::HashSet<EntityId>,
+    owned_window_sessions: Vec<SshSession>,
+    /// Authenticated route sessions that must outlive their dependent child.
+    ///
+    /// A target reached through a jump host owns a different SSH connection
+    /// from that host. Keeping only sessions referenced by terminal tabs would
+    /// therefore close the jump host while the target still uses its channel.
+    session_dependencies: Vec<(SshSession, SshSession)>,
+    retired_window_panels: Vec<RemotePanels>,
     store: Arc<StateStore>,
     state: AppState,
     tabs: Vec<Entity<TerminalView>>,
@@ -314,9 +367,14 @@ pub struct Workspace {
     form: Option<ConnectionForm>,
     quick_connect: QuickConnectForm,
     quick_password: bool,
+    command_palette_query: Entity<InputState>,
+    command_palette_selected: usize,
     openssh_review: Option<OpenSshImportReview>,
     status: Message,
     show_connections: bool,
+    show_quick_connect: bool,
+    show_window_switcher: bool,
+    show_command_palette: bool,
     show_appearance: bool,
     library_filter: LibraryFilter,
     folder_form: Option<FolderForm>,
@@ -340,15 +398,7 @@ pub struct Workspace {
     navigation_panel: NavigationPanel,
     navigation_tree: navigation::tree::NavigationTree,
     session_tab_scroll: ScrollHandle,
-    session_tab_reveal: Option<(
-        EntityId,
-        Pixels,
-        usize,
-        keelshell_core::Language,
-        &'static str,
-        bool,
-        bool,
-    )>,
+    session_tab_reveal: Option<SessionTabReveal>,
     assistant: Entity<AssistantPanel>,
     agent: Option<agent::AgentState>,
     ai_credentials: EphemeralCredentials,
@@ -399,6 +449,7 @@ pub struct Workspace {
     keyboard_interactive: Option<KeyboardInteractivePrompt>,
     host_approval: Option<HostApproval>,
     connecting: bool,
+    route_jobs: usize,
     connect_route: Option<routing::ConnectRoute>,
     remote_hosts: HashMap<EntityId, String>,
     remote_connection_ids: HashMap<EntityId, uuid::Uuid>,
@@ -413,6 +464,8 @@ pub struct Workspace {
     terminal_observers: HashMap<EntityId, Subscription>,
     terminal_focus: HashMap<EntityId, Subscription>,
     tunnel_subscriptions: HashMap<EntityId, Subscription>,
+    tunnel_reload_subscriptions: HashMap<EntityId, Subscription>,
+    tunnel_runtime_subscriptions: HashMap<EntityId, Subscription>,
     // Keep runtime owners reachable after tab/archive removal until cleanup.
     tunnel_owners: HashMap<EntityId, Entity<crate::tunnels::TunnelsPanel>>,
     tunnel_rule_store_blocked: bool,
@@ -442,6 +495,52 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::new_window(store, state, load_error, runtime, true, window, cx)
+    }
+
+    pub(crate) fn new_window(
+        store: Arc<StateStore>,
+        state: AppState,
+        load_error: Option<String>,
+        runtime: Arc<tokio::runtime::Runtime>,
+        restore: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let app_windows =
+            crate::app_windows::AppWindows::for_store(&store, &state, runtime.clone(), cx);
+        let window_id = uuid::Uuid::new_v4();
+        let window_summary = Arc::new(std::sync::Mutex::new(crate::app_windows::WindowSummary {
+            id: window_id,
+            sequence: 0,
+            session_count: 0,
+            context: t(cx, "快速连接", "Quick connect").to_owned(),
+        }));
+        let configuration_epoch = app_windows
+            .read(cx)
+            .gate
+            .lock()
+            .map_or(0, |gate| gate.epoch());
+        let workspace_owner = cx.weak_entity();
+        app_windows.update(cx, |shared, _| {
+            shared.register(crate::app_windows::Registration {
+                id: window_id,
+                window: window.window_handle(),
+                workspace: workspace_owner,
+                summary: window_summary.clone(),
+            })
+        });
+        let weak = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            let _ = weak.update(cx, |view, cx| {
+                view.request_window_close(window_lifecycle::CloseIntent::Window, window, cx)
+            });
+            false
+        });
+        let configuration_subscription =
+            cx.subscribe_in(&app_windows, window, |view, _, _, window, cx| {
+                view.observe_shared_configuration(window, cx);
+            });
         crate::design::apply_settings(&state.settings, Some(window), cx);
         let appearance_subscription = cx.observe_window_appearance(window, |view, window, cx| {
             view.on_appearance_changed(window.appearance(), window, cx);
@@ -450,6 +549,12 @@ impl Workspace {
         let terminal_keystrokes = Self::observe_terminal_selection(window, cx);
         let search = input(
             t(cx, "搜索连接名称、主机、用户…", "Search connections…"),
+            "",
+            window,
+            cx,
+        );
+        let command_palette_query = input(
+            t(cx, "搜索工作区动作…", "Search workspace actions…"),
             "",
             window,
             cx,
@@ -517,6 +622,13 @@ impl Workspace {
         let snippet_subscription =
             cx.subscribe(&snippet_search, |_, _, _: &InputEvent, cx| cx.notify());
         let subscription = cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify());
+        let command_palette_subscription =
+            cx.subscribe(&command_palette_query, |view, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    view.command_palette_selected = 0;
+                }
+                cx.notify();
+            });
         let command_subscription = cx.subscribe_in(
             &command,
             window,
@@ -682,6 +794,44 @@ impl Workspace {
                         cx.notify();
                     }
                 }
+                AssistantEvent::SaveSuggestion {
+                    command,
+                    target,
+                    session_id,
+                    review_id,
+                    reviewed_at,
+                    response_revision,
+                } => {
+                    let source = ReviewedCommandSource {
+                        original_command: command.clone(),
+                        target: target.clone(),
+                        session_id: session_id.clone(),
+                        review_id: *review_id,
+                        reviewed_at: *reviewed_at,
+                        response_revision: *response_revision,
+                    };
+                    if !view.open_ai_snippet_editor(source, window, cx) {
+                        return;
+                    }
+                    let accepted = panel.update(cx, |panel, _| {
+                        panel.consume_snippet_review(
+                            command,
+                            target,
+                            session_id,
+                            *review_id,
+                            *reviewed_at,
+                            *response_revision,
+                        )
+                    });
+                    if !accepted {
+                        view.close_snippet_modal(window, cx);
+                        view.status = Message::new(
+                            "AI 审核结果已过期、重复或不一致，未打开片段编辑器；请重新审核。",
+                            "The AI review was stale, duplicated or inconsistent. The snippet editor was not opened. Review it again.",
+                        );
+                        cx.notify();
+                    }
+                }
                 AssistantEvent::Suggestion {
                     command,
                     session_id,
@@ -717,6 +867,7 @@ impl Workspace {
                         view.retire_tunnel_owners(cx);
                         view.maintain_mcp(cx);
                         view.maintain_agent(cx);
+                        view.close_orphaned_window_sessions(cx);
                         view.flush_update_check(window, cx);
                     })
                     .is_err()
@@ -736,8 +887,7 @@ impl Workspace {
             cx,
         ));
         let snippet_sources = Arc::new(state.snippets.clone());
-        let update_service =
-            cx.new(|cx| UpdatePanel::new(runtime.clone(), state.settings.updates, cx));
+        let update_service = app_windows.read(cx).updater.clone();
         if load_error.is_some() {
             update_service.update(cx, |panel, cx| panel.suspend_background(cx));
         }
@@ -745,17 +895,53 @@ impl Workspace {
             cx.subscribe_in(&update_service, window, |view, _, event, window, cx| {
                 match event {
                     UpdatePanelEvent::Close => {
-                        view.update_panel = None;
-                        view.focus_current_surface(window, cx);
+                        if view.app_windows.read(cx).update_owner == Some(view.window_id) {
+                            view.app_windows
+                                .update(cx, |shared, _| shared.update_owner = None);
+                            view.update_panel = None;
+                            view.focus_current_surface(window, cx);
+                        }
                     }
-                    UpdatePanelEvent::Restart => crate::terminal::shutdown_and_quit(cx),
+                    UpdatePanelEvent::ReviewInstall => {
+                        if view.app_windows.read(cx).update_owner == Some(view.window_id) {
+                            view.request_window_close(
+                                window_lifecycle::CloseIntent::Install,
+                                window,
+                                cx,
+                            );
+                        }
+                    }
+                    UpdatePanelEvent::Restart => {
+                        let shared = view.app_windows.read(cx);
+                        if shared.update_owner == Some(view.window_id)
+                            && shared.quitting
+                            && shared.quit_install
+                            && shared
+                                .windows
+                                .iter()
+                                .all(|entry| shared.cleaned.contains(&entry.id))
+                        {
+                            crate::terminal::shutdown_and_quit(cx);
+                        }
+                    }
                     UpdatePanelEvent::Preferences {
                         preferences,
                         revision,
                     } => {
-                        view.save_update_preferences(*preferences, *revision, window, cx);
+                        if view.app_windows.read(cx).update_owner == Some(view.window_id) {
+                            view.save_update_preferences(*preferences, *revision, window, cx);
+                        }
                     }
                     UpdatePanelEvent::Checked(seconds) => {
+                        if view
+                            .app_windows
+                            .read(cx)
+                            .windows
+                            .first()
+                            .is_none_or(|entry| entry.id != view.window_id)
+                        {
+                            return;
+                        }
                         view.pending_update_check = Some(
                             view.pending_update_check
                                 .map_or(*seconds, |pending| pending.max(*seconds)),
@@ -766,11 +952,30 @@ impl Workspace {
                 cx.notify();
             });
         let update_observer = cx.observe(&update_service, |_, _, cx| cx.notify());
-        let layout_window_id = state
-            .workspace_layout
-            .as_ref()
-            .map_or_else(uuid::Uuid::new_v4, |layout| layout.active_window);
+        let layout_window_id = if restore {
+            state
+                .workspace_layout
+                .as_ref()
+                .map_or_else(uuid::Uuid::new_v4, |layout| layout.active_window)
+        } else {
+            uuid::Uuid::new_v4()
+        };
         let mut workspace = Self {
+            configuration_gate: app_windows.read(cx).gate.clone(),
+            app_windows,
+            window_summary,
+            window_id,
+            native_window: window.window_handle(),
+            configuration_epoch,
+            configuration_invalidated: false,
+            close_review: None,
+            closing: None,
+            cleanup_unknown: None,
+            closing_intent: None,
+            worker_owners: Default::default(),
+            owned_window_sessions: Vec::new(),
+            session_dependencies: Vec::new(),
+            retired_window_panels: Vec::new(),
             store,
             state,
             tabs: Vec::new(),
@@ -790,6 +995,8 @@ impl Workspace {
             form: None,
             quick_connect,
             quick_password: false,
+            command_palette_query,
+            command_palette_selected: 0,
             openssh_review: None,
             status: load_error
                 .map(|error| Message::detail("配置加载失败", "Configuration failed", error))
@@ -797,6 +1004,9 @@ impl Workspace {
                     Message::new("就绪，请选择 SSH 连接", "Ready. Select an SSH connection")
                 }),
             show_connections: false,
+            show_quick_connect: false,
+            show_window_switcher: false,
+            show_command_palette: false,
             show_appearance: false,
             library_filter: LibraryFilter::All,
             folder_form: None,
@@ -871,6 +1081,7 @@ impl Workspace {
             keyboard_interactive: None,
             host_approval: None,
             connecting: false,
+            route_jobs: 0,
             connect_route: None,
             remote_hosts: HashMap::new(),
             remote_connection_ids: HashMap::new(),
@@ -885,15 +1096,19 @@ impl Workspace {
             terminal_observers: HashMap::new(),
             terminal_focus: HashMap::new(),
             tunnel_subscriptions: HashMap::new(),
+            tunnel_reload_subscriptions: HashMap::new(),
+            tunnel_runtime_subscriptions: HashMap::new(),
             tunnel_owners: HashMap::new(),
             tunnel_rule_store_blocked: false,
             _subscriptions: vec![
+                configuration_subscription,
                 update_subscription,
                 update_observer,
                 appearance_subscription,
                 navigation_keystrokes,
                 terminal_keystrokes,
                 subscription,
+                command_palette_subscription,
                 assistant_subscription,
                 command_subscription,
                 snippet_subscription,
@@ -901,7 +1116,9 @@ impl Workspace {
                 completion_cursor_subscription,
             ],
         };
-        workspace.restore_startup_layout(cx);
+        if restore {
+            workspace.restore_startup_layout(cx);
+        }
         workspace.refresh_protocol_selection(cx);
         workspace
     }
@@ -911,6 +1128,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.show_quick_connect {
+            self.show_quick_connect = false;
+        }
         if self
             .active_modal()
             .is_some_and(|kind| kind != modal_scope::ModalKind::Manager)
@@ -948,6 +1168,14 @@ impl Workspace {
         let Some(index) = self.tabs.iter().position(|tab| tab.entity_id() == id) else {
             return;
         };
+        if self.tabs[index].read(cx).zmodem_close_busy() {
+            self.status = Message::new(
+                "请先在该终端完成或取消 Zmodem，并核对未知结果。",
+                "Finish or cancel Zmodem in that terminal and inspect unknown outcomes first.",
+            );
+            cx.notify();
+            return;
+        }
         let closed_active = self.tabs.get(self.active).map(Entity::entity_id) == Some(id);
         let closed_restored = self.restored_tabs.contains_key(&id);
         if self
@@ -972,6 +1200,7 @@ impl Workspace {
             }
         };
         self.cancel_remote_completion(cx);
+        self.remember_window_workers(cx);
         let terminal = self.tabs.remove(index);
         self.pane_tab_ids.remove(&terminal.entity_id());
         self.restored_tabs.remove(&terminal.entity_id());
@@ -983,17 +1212,33 @@ impl Workspace {
         self.forget_reconnect(terminal.entity_id(), window, cx);
         self.remote_sessions.remove(&terminal.entity_id());
         self.tunnel_subscriptions.remove(&terminal.entity_id());
+        self.tunnel_reload_subscriptions
+            .remove(&terminal.entity_id());
+        self.tunnel_runtime_subscriptions
+            .remove(&terminal.entity_id());
         self.knowledge_source_ids.remove(&terminal.entity_id());
         self.knowledge_source_revisions
             .remove(&terminal.entity_id());
-        // Retiring the authoritative mapping must revoke the backend token
-        // in this foreground turn, before a paused write can resume.
-        self.maintain_agent(cx);
         self.command_histories.remove(&terminal.entity_id());
         self.remote_hosts.remove(&terminal.entity_id());
         self.remote_connection_ids.remove(&terminal.entity_id());
-        self.panels.remove(&terminal.entity_id());
+        if let Some(panels) = self.panels.remove(&terminal.entity_id()) {
+            if let Some(monitor) = &panels.monitor {
+                monitor.update(cx, |monitor, cx| monitor.revoke_protocol_authority(cx));
+            }
+            self.retired_window_panels.push(panels);
+        }
+        self.revoke_stale_path_comparisons(cx);
         self.retire_tunnel_owners(cx);
+        // Retiring a tab can leave an independent file,
+        // monitor, tunnel or agent worker using the captured
+        // SSH connection. Keep that connection until the
+        // worker has published its terminal outcome.
+        self.close_orphaned_window_sessions(cx);
+        // Retiring the authoritative mapping must revoke the
+        // backend token in this foreground turn, before a
+        // paused write can resume.
+        self.maintain_agent(cx);
         self.terminal_observers.remove(&terminal.entity_id());
         self.terminal_focus.remove(&terminal.entity_id());
         // Retirement revokes background MCP leases in this same UI turn.
@@ -1009,6 +1254,102 @@ impl Workspace {
         }
         cx.notify();
     }
+
+    /// Close route sessions that no remaining tab in this window can use.
+    ///
+    /// Route authentication may retain intermediate hop handles so a window
+    /// close can clean up a late completion. A normal tab close still has to
+    /// release those handles when the last tab using the route disappears.
+    /// Sessions shared by another tab remain owned by that tab's window.
+    fn retain_route_dependencies(&self, active: &[SshSession]) -> Vec<SshSession> {
+        let mut required = active.to_vec();
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for (child, parent) in &self.session_dependencies {
+                if required
+                    .iter()
+                    .any(|session| session.same_connection(child))
+                    && !required
+                        .iter()
+                        .any(|session| session.same_connection(parent))
+                {
+                    required.push(parent.clone());
+                    changed = true;
+                }
+            }
+        }
+        required
+    }
+
+    fn remember_session_dependency(&mut self, child: &SshSession, parent: &SshSession) {
+        if !self
+            .session_dependencies
+            .iter()
+            .any(|(known_child, known_parent)| {
+                known_child.same_connection(child) && known_parent.same_connection(parent)
+            })
+        {
+            self.session_dependencies
+                .push((child.clone(), parent.clone()));
+        }
+    }
+
+    fn close_orphaned_window_sessions(&mut self, cx: &App) {
+        let active: Vec<_> = self
+            .remote_sessions
+            .values()
+            .chain(self.pending_route_session())
+            .cloned()
+            .collect();
+        let required = self.retain_route_dependencies(&active);
+        let background_busy = self.window_agent_busy(cx)
+            || self.retired_window_panels.iter().any(|panels| {
+                panels
+                    .files
+                    .as_ref()
+                    .is_some_and(|panel| panel.read(cx).window_close_busy())
+                    || panels
+                        .monitor
+                        .as_ref()
+                        .is_some_and(|panel| panel.read(cx).window_close_busy(cx))
+                    || panels
+                        .tunnels
+                        .as_ref()
+                        .is_some_and(|panel| panel.read(cx).window_close_busy())
+            });
+        if background_busy {
+            return;
+        }
+        let mut orphaned = Vec::new();
+        self.owned_window_sessions.retain(|session| {
+            if required
+                .iter()
+                .any(|remaining| remaining.same_connection(session))
+            {
+                true
+            } else {
+                orphaned.push(session.clone());
+                false
+            }
+        });
+        for session in orphaned {
+            let runtime = self.runtime.clone();
+            runtime.spawn(async move {
+                let _ = tokio::time::timeout(Duration::from_secs(3), session.close()).await;
+            });
+        }
+        self.session_dependencies.retain(|(child, parent)| {
+            self.owned_window_sessions
+                .iter()
+                .any(|session| session.same_connection(child))
+                && self
+                    .owned_window_sessions
+                    .iter()
+                    .any(|session| session.same_connection(parent))
+        });
+    }
+
     fn split_remote(
         &mut self,
         axis: keelshell_core::SplitAxis,
@@ -1067,6 +1408,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.worker_owners.insert(terminal.entity_id());
         let id = terminal.entity_id();
         let workspace = cx.weak_entity();
         terminal.update(cx, |terminal, _| {
@@ -1140,6 +1482,7 @@ impl Workspace {
             session.clone(),
             self.runtime.clone(),
             title,
+            host.clone(),
             self.state.settings.font_size,
             self.state.settings.scrollback_lines,
             cx,
@@ -1226,6 +1569,7 @@ impl Workspace {
         if restored.is_none() || self.tabs.get(self.active).map(Entity::entity_id) == Some(id) {
             self.focus_current_surface(window, cx);
         }
+        self.remember_window_workers(cx);
         Some(id)
     }
     fn on_appearance_changed(
@@ -1237,6 +1581,82 @@ impl Workspace {
         if self.state.settings.theme == keelshell_core::Theme::System {
             crate::design::sync_system(appearance, window, cx);
         }
+    }
+
+    pub(crate) fn current_window_summary(&self, cx: &App) -> (usize, String) {
+        let context = self
+            .tabs
+            .get(self.active)
+            .and_then(|tab| self.remote_hosts.get(&tab.entity_id()))
+            .cloned()
+            .unwrap_or_else(|| t(cx, "快速连接", "Quick connect").to_owned());
+        (self.tabs.len(), context)
+    }
+
+    fn refresh_window_summary(&self, cx: &App) {
+        let (session_count, context) = self.current_window_summary(cx);
+        if let Ok(mut summary) = self.window_summary.lock() {
+            summary.session_count = session_count;
+            summary.context = context;
+        }
+    }
+
+    pub(super) fn toggle_window_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.active_modal().is_some() {
+            return;
+        }
+        self.show_window_switcher = !self.show_window_switcher;
+        if !self.show_window_switcher {
+            self.focus_current_surface(window, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn close_window_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.show_window_switcher {
+            self.show_window_switcher = false;
+            self.focus_current_surface(window, cx);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn activate_workspace_window(
+        &mut self,
+        id: uuid::Uuid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_window_switcher = false;
+        if id == self.window_id {
+            window.activate_window();
+            self.surface_focus.focus(window, cx);
+            cx.notify();
+            return;
+        }
+        let target = self.app_windows.read(cx).window_handle(id);
+        let source = cx.weak_entity();
+        if let Some(target) = target {
+            cx.defer(move |cx| {
+                if target
+                    .update(cx, |_, window, _| window.activate_window())
+                    .is_err()
+                {
+                    let _ = source.update(cx, |view, cx| {
+                        view.status = Message::new(
+                            "目标工作区窗口已关闭或不可用。",
+                            "The selected workspace window is closed or unavailable.",
+                        );
+                        cx.notify();
+                    });
+                }
+            });
+        } else {
+            self.status = Message::new(
+                "目标工作区窗口已关闭或不可用。",
+                "The selected workspace window is closed or unavailable.",
+            );
+        }
+        cx.notify();
     }
 
     fn select_theme(
@@ -1265,7 +1685,6 @@ impl Workspace {
             Language::ZhCn => Language::En,
             Language::En => Language::ZhCn,
         };
-        self.apply_language(language, window, cx);
         let mut candidate = self.state.clone();
         candidate.settings.language = language;
         self.persist(candidate, AfterSave::None, window, cx);
@@ -1519,6 +1938,16 @@ impl Workspace {
         cx.notify();
     }
     fn open_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.configuration_current(cx)
+            || self.close_review.is_some()
+            || self
+                .app_windows
+                .read(cx)
+                .update_owner
+                .is_some_and(|owner| owner != self.window_id)
+        {
+            return;
+        }
         if self.state_reloading
             || self.configuration_recovery.is_some()
             || self.mcp.show
@@ -1533,6 +1962,8 @@ impl Workspace {
             return;
         }
         let panel = self.update_service.clone();
+        self.app_windows
+            .update(cx, |shared, _| shared.update_owner = Some(self.window_id));
         panel.update(cx, |panel, cx| panel.show(window, cx));
         self.update_panel = Some(panel);
         cx.notify();
@@ -1637,14 +2068,11 @@ impl Workspace {
         Ok(connection)
     }
 
-    /// Submit the no-session draft through the regular SSH route and
+    /// Submit the one-time draft through the regular SSH route and
     /// authentication flow. This never writes the draft to the connection
     /// library; successful one-time sessions are therefore absent from the
     /// persistent recent-profile list as well.
     pub(super) fn connect_quick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.tabs.is_empty() {
-            return;
-        }
         let connection = match self.quick_connection(cx) {
             Ok(connection) => connection,
             Err(message) => {
@@ -1653,13 +2081,14 @@ impl Workspace {
                 return;
             }
         };
+        self.show_quick_connect = false;
         self.request_ephemeral_connect(connection, window, cx);
     }
 
     /// Copy the one-time endpoint draft into the normal connection editor.
     /// Persistence still requires the editor's explicit Save action.
     pub(super) fn save_quick_as_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.saving || !self.tabs.is_empty() {
+        if self.saving {
             return;
         }
         let host = self.quick_connect.host.read(cx).value().to_string();
@@ -1668,6 +2097,7 @@ impl Workspace {
         let key = self.quick_connect.key.read(cx).value().to_string();
         let name = format!("{}@{}", username.trim(), host.trim());
         let password = self.quick_password;
+        self.show_quick_connect = false;
         self.open_form(window, cx);
         if let Some(form) = self.form.as_ref() {
             form.name
@@ -1689,6 +2119,22 @@ impl Workspace {
 
     fn save_connection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.saving {
+            return;
+        }
+        let form_id = self.form.as_ref().and_then(|form| form.id);
+        let original = form_id.and_then(|id| {
+            self.state
+                .connections
+                .iter()
+                .find(|item| item.id == id)
+                .cloned()
+        });
+        if form_id.is_some() && original.is_none() {
+            self.status = Message::new(
+                "连接已移除，编辑未保存；请重新选择当前连接。",
+                "The connection was removed; edits were not saved. Select the current profile.",
+            );
+            cx.notify();
             return;
         }
         let Some(form) = self.form.as_ref() else {
@@ -1726,9 +2172,9 @@ impl Workspace {
             .map(str::to_owned)
             .collect();
         let folder_id = form.folder_id;
-        if let Some(id) = form.id {
+        if let Some(id) = form_id {
             connection.id = id;
-            if let Some(original) = self.state.connections.iter().find(|item| item.id == id) {
+            if let Some(original) = original.as_ref() {
                 connection.group = original.group.clone();
                 connection.favorite = original.favorite;
             }
@@ -1766,11 +2212,7 @@ impl Workspace {
             cx.notify();
             return;
         }
-        if let Some(original) = self
-            .state
-            .connections
-            .iter()
-            .find(|item| item.id == connection.id)
+        if let Some(original) = original.as_ref()
             && vault::same_destination(original, &connection)
         {
             connection.credential_ref = original.credential_ref;
@@ -1781,11 +2223,7 @@ impl Workspace {
         };
         let mut candidate = self.state.clone();
         let connection_id = connection.id;
-        if candidate
-            .connections
-            .iter()
-            .any(|item| item.id == connection.id)
-        {
+        if form_id.is_some() {
             if let Err(error) = candidate.update_connection(connection) {
                 self.status = Message::detail(
                     "连接或跳板路线无效，未保存",
@@ -1954,7 +2392,20 @@ impl Workspace {
         self.set_tunnel_rule_configuration_busy(true, cx);
         self.status = Message::new("正在重新加载本机配置…", "Reloading local configuration…");
         let store = self.store.clone();
-        let task = cx.background_executor().spawn(async move { store.load() });
+        let gate = self.configuration_gate.clone();
+        let owner = self.window_id;
+        let reload = match crate::app_windows::ConfigurationGate::begin_reload_lease(&gate, owner) {
+            Ok(reload) => reload,
+            Err(_) => {
+                self.state_reloading = false;
+                return;
+            }
+        };
+        let task = cx.background_executor().spawn(async move {
+            let result = store.load();
+            reload.finish(result.as_ref().ok());
+            result
+        });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             let _ = this.update_in(cx, |view, window, cx| {
@@ -1985,6 +2436,7 @@ impl Workspace {
                     }
                     Err(error) => {
                         view.mark_tunnel_rule_store_uncertain(cx);
+                        view.configuration_invalidated = true;
                         let accepted = panel
                             .upgrade()
                             .map(|panel| {
@@ -2061,6 +2513,14 @@ impl Workspace {
                 "请先关闭配置管理面板，再修改配置。",
                 "Close the configuration management panel before changing configuration.",
             );
+            self.report_snippet_save_preflight_failure(
+                &after,
+                Message::new(
+                    "配置管理面板正在使用配置写入，片段草稿已保留；关闭面板后可重试。",
+                    "Configuration management is using the configuration write gate; the snippet draft was retained. Close the panel and retry.",
+                ),
+                cx,
+            );
             cx.notify();
             return;
         }
@@ -2069,15 +2529,35 @@ impl Workspace {
                 "正在保存或重新加载，请完成后重试本次修改。",
                 "A save or reload is in progress. Wait for it to finish, then retry this change.",
             );
+            self.report_snippet_save_preflight_failure(
+                &after,
+                Message::new(
+                    "保存或重新加载正在进行，片段草稿已保留；完成后可重试。",
+                    "A save or reload is in progress; the snippet draft was retained. Retry after it finishes.",
+                ),
+                cx,
+            );
             cx.notify();
             return;
         }
         let update_history = matches!(&after, AfterSave::UpdateHistory);
+        let Some(write_lease) = self.acquire_configuration_write(cx) else {
+            self.report_snippet_save_preflight_failure(
+                &after,
+                Message::new(
+                    "配置写入被阻止，片段草稿已保留；请查看工作区状态后重试。",
+                    "Configuration write was blocked; the snippet draft was retained. Check the workspace status and retry.",
+                ),
+                cx,
+            );
+            return;
+        };
         if let AfterSave::KnowledgeLibrary { panel, review_id } = &after
             && !panel
                 .upgrade()
                 .is_some_and(|panel| panel.update(cx, |panel, cx| panel.begin_save(*review_id, cx)))
         {
+            write_lease.cancel_before_dispatch();
             return;
         }
         self.saving = true;
@@ -2094,9 +2574,11 @@ impl Workspace {
         }
         let store = self.store.clone();
         let state = candidate.clone();
-        let task = cx
-            .background_executor()
-            .spawn(async move { store.save(&state) });
+        let task = cx.background_executor().spawn(async move {
+            let result = store.save(&state);
+            write_lease.finish(&result);
+            result
+        });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             let _ = this.update_in(cx, |view, window, cx| {
@@ -2106,6 +2588,8 @@ impl Workspace {
                 match result {
                     Ok(saved) => {
                         view.state = saved;
+                        view.shared_commit_completed(cx);
+                        view.apply_language(view.state.settings.language, window, cx);
                         view.refresh_knowledge_library(cx);
                         let tunnel_rule_saved = if let AfterSave::TunnelRule {
                             panel, operation, ..
@@ -2114,6 +2598,26 @@ impl Workspace {
                             panel.upgrade().map(|panel| {
                                 panel.update(cx, |panel, cx| {
                                     panel.mark_rule_mutation_succeeded(*operation, cx)
+                                })
+                            })
+                        } else {
+                            None
+                        };
+                        let tunnel_runtime_saved = if let AfterSave::TunnelRuntime {
+                            panel,
+                            operation,
+                            snapshot_id,
+                            removing,
+                        } = &after
+                        {
+                            panel.upgrade().map(|panel| {
+                                panel.update(cx, |panel, cx| {
+                                    panel.mark_runtime_event_succeeded(
+                                        *operation,
+                                        *snapshot_id,
+                                        *removing,
+                                        cx,
+                                    )
                                 })
                             })
                         } else {
@@ -2152,12 +2656,38 @@ impl Workspace {
                                 crate::design::apply_settings(&view.state.settings, Some(window), cx);
                                 view.status = Message::new("外观偏好已保存", "Appearance preference saved");
                             }
-                            AfterSave::SnippetSaved { panel } => {
-                                if view.snippet_editor.as_ref().is_some_and(|editor| editor.entity_id() == panel) {
-                                    view.snippet_editor = None; view.snippet_subscription = None;
+                            AfterSave::SnippetSaved {
+                                panel,
+                                modal_generation,
+                                configuration_epoch,
+                            } => {
+                                if view.snippet_save_callback_current(
+                                    panel,
+                                    modal_generation,
+                                    configuration_epoch,
+                                    true,
+                                ) {
+                                    view.snippet_editor = None;
+                                    view.snippet_subscription = None;
+                                    view.status = Message::new(
+                                        "命令片段已保存",
+                                        "Command snippet saved",
+                                    );
+                                    view.focus_current_surface(window, cx);
+                                } else {
+                                    view.release_stale_snippet_save(
+                                        panel,
+                                        Message::new(
+                                            "片段已保存，但当前编辑器状态已变化；草稿已保留，请核对后继续。",
+                                            "The snippet was saved, but the editor state changed. The draft was retained for review.",
+                                        ),
+                                        cx,
+                                    );
+                                    view.status = Message::new(
+                                        "命令片段已保存；当前编辑器状态已变化，草稿已保留。",
+                                        "Command snippet saved; the current editor state changed, so its draft was retained.",
+                                    );
                                 }
-                                view.status = Message::new("命令片段已保存", "Command snippet saved");
-                                view.focus_current_surface(window, cx);
                             }
                             AfterSave::SnippetDeleted { id } => {
                                 if view.snippet_delete.as_ref().is_some_and(|snippet| snippet.id == id) { view.snippet_delete = None; }
@@ -2297,6 +2827,19 @@ impl Workspace {
                                     )
                                 };
                             }
+                            AfterSave::TunnelRuntime { removing, .. } => {
+                                if tunnel_runtime_saved != Some(true) {
+                                    view.status = Message::new(
+                                        "运行状态已保存，但当前隧道面板已过期。",
+                                        "Runtime state was saved, but the current tunnel panel is stale.",
+                                    );
+                                } else if removing {
+                                    view.status = Message::new(
+                                        "命名隧道清理已确认，恢复候选已移除。",
+                                        "Named tunnel cleanup was confirmed; the recovery candidate was removed.",
+                                    );
+                                }
+                            }
                             AfterSave::BatchAudit { .. } => {
                                 view.status = Message::new(
                                     "批量审计摘要已保存（不含命令正文、输出或主机地址）",
@@ -2313,8 +2856,39 @@ impl Workspace {
                         if let AfterSave::BatchAudit { records } = &after {
                             view.pending_batch_audits.extend(records.iter().cloned());
                         }
-                        if matches!(&after, AfterSave::SnippetSaved { .. }) && let Some(panel) = &view.snippet_editor {
-                            panel.update(cx, |panel, cx| panel.set_error(Message::detail("保存失败，草稿已保留；配置冲突时请重启后重试", "Save failed; draft preserved. Restart after a configuration conflict", &error), cx));
+                        if let AfterSave::SnippetSaved {
+                            panel,
+                            modal_generation,
+                            configuration_epoch,
+                        } = &after
+                            && view.snippet_save_callback_current(
+                                *panel,
+                                *modal_generation,
+                                *configuration_epoch,
+                                false,
+                            )
+                            && let Some(panel) = &view.snippet_editor
+                        {
+                            panel.update(cx, |panel, cx| {
+                                panel.set_error(
+                                    Message::detail(
+                                        "保存失败，草稿已保留；配置冲突时请重启后重试",
+                                        "Save failed; draft preserved. Restart after a configuration conflict",
+                                        &error,
+                                    ),
+                                    cx,
+                                )
+                            });
+                        } else if let AfterSave::SnippetSaved { panel, .. } = &after {
+                            view.release_stale_snippet_save(
+                                *panel,
+                                Message::detail(
+                                    "保存结果已过期，草稿已解锁并保留",
+                                    "The save result is stale; the draft was unlocked and retained",
+                                    &error,
+                                ),
+                                cx,
+                            );
                         }
                         let organization_failure = Message::detail(
                             "保存失败，草稿已保留；如配置已被修改，请重启后重试",
@@ -2393,18 +2967,48 @@ impl Workspace {
                         {
                             panel.update(cx, |panel, cx| panel.save_failed(*review_id, &error, cx));
                         }
-                        if matches!(&after, AfterSave::TunnelRule { .. })
+                        if matches!(
+                            &after,
+                            AfterSave::TunnelRule { .. } | AfterSave::TunnelRuntime { .. }
+                        )
                             || matches!(&error, keelshell_core::Error::Conflict | keelshell_core::Error::Durability(_))
                         {
                             view.mark_tunnel_rule_store_uncertain(cx);
+                        }
+                        if matches!(
+                            &error,
+                            keelshell_core::Error::Conflict | keelshell_core::Error::Durability(_)
+                        ) {
+                            // Run the shared invalidation side effects so
+                            // command sources, reviews and transports cannot
+                            // use an uncertain configuration. A credential
+                            // failure retains its modal and a knowledge
+                            // failure retains its non-retryable conflict
+                            // review; both are updated below after shared
+                            // authority has been invalidated.
+                            if !view.configuration_invalidated {
+                                match &after {
+                                    AfterSave::CredentialLinked { .. } => {
+                                        view.observe_shared_configuration_preserving_login(
+                                            window, cx,
+                                        );
+                                    }
+                                    AfterSave::Knowledge { .. } => {
+                                        view.observe_shared_configuration_preserving_knowledge_review(
+                                            window, cx,
+                                        );
+                                    }
+                                    _ => view.observe_shared_configuration(window, cx),
+                                }
+                            }
                         }
                         if let AfterSave::TunnelRule { panel, operation } = &after
                             && let Some(panel) = panel.upgrade()
                         {
                             let message = if matches!(&error, keelshell_core::Error::Conflict) {
                                 Message::new(
-                                    "配置已被其他操作修改，规则草稿已保留；请重新打开应用或重新加载配置，再编辑最新规则。",
-                                    "Configuration changed elsewhere; the draft is retained. Reopen the app or reload configuration, then edit the latest rule.",
+                                    "规则保存失败：配置已被其他操作修改，规则草稿已保留；请重新打开应用或重新加载配置，再编辑最新规则。",
+                                    "Rule save failed because configuration changed elsewhere; the draft is retained. Reopen the app or reload configuration, then edit the latest rule.",
                                 )
                             } else {
                                 Message::detail("规则保存失败或结果未知，草稿已保留；请重新打开应用或重新加载配置后再编辑", "Rule save failed or its outcome is unknown; draft retained. Reopen the app or reload configuration before editing again", &error)
@@ -2413,6 +3017,32 @@ impl Workspace {
                                 panel.mark_rule_mutation_failed(*operation, message, true, cx)
                             });
                         }
+                        if let AfterSave::TunnelRuntime {
+                            panel,
+                            operation,
+                            ..
+                        } = &after
+                            && let Some(panel) = panel.upgrade()
+                        {
+                            panel.update(cx, |panel, cx| {
+                                panel.mark_runtime_event_failed(
+                                    *operation,
+                                    Message::detail(
+                                        "命名隧道运行状态保存失败或结果未知；候选已保留，请重新加载配置后再操作。",
+                                        "Named tunnel runtime state could not be confirmed; the candidate was retained. Reload configuration before acting again.",
+                                        &error,
+                                    ),
+                                    true,
+                                    cx,
+                                )
+                            });
+                        }
+                        // observe_shared_configuration marks the shared
+                        // tunnel controls busy while it revokes stale
+                        // authority. The failed save has already completed,
+                        // so restore the normal idle presentation before
+                        // reporting the durable error.
+                        view.set_tunnel_rule_configuration_busy(false, cx);
                         view.status = credential_failure.unwrap_or_else(|| Message::detail(
                             "保存失败，输入内容已保留",
                             "Save failed; input preserved",
@@ -2420,6 +3050,7 @@ impl Workspace {
                         ))
                     }
                 };
+                view.observe_shared_configuration_if_needed(window, cx);
                 view.resume_connect_route(window, cx);
                 if saved_successfully {
                     view.flush_recent_connections(window, cx);
@@ -2434,6 +3065,73 @@ impl Workspace {
         })
         .detach();
         cx.notify();
+    }
+
+    fn report_snippet_save_preflight_failure(
+        &self,
+        after: &AfterSave,
+        message: Message,
+        cx: &mut Context<Self>,
+    ) {
+        let AfterSave::SnippetSaved { panel, .. } = after else {
+            return;
+        };
+        if self.snippet_editor_matches(*panel)
+            && let Some(editor) = self.snippet_editor.as_ref()
+        {
+            editor.update(cx, |editor, cx| editor.set_error(message, cx));
+        }
+    }
+
+    fn snippet_editor_matches(&self, panel: EntityId) -> bool {
+        self.snippet_editor
+            .as_ref()
+            .is_some_and(|editor| editor.entity_id() == panel)
+    }
+
+    fn release_stale_snippet_save(
+        &self,
+        panel: EntityId,
+        message: Message,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(editor) = self
+            .snippet_editor
+            .as_ref()
+            .filter(|editor| editor.entity_id() == panel)
+        {
+            editor.update(cx, |editor, cx| editor.set_error(message, cx));
+        }
+    }
+
+    fn snippet_editor_callback_current(&self, panel: EntityId, modal_generation: u64) -> bool {
+        self.snippet_editor_matches(panel) && self.pane_input_generation() == modal_generation
+    }
+
+    fn snippet_save_callback_current(
+        &self,
+        panel: EntityId,
+        modal_generation: u64,
+        configuration_epoch: u64,
+        success: bool,
+    ) -> bool {
+        let expected_epoch = if success {
+            configuration_epoch.wrapping_add(1)
+        } else {
+            configuration_epoch
+        };
+        self.snippet_editor_callback_current(panel, modal_generation)
+            && self.configuration_epoch == expected_epoch
+            && self.closing.is_none()
+            && self.close_review.is_none()
+            && !self.state_reloading
+            && !self.configuration_invalidated
+            && self.configuration_recovery.is_none()
+            && self.vault_settings.is_none()
+            && self.profile_sync.is_none()
+            && self.configuration_gate.lock().is_ok_and(|gate| {
+                gate.available() && (!success || gate.current(self.state.snapshot, expected_epoch))
+            })
     }
 
     fn import_openssh_connections(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2615,6 +3313,20 @@ impl Workspace {
         self.tunnel_owners.retain(|id, panel| {
             retained.contains(id) || panel.update(cx, |panel, cx| panel.retire_workers(cx))
         });
+        self.retired_window_panels.retain(|panels| {
+            panels
+                .files
+                .as_ref()
+                .is_some_and(|panel| panel.read(cx).window_close_busy())
+                || panels
+                    .monitor
+                    .as_ref()
+                    .is_some_and(|panel| panel.read(cx).window_close_busy(cx))
+                || panels
+                    .tunnels
+                    .as_ref()
+                    .is_some_and(|panel| panel.read(cx).window_close_busy())
+        });
     }
 
     fn set_tunnel_rule_configuration_busy(&mut self, busy: bool, cx: &mut Context<Self>) {
@@ -2704,6 +3416,95 @@ impl Workspace {
         );
     }
 
+    fn handle_tunnel_runtime_event(
+        &mut self,
+        panel: &Entity<crate::tunnels::TunnelsPanel>,
+        event: &crate::tunnels::TunnelRuntimeEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let bound = self
+            .panels
+            .values()
+            .chain(self.archived_panels.values())
+            .filter_map(|panels| panels.tunnels.as_ref())
+            .any(|candidate| candidate == panel)
+            || self
+                .tunnel_owners
+                .values()
+                .any(|candidate| candidate == panel);
+        if !bound {
+            panel.update(cx, |panel, cx| {
+                panel.mark_runtime_event_failed(
+                    event.operation(),
+                    Message::new(
+                        "隧道面板已过期，未保存运行状态。",
+                        "The tunnel panel is stale; runtime state was not saved.",
+                    ),
+                    false,
+                    cx,
+                )
+            });
+            return;
+        }
+        let busy = self.saving
+            || self.state_reloading
+            || self.configuration_recovery.is_some()
+            || self.vault_settings.is_some()
+            || self.profile_sync.is_some()
+            || self.snippet_modal_open();
+        if busy {
+            panel.update(cx, |panel, cx| {
+                panel.mark_runtime_event_deferred(event.operation(), cx);
+            });
+            return;
+        }
+        if self.tunnel_rule_store_blocked || !panel.read(cx).accepts_runtime_event(event) {
+            panel.update(cx, |panel, cx| {
+                panel.mark_runtime_event_failed(
+                    event.operation(),
+                    Message::new(
+                        "配置保存结果未知或面板审核已过期，运行候选已保留；请重新加载配置。",
+                        "The configuration result is unknown or the panel review is stale. The runtime candidate was retained; reload configuration.",
+                    ),
+                    true,
+                    cx,
+                )
+            });
+            return;
+        }
+        let candidate = match event.candidate(&self.state) {
+            Ok(candidate) => candidate,
+            Err(error) => {
+                self.mark_tunnel_rule_store_uncertain(cx);
+                panel.update(cx, |panel, cx| {
+                    panel.mark_runtime_event_failed(
+                        event.operation(),
+                        Message::detail(
+                            "命名隧道运行状态审核已过期，候选已保留",
+                            "Named tunnel runtime state review expired; candidate retained",
+                            error,
+                        ),
+                        true,
+                        cx,
+                    )
+                });
+                return;
+            }
+        };
+        self.persist(
+            candidate,
+            AfterSave::TunnelRuntime {
+                panel: panel.downgrade(),
+                operation: event.operation(),
+                snapshot_id: event.snapshot_id(),
+                removing: event.removing(),
+            },
+            window,
+            cx,
+        );
+    }
+
     fn toggle_panel(&mut self, kind: ToolPanel, window: &mut Window, cx: &mut Context<Self>) {
         if self.remote_completion.visible() {
             self.cancel_remote_completion(cx);
@@ -2754,10 +3555,19 @@ impl Workspace {
                     .and_then(|panels| panels.files.as_ref())
                     .is_none() =>
             {
-                self.panels.entry(id).or_default().files =
-                    Some(cx.new(|cx| {
-                        crate::files::FilesPanel::new(session, host, runtime, window, cx)
-                    }));
+                self.panels.entry(id).or_default().files = Some(cx.new(|cx| {
+                    crate::files::FilesPanel::new_with_recovery_store_and_connection(
+                        session,
+                        host,
+                        rule_connection_id,
+                        runtime,
+                        Arc::new(keelshell_core::TransferRecoveryStore::from_state_path(
+                            self.store.path(),
+                        )),
+                        window,
+                        cx,
+                    )
+                }));
             }
             ToolPanel::Tunnels
                 if self
@@ -2784,6 +3594,20 @@ impl Workspace {
                         view.handle_tunnel_rule_event(panel, event, window, cx)
                     },
                 );
+                let runtime_subscription = cx.subscribe_in(
+                    &panel,
+                    window,
+                    |view, panel, event: &crate::tunnels::TunnelRuntimeEvent, window, cx| {
+                        view.handle_tunnel_runtime_event(panel, event, window, cx)
+                    },
+                );
+                let reload_subscription = cx.subscribe_in(
+                    &panel,
+                    window,
+                    |view, panel, event: &crate::tunnels::TunnelRuleReloadEvent, window, cx| {
+                        view.handle_tunnel_rule_reload(panel, event, window, cx)
+                    },
+                );
                 panel.update(cx, |panel, cx| {
                     panel.set_rule_configuration_busy(self.saving || self.state_reloading, cx);
                     if self.tunnel_rule_store_blocked {
@@ -2792,6 +3616,10 @@ impl Workspace {
                 });
                 self.tunnel_owners.insert(panel.entity_id(), panel.clone());
                 self.tunnel_subscriptions.insert(id, subscription);
+                self.tunnel_reload_subscriptions
+                    .insert(id, reload_subscription);
+                self.tunnel_runtime_subscriptions
+                    .insert(id, runtime_subscription);
                 self.panels.entry(id).or_default().tunnels = Some(panel);
             }
             ToolPanel::Tunnels => {
@@ -2814,9 +3642,19 @@ impl Workspace {
         };
         cx.notify();
     }
+    #[cfg(test)]
     fn edit_connection(
         &mut self,
         connection: Connection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.edit_connection_by_id(connection.id, window, cx);
+    }
+
+    fn edit_connection_by_id(
+        &mut self,
+        id: uuid::Uuid,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -2827,8 +3665,22 @@ impl Workspace {
         if self.saving {
             return;
         }
-        self.cancel_reconnect_for_profile(connection.id, window, cx);
-        if self.editing_active_route(connection.id) {
+        let Some(connection) = self
+            .state
+            .connections
+            .iter()
+            .find(|profile| profile.id == id)
+            .cloned()
+        else {
+            self.status = Message::new(
+                "连接已移除，请重新选择。",
+                "Connection removed. Select another saved connection.",
+            );
+            cx.notify();
+            return;
+        };
+        self.cancel_reconnect_for_profile(id, window, cx);
+        if self.editing_active_route(id) {
             self.cancel_connect_route(window, cx);
         }
         let key = match &connection.auth {
@@ -2885,10 +3737,44 @@ pub fn bind_keys(cx: &mut App) {
     } else {
         ("ctrl-shift-t", "ctrl-shift-w", "ctrl-shift-j")
     };
+    let (previous_session, next_session) = if cfg!(target_os = "macos") {
+        ("cmd-alt-left", "cmd-alt-right")
+    } else {
+        ("ctrl-alt-left", "ctrl-alt-right")
+    };
     cx.bind_keys([
         KeyBinding::new("ctrl-space", CompleteRemoteCommand, Some("Input")),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-k"
+            } else {
+                "ctrl-k"
+            },
+            OpenCommandPalette,
+            None,
+        ),
         KeyBinding::new(open, OpenConnections, None),
         KeyBinding::new(close, CloseTab, None),
         KeyBinding::new(assistant, ToggleAssistant, None),
+        KeyBinding::new(previous_session, PreviousSession, None),
+        KeyBinding::new(next_session, NextSession, None),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-shift-n"
+            } else {
+                "ctrl-shift-n"
+            },
+            NewWorkspaceWindow,
+            None,
+        ),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-shift-w"
+            } else {
+                "ctrl-alt-w"
+            },
+            CloseWorkspaceWindow,
+            None,
+        ),
     ]);
 }

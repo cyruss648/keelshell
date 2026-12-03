@@ -1,4 +1,4 @@
-//! Live Linux monitoring, with a separately confirmed SIGTERM workflow.
+//! Live host monitoring, with a separately confirmed Linux SIGTERM workflow.
 
 #[path = "monitor_capabilities.rs"]
 mod capabilities;
@@ -6,11 +6,17 @@ mod capabilities;
 mod disk;
 #[path = "monitor_history.rs"]
 mod history;
+#[path = "monitor_path_comparison.rs"]
+pub(crate) mod path_comparison;
 #[path = "monitor_protocol.rs"]
 mod protocol;
+#[path = "monitor_sockets.rs"]
+mod sockets;
 #[cfg(test)]
 #[path = "monitor_tests.rs"]
 mod tests;
+#[path = "monitor_view.rs"]
+mod view;
 use gpui_kit::assets::IconName;
 use std::{
     collections::BTreeMap,
@@ -33,8 +39,8 @@ use keelshell_session::{
     SshSession,
     monitor::{
         Capability, CapabilityReport, CapabilityState, DiskDevice, LinuxMonitor,
-        MonitorCapabilities, MonitorError, MonitorResult, ProcessIdentity, ProcessInfo,
-        SampleRates, Snapshot, SocketInfo, TcpProbeResult,
+        MonitorCapabilities, MonitorError, MonitorPlatform, MonitorResult, ProcessIdentity,
+        ProcessInfo, SampleRates, Snapshot, SocketInfo, TcpProbeResult,
     },
 };
 
@@ -46,12 +52,10 @@ enum Job {
     Inspect(ProcessInfo),
     Terminate(ProcessIdentity),
 }
-use crate::{
-    i18n::{Message, t},
-    terminal::spawn_transport_worker,
-};
+use crate::i18n::{Message, t};
 
 const PROCESS_PAGE_SIZE: usize = 5;
+const SOCKET_PAGE_SIZE: usize = 12;
 const MAX_RESULT_AGE: Duration = Duration::from_secs(10);
 
 enum Outcome {
@@ -84,6 +88,7 @@ enum Outcome {
 /// actions. No process is stopped merely by selecting it.
 pub struct MonitorPanel {
     protocol: Entity<protocol::ProtocolPanel>,
+    path_comparison: Entity<path_comparison::PathComparisonPanel>,
     monitor: Option<LinuxMonitor>,
     capabilities: MonitorCapabilities,
     suspended: bool,
@@ -98,6 +103,7 @@ pub struct MonitorPanel {
     selected_disk: Option<DiskDevice>,
     processes: Vec<ProcessInfo>,
     sockets: Vec<SocketInfo>,
+    socket_page: usize,
     probes: BTreeMap<String, TcpProbeResult>,
     process_page: usize,
     last_sample: Option<Instant>,
@@ -112,7 +118,7 @@ pub struct MonitorPanel {
 }
 
 impl MonitorPanel {
-    /// Start a Linux panel with an immutable, authenticated connection label.
+    /// Start a host panel with an immutable, authenticated connection label.
     ///
     /// Workers belong to the application registry. Closing the panel cancels work
     /// that has not started; an already sent SIGTERM is awaited, never retried.
@@ -146,8 +152,11 @@ impl MonitorPanel {
         let protocol = cx.new(|cx| {
             protocol::ProtocolPanel::new(session.clone(), host.clone(), runtime.clone(), window, cx)
         });
+        let path_comparison =
+            cx.new(|_| path_comparison::PathComparisonPanel::new(session.clone(), runtime.clone()));
         let mut panel = Self {
             protocol,
+            path_comparison,
             monitor: Some(LinuxMonitor::new(session)),
             capabilities: MonitorCapabilities::default(),
             suspended: false,
@@ -162,6 +171,7 @@ impl MonitorPanel {
             selected_disk: None,
             processes: Vec::new(),
             sockets: Vec::new(),
+            socket_page: 0,
             probes: BTreeMap::new(),
             process_page: 0,
             last_sample: None,
@@ -192,10 +202,7 @@ impl MonitorPanel {
                 .as_millis()
                 .min(u64::MAX as u128) as u64,
             cpu_percent: self.rates.cpu_busy_percent,
-            memory_used_bytes: snapshot
-                .memory
-                .available_bytes
-                .map(|available| snapshot.memory.total_bytes.saturating_sub(available)),
+            memory_used_bytes: snapshot.memory.used_bytes(),
             memory_total_bytes: Some(snapshot.memory.total_bytes),
         })
     }
@@ -215,6 +222,8 @@ impl MonitorPanel {
         }
         self.monitor = None;
         self.protocol.update(cx, |panel, cx| panel.suspend(cx));
+        self.path_comparison
+            .update(cx, |panel, cx| panel.suspend(cx));
         if let Some(cancel) = &self.worker_cancel {
             cancel.store(true, Ordering::Release);
         }
@@ -224,6 +233,7 @@ impl MonitorPanel {
     /// Redraw labels without restarting collection or changing the selected process.
     pub fn refresh_locale(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         self.protocol.update(cx, |_, cx| cx.notify());
+        self.path_comparison.update(cx, |_, cx| cx.notify());
         cx.notify();
     }
 
@@ -390,15 +400,13 @@ impl MonitorPanel {
                 if let Some(result) = sockets {
                     match result {
                         Ok(sockets) => {
-                            self.sockets = sockets;
-                            self.probes.clear();
+                            self.replace_sockets(sockets);
                         }
                         Err(error) => {
                             let (zh, en) = error_text(&error);
                             errors_zh.push(format!("端口：{zh}"));
                             errors_en.push(format!("Sockets: {en}"));
-                            self.sockets.clear();
-                            self.probes.clear();
+                            self.replace_sockets(Vec::new());
                         }
                     }
                 }
@@ -406,7 +414,12 @@ impl MonitorPanel {
                     errors_zh.push(format!("磁盘容量：{}", capabilities::reason_text(reason).0));
                     errors_en.push(format!("Filesystem capacity: {reason}"));
                 }
-                self.status = if errors_zh.is_empty() {
+                self.status = if errors_zh.is_empty() && self.is_windows() {
+                    Message::new(
+                        "已更新 Windows 只读监控；CPU 为提供程序的一秒均值，未提供的指标保持未知。",
+                        "Windows read-only monitoring updated; CPU is the provider's one-second average. Unavailable metrics remain unknown.",
+                    )
+                } else if errors_zh.is_empty() {
                     Message::new(
                         "已更新；CPU 与网速需要两次有效采样。",
                         "Updated; CPU and network rates need two valid samples.",
@@ -434,11 +447,10 @@ impl MonitorPanel {
                 match result {
                     Ok(sockets) => {
                         self.status = Message::new(
-                            format!("已读取 {} 个监听端口。", sockets.len()),
-                            format!("Loaded {} listening sockets.", sockets.len()),
+                            format!("已读取 {} 个端口条目。", sockets.len()),
+                            format!("Loaded {} socket entries.", sockets.len()),
                         );
-                        self.sockets = sockets;
-                        self.probes.clear();
+                        self.replace_sockets(sockets);
                     }
                     Err(error) => {
                         let (zh, en) = error_text(&error);
@@ -446,8 +458,7 @@ impl MonitorPanel {
                             format!("端口诊断失败：{zh}"),
                             format!("Socket diagnostics failed: {en}"),
                         );
-                        self.sockets.clear();
-                        self.probes.clear();
+                        self.replace_sockets(Vec::new());
                     }
                 }
             }
@@ -492,6 +503,10 @@ impl MonitorPanel {
                 }
             }
             Outcome::Inspected(result) => match result {
+                _ if !self.linux_monitor_actions_available() => {
+                    self.pending = None;
+                    self.status = self.linux_action_requirement();
+                }
                 Ok(identity) => {
                     self.pending = Some(identity);
                     self.status = Message::new(
@@ -528,11 +543,27 @@ impl MonitorPanel {
         cx.notify();
     }
 
+    fn replace_sockets(&mut self, sockets: Vec<SocketInfo>) {
+        self.socket_page = self
+            .socket_page
+            .min(sockets.len().saturating_sub(1) / SOCKET_PAGE_SIZE);
+        self.sockets = sockets;
+        self.probes.clear();
+    }
+
     fn run(&mut self, job: Job, cx: &mut Context<Self>) {
         let Some(monitor) = self.monitor.clone().filter(|_| !self.suspended) else {
             return;
         };
         if self.busy {
+            return;
+        }
+        if matches!(&job, Job::Inspect(_) | Job::Terminate(_) | Job::Probe(_))
+            && !self.linux_monitor_actions_available()
+        {
+            self.pending = None;
+            self.status = self.linux_action_requirement();
+            cx.notify();
             return;
         }
         self.busy = true;
@@ -541,10 +572,10 @@ impl MonitorPanel {
         self.status = match &job {
             Job::Refresh => Message::new("正在刷新主机状态…", "Refreshing from the host…"),
             Job::Redetect => Message::new(
-                "正在重新检测 Linux 监控能力…",
-                "Rechecking Linux monitoring capabilities…",
+                "正在重新检测主机监控能力…",
+                "Rechecking host monitoring capabilities…",
             ),
-            Job::Sockets => Message::new("正在读取监听端口…", "Reading listening sockets…"),
+            Job::Sockets => Message::new("正在读取端口…", "Reading sockets…"),
             Job::Probe(_) => Message::new(
                 "正在执行只读 TCP 连接探测…",
                 "Running a read-only TCP connect probe…",
@@ -562,17 +593,22 @@ impl MonitorPanel {
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = cancel.clone();
         let (outgoing, incoming) = mpsc::sync_channel(1);
-        let started = spawn_transport_worker("keelshell-monitor", cancel.clone(), move || {
-            let outcome = runtime.block_on(execute_job(monitor, job, &worker_cancel));
-            // Registry owns and joins the worker even after this view disappears.
-            // In-flight writes run to a bounded outcome, never detached/retried.
-            let failure = match &outcome {
-                Outcome::Terminated(Err(error)) => Some(error.to_string()),
-                _ => None,
-            };
-            let _ = outgoing.try_send((outcome, Instant::now()));
-            failure.map_or(Ok(()), Err)
-        });
+        let started = crate::terminal::spawn_owned_transport_worker(
+            cx.entity_id(),
+            "keelshell-monitor",
+            cancel.clone(),
+            move || {
+                let outcome = runtime.block_on(execute_job(monitor, job, &worker_cancel));
+                // Registry owns and joins the worker even after this view disappears.
+                // In-flight writes run to a bounded outcome, never detached/retried.
+                let failure = match &outcome {
+                    Outcome::Terminated(Err(error)) => Some(error.to_string()),
+                    _ => None,
+                };
+                let _ = outgoing.try_send((outcome, Instant::now()));
+                failure.map_or(Ok(()), Err)
+            },
+        );
         if let Err(error) = started {
             self.busy = false;
             self.refresh_in_flight = false;
@@ -622,6 +658,47 @@ impl MonitorPanel {
         }));
         cx.notify();
     }
+
+    fn monitor_platform(&self) -> Option<MonitorPlatform> {
+        // Authenticated environment facts also exist for socket-first collection
+        // and failed resources. They take precedence over any retained snapshot.
+        self.capabilities
+            .environment
+            .map(|environment| environment.platform)
+            .or_else(|| self.snapshot.as_ref().map(|snapshot| snapshot.platform))
+    }
+
+    fn is_darwin(&self) -> bool {
+        self.monitor_platform() == Some(MonitorPlatform::Darwin)
+    }
+
+    fn is_windows(&self) -> bool {
+        self.monitor_platform() == Some(MonitorPlatform::Windows)
+    }
+
+    fn linux_action_requirement(&self) -> Message {
+        if self.is_windows() {
+            Message::new(
+                "Windows 监控只读；不支持端口探测、进程核对或终止。",
+                "Windows monitoring is read-only; socket probing, process inspection and stopping are unavailable.",
+            )
+        } else {
+            Message::new(
+                "此操作需要当前 Linux 资源采样；macOS 支持资源、进程、TCP 监听与 UDP 端口的只读采集。",
+                "This operation requires a current Linux resource sample; macOS supports read-only resources, processes, TCP listeners and UDP sockets.",
+            )
+        }
+    }
+
+    fn linux_monitor_actions_available(&self) -> bool {
+        self.capabilities
+            .environment
+            .is_some_and(|environment| environment.platform == MonitorPlatform::Linux)
+            && self
+                .snapshot
+                .as_ref()
+                .is_some_and(|snapshot| snapshot.platform == MonitorPlatform::Linux)
+    }
 }
 
 impl Drop for MonitorPanel {
@@ -651,12 +728,13 @@ async fn execute_job(monitor: LinuxMonitor, job: Job, cancel: &AtomicBool) -> Ou
             // Timestamp the resource response, before the independent ps query
             // or UI dispatch can delay adoption and make it look fresh.
             let sampled_at = Instant::now();
-            if cancel.load(Ordering::Acquire) {
+            if cancel.load(Ordering::Acquire) || matches!(&snapshot, Err(MonitorError::Cancelled)) {
                 return Outcome::Cancelled;
             }
             let processes = monitor.processes().await;
             let process_sampled_at = Instant::now();
-            if cancel.load(Ordering::Acquire) {
+            if cancel.load(Ordering::Acquire) || matches!(&processes, Err(MonitorError::Cancelled))
+            {
                 return Outcome::Cancelled;
             }
             let sockets = if redetect {
@@ -725,7 +803,7 @@ fn age(sample: Option<Instant>, cx: &App) -> String {
 fn error_text(error: &MonitorError) -> (String, String) {
     let zh = match error {
         MonitorError::Session(error) => format!("SSH 通信失败：{error}"),
-        MonitorError::Unsupported(_) => "目标不支持此功能，需要 Linux 与相应系统命令。".into(),
+        MonitorError::Unsupported(_) => "目标系统不支持此项功能或所需系统命令。".into(),
         MonitorError::CapabilityUnavailable { reason, .. } => {
             capabilities::reason_text(*reason).0.into()
         }
@@ -738,8 +816,21 @@ fn error_text(error: &MonitorError) -> (String, String) {
         MonitorError::SocketChanged => "监听端口已变化，请刷新后重新探测".into(),
         MonitorError::InvalidPid => "只允许向大于 1 的有效 PID 发送终止信号".into(),
         MonitorError::ReviewExpired => "进程确认已过期，请重新核对".into(),
+        MonitorError::Cancelled => "监控采集的授权已撤销，响应未采用".into(),
+        MonitorError::EnvironmentUnconfirmed => {
+            "两个固定探针均未确认远端环境；平台与运行时未知，可重新检测。".into()
+        }
     };
-    (zh, error.to_string())
+    let en = match error {
+        MonitorError::EnvironmentUnconfirmed => {
+            "Neither fixed probe confirmed the remote environment; platform and runtime are unknown. Recheck capabilities.".into()
+        }
+        MonitorError::Cancelled => {
+            "Monitoring authority was revoked; the collection was discarded.".into()
+        }
+        _ => error.to_string(),
+    };
+    (zh, en)
 }
 
 fn socket_key(socket: &SocketInfo) -> String {
@@ -768,14 +859,37 @@ fn metric(
         .flex()
         .flex_col()
         .gap_1()
+        .p_2()
+        .rounded(px(crate::design::components(cx).control_radius))
+        .bg(rgb(visual.surface))
+        .border_1()
+        .border_color(rgb(visual.border))
+        .id(format!("monitor-metric-{label}"))
+        .test_support()
+        .role(accesskit::Role::Label)
+        .aria_label(format!("{label}: {value}"))
         .child(
             div()
                 .flex()
+                .items_start()
                 .justify_between()
                 .gap_2()
                 .text_xs()
-                .child(div().text_color(rgb(visual.muted)).child(label.to_owned()))
-                .child(div().text_color(rgb(visual.text)).child(value)),
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .text_color(rgb(visual.muted))
+                        .child(label.to_owned()),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_right()
+                        .text_color(rgb(visual.text))
+                        .child(value),
+                ),
         )
         .child(track)
 }
@@ -786,9 +900,12 @@ fn section(cx: &App, label: &'static str, icon: IconName) -> Div {
         .flex()
         .flex_col()
         .gap_2()
-        .py_3()
-        .border_b_1()
+        .p_2()
+        .my_1()
+        .rounded(px(crate::design::components(cx).panel_radius))
+        .border_1()
         .border_color(rgb(visual.border))
+        .bg(rgb(visual.canvas))
         .child(
             div()
                 .text_xs()
@@ -797,594 +914,25 @@ fn section(cx: &App, label: &'static str, icon: IconName) -> Div {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(div().text_color(rgb(visual.muted)).child(icon))
-                .child(label),
+                .child(
+                    div()
+                        .w(px(20.))
+                        .h(px(20.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(crate::design::components(cx).control_radius))
+                        .bg(rgb(visual.surface_active))
+                        .text_color(rgb(visual.accent))
+                        .child(icon),
+                )
+                .child(div().flex_1().min_w_0().child(label)),
         )
 }
 
 impl Render for MonitorPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let visual = crate::design::palette(cx);
-        let controls = div()
-            .px_3()
-            .py_2()
-            .border_b_1()
-            .border_color(rgb(visual.border))
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(div().text_color(rgb(visual.accent)).child(IconName::Server))
-                    .child(if self.suspended {
-                        t(cx, "上一会话监控快照", "Previous session snapshot")
-                    } else {
-                        t(cx, "主机监控", "Host monitor")
-                    }),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(visual.muted))
-                    .text_ellipsis()
-                    .child(self.host.clone()),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap_1()
-                    .child(
-                        Button::new("refresh-monitor")
-                            .disabled(self.suspended)
-                            .icon(IconName::RefreshCw)
-                            .ghost()
-                            .compact()
-                            .rounded(px(crate::design::components(cx).control_radius))
-                            .label(if self.busy {
-                                t(cx, "读取中…", "Reading…")
-                            } else {
-                                t(cx, "刷新", "Refresh")
-                            })
-                            .on_click(cx.listener(|panel, _, _, cx| {
-                                if panel.pending.is_none() {
-                                    panel.run(Job::Refresh, cx);
-                                }
-                            })),
-                    )
-                    .child(
-                        Button::new("pause-monitor")
-                            .disabled(self.suspended)
-                            .icon(if self.paused {
-                                IconName::Play
-                            } else {
-                                IconName::Pause
-                            })
-                            .ghost()
-                            .compact()
-                            .rounded(px(crate::design::components(cx).control_radius))
-                            .label(if self.paused {
-                                t(cx, "继续", "Resume")
-                            } else {
-                                t(cx, "暂停", "Pause")
-                            })
-                            .on_click(cx.listener(|panel, _, _, cx| {
-                                if !panel.suspended && panel.pending.is_none() {
-                                    panel.set_paused(!panel.paused, cx);
-                                }
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("refresh-sockets")
-                            .disabled(self.suspended)
-                            .icon(IconName::Network)
-                            .ghost()
-                            .compact()
-                            .rounded(px(crate::design::components(cx).control_radius))
-                            .label(t(cx, "端口", "Sockets"))
-                            .on_click(cx.listener(|panel, _, _, cx| {
-                                if panel.pending.is_none() {
-                                    panel.run(Job::Sockets, cx);
-                                }
-                            })),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_xs()
-                            .text_color(rgb(visual.muted))
-                            .child(
-                                Message::new(
-                                    format!(
-                                        "资源 {} · 进程 {}",
-                                        age(self.last_sample, cx),
-                                        age(self.last_process_sample, cx)
-                                    ),
-                                    format!(
-                                        "Resources {} · Processes {}",
-                                        age(self.last_sample, cx),
-                                        age(self.last_process_sample, cx)
-                                    ),
-                                )
-                                .render(cx),
-                            ),
-                    )
-                    .child(self.redetect_button(cx)),
-            );
-        let history_now = Instant::now();
-        let cpu = self.rates.cpu_busy_percent;
-        let memory = self.snapshot.as_ref().map(|snapshot| &snapshot.memory);
-        let memory_ratio = memory.and_then(|m| {
-            m.used_bytes()
-                .filter(|_| m.total_bytes > 0)
-                .map(|used| used as f32 / m.total_bytes as f32)
-        });
-        let memory_value = memory
-            .and_then(|m| {
-                m.used_bytes().filter(|_| m.total_bytes > 0).map(|used| {
-                    format!(
-                        "{:.1}% · {} / {}",
-                        used as f64 / m.total_bytes as f64 * 100.,
-                        bytes(used),
-                        bytes(m.total_bytes)
-                    )
-                })
-            })
-            .unwrap_or_else(|| "—".into());
-        let swap = memory.and_then(|m| Some((m.swap_total_bytes?, m.swap_free_bytes?)));
-        let swap_used =
-            swap.and_then(|(total, free)| total.checked_sub(free).map(|used| (used, total)));
-        let swap_ratio = swap_used.map(|(used, total)| {
-            if total == 0 {
-                0.
-            } else {
-                used as f32 / total as f32
-            }
-        });
-        let mut resources = section(cx, t(cx, "资源使用", "Resources"), IconName::Activity)
-            .child(metric(
-                cx,
-                t(cx, "CPU", "CPU"),
-                cpu.map(|value| format!("{value:.1}%"))
-                    .unwrap_or_else(|| "—".into()),
-                cpu.map(|value| value as f32 / 100.),
-                visual.accent,
-            ))
-            .child(history::view(
-                &self.history,
-                history::Series::Cpu,
-                history_now,
-                cx,
-            ))
-            .child(metric(
-                cx,
-                t(cx, "内存", "Memory"),
-                memory_value,
-                memory_ratio,
-                visual.success,
-            ))
-            .child(history::view(
-                &self.history,
-                history::Series::Memory,
-                history_now,
-                cx,
-            ))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(visual.muted))
-                    .child(self.history.time_range(history_now, cx)),
-            )
-            .child(metric(
-                cx,
-                t(cx, "交换空间", "Swap"),
-                swap_used
-                    .map(|(used, total)| format!("{} / {}", bytes(used), bytes(total)))
-                    .unwrap_or_else(|| "—".into()),
-                swap_ratio,
-                visual.warning,
-            ));
-        let load = self
-            .snapshot
-            .as_ref()
-            .map(|snapshot| {
-                format!(
-                    "{:.2} / {:.2} / {:.2}",
-                    snapshot.load_average[0], snapshot.load_average[1], snapshot.load_average[2]
-                )
-            })
-            .unwrap_or_else(|| "—".into());
-        let uptime = self
-            .snapshot
-            .as_ref()
-            .map(|snapshot| {
-                Message::new(
-                    format!("{:.1} 小时", snapshot.uptime_seconds / 3600.),
-                    format!("{:.1} hours", snapshot.uptime_seconds / 3600.),
-                )
-                .render(cx)
-            })
-            .unwrap_or_else(|| "—".into());
-        resources = resources
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .text_xs()
-                    .child(t(cx, "负载 1/5/15", "Load 1/5/15"))
-                    .child(load),
-            )
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .text_xs()
-                    .child(t(cx, "运行时间", "Uptime"))
-                    .child(uptime),
-            );
-        let mut networks = section(cx, t(cx, "网络", "Network"), IconName::Network);
-        if let Some(snapshot) = &self.snapshot {
-            for interface in &snapshot.networks {
-                let sample = self
-                    .rates
-                    .networks
-                    .iter()
-                    .find(|rate| rate.name == interface.name);
-                networks = networks.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .text_xs()
-                        .child(
-                            div()
-                                .text_color(rgb(visual.muted))
-                                .child(interface.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .justify_between()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_1()
-                                        .child(IconName::ArrowDown)
-                                        .child(rate(
-                                            sample.and_then(|r| r.received_bytes_per_second),
-                                        )),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_1()
-                                        .child(IconName::ArrowUp)
-                                        .child(rate(
-                                            sample.and_then(|r| r.transmitted_bytes_per_second),
-                                        )),
-                                ),
-                        )
-                        .child(
-                            div().text_color(rgb(visual.muted)).child(
-                                Message::new(
-                                    format!(
-                                        "接收 {} · 发送 {}",
-                                        bytes(interface.received_bytes),
-                                        bytes(interface.transmitted_bytes)
-                                    ),
-                                    format!(
-                                        "Received {} · Sent {}",
-                                        bytes(interface.received_bytes),
-                                        bytes(interface.transmitted_bytes)
-                                    ),
-                                )
-                                .render(cx),
-                            ),
-                        ),
-                );
-            }
-        } else {
-            networks = networks.child(div().text_xs().text_color(rgb(visual.muted)).child(t(
-                cx,
-                "暂无网络采样",
-                "No network sample",
-            )));
-        }
-        let mut sockets = section(
-            cx,
-            t(cx, "监听端口", "Listening sockets"),
-            IconName::Network,
-        )
-        .child(div().text_xs().text_color(rgb(visual.muted)).child(t(
-            cx,
-            "通过 ss 读取，结果仅供诊断",
-            "Read with ss for diagnostics only",
-        )));
-        if self.sockets.is_empty() {
-            sockets = sockets.child(div().text_xs().text_color(rgb(visual.muted)).child(t(
-                cx,
-                if self.capabilities.sockets.state == CapabilityState::Available {
-                    "未发现监听端口"
-                } else {
-                    "暂无可用端口采样；可点击端口或重新检测"
-                },
-                if self.capabilities.sockets.state == CapabilityState::Available {
-                    "No listening sockets found"
-                } else {
-                    "No socket sample; click Sockets or Recheck"
-                },
-            )));
-        } else {
-            for (socket_index, socket) in self.sockets.iter().take(12).enumerate() {
-                let probe_key = socket_key(socket);
-                let process = socket
-                    .process
-                    .as_deref()
-                    .map(|value| format!(" · {value}"))
-                    .unwrap_or_default();
-                let mut row = div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .text_xs()
-                    .border_b_1()
-                    .border_color(rgb(visual.border))
-                    .child(
-                        div()
-                            .w(px(42.))
-                            .text_color(rgb(visual.muted))
-                            .child(socket.protocol.clone()),
-                    )
-                    .child(
-                        div()
-                            .w(px(54.))
-                            .text_color(rgb(visual.muted))
-                            .child(socket.state.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(format!("{} → {}{}", socket.local, socket.peer, process)),
-                    );
-                if socket.protocol == "tcp" {
-                    let selected = socket.clone();
-                    row = row.child(
-                        Button::new(("probe-socket", socket_index))
-                            .disabled(self.busy || self.suspended || self.pending.is_some())
-                            .ghost()
-                            .compact()
-                            .rounded(px(crate::design::components(cx).control_radius))
-                            .label(t(cx, "探测", "Probe"))
-                            .on_click(cx.listener(move |panel, _, _, cx| {
-                                if !panel.busy && panel.pending.is_none() {
-                                    panel.run(Job::Probe(selected.clone()), cx);
-                                }
-                            })),
-                    );
-                }
-                if let Some(probe) = self.probes.get(&probe_key) {
-                    row = row.child(
-                        div()
-                            .text_color(rgb(if probe.reachable {
-                                visual.success
-                            } else {
-                                visual.danger
-                            }))
-                            .child(if probe.reachable { "✓" } else { "×" }),
-                    );
-                }
-                sockets = sockets.child(row);
-            }
-            if self.sockets.len() > 12 {
-                sockets = sockets.child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(visual.muted))
-                        .child(format!("… 还有 {} 个", self.sockets.len() - 12)),
-                );
-            }
-        }
-        let mut disks = section(
-            cx,
-            t(cx, "磁盘容量", "Filesystem capacity"),
-            IconName::HardDrive,
-        );
-        if let Some(snapshot) = &self.snapshot {
-            for filesystem in &snapshot.filesystems {
-                disks = disks
-                    .child(metric(
-                        cx,
-                        &filesystem.mount,
-                        format!("{}%", filesystem.used_percent),
-                        Some(filesystem.used_percent as f32 / 100.),
-                        0x448eaa,
-                    ))
-                    .child(
-                        div().text_xs().text_color(rgb(visual.muted)).child(
-                            Message::new(
-                                format!(
-                                    "可用 {} / {}",
-                                    bytes(filesystem.available_bytes),
-                                    bytes(filesystem.total_bytes)
-                                ),
-                                format!(
-                                    "Free {} / {}",
-                                    bytes(filesystem.available_bytes),
-                                    bytes(filesystem.total_bytes)
-                                ),
-                            )
-                            .render(cx),
-                        ),
-                    );
-            }
-            if snapshot.filesystems.is_empty() {
-                let empty = t(
-                    cx,
-                    if self.capabilities.filesystems.state == CapabilityState::Available {
-                        "未发现挂载点"
-                    } else {
-                        "容量不可用；CPU、内存和网络独立采集"
-                    },
-                    if self.capabilities.filesystems.state == CapabilityState::Available {
-                        "No mounts found"
-                    } else {
-                        "Capacity unavailable; CPU, memory and network collect independently"
-                    },
-                );
-                disks = disks.child(
-                    div()
-                        .id("monitor-filesystem-empty")
-                        .test_support()
-                        .role(accesskit::Role::Label)
-                        .aria_label(empty)
-                        .text_xs()
-                        .text_color(rgb(visual.muted))
-                        .child(empty),
-                );
-            }
-        } else {
-            disks = disks.child(div().text_xs().text_color(rgb(visual.muted)).child(t(
-                cx,
-                "暂无磁盘采样",
-                "No filesystem sample",
-            )));
-        }
-        let mut processes = section(cx, t(cx, "进程", "Processes"), IconName::Cpu).child(
-            div().text_xs().text_color(rgb(visual.muted)).child(t(
-                cx,
-                "按 CPU 排序 · 生命周期均值",
-                "CPU order · lifetime average",
-            )),
-        );
-        processes = processes.child(
-            div()
-                .flex()
-                .gap_1()
-                .text_xs()
-                .text_color(rgb(visual.muted))
-                .child(div().w(px(42.)).child("CPU"))
-                .child(div().w(px(42.)).child(t(cx, "内存", "MEM")))
-                .child(div().flex_1().child(t(cx, "PID / 命令", "PID / Command"))),
-        );
-        for process in self
-            .processes
-            .iter()
-            .skip(self.process_page * PROCESS_PAGE_SIZE)
-            .take(PROCESS_PAGE_SIZE)
-        {
-            let selected = process.clone();
-            let mut row = div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .py_1()
-                .border_b_1()
-                .border_color(rgb(visual.border))
-                .text_xs()
-                .child(
-                    div()
-                        .w(px(42.))
-                        .flex_shrink_0()
-                        .child(format!("{:.1}%", process.cpu_percent)),
-                )
-                .child(
-                    div()
-                        .w(px(42.))
-                        .flex_shrink_0()
-                        .child(format!("{:.1}%", process.memory_percent)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(format!("{} {}", process.pid, process.command)),
-                );
-            if process.pid > 1 {
-                row = row.child(
-                    Button::new(("review-process", process.pid as usize))
-                        .text_color(rgb(visual.danger))
-                        .ghost()
-                        .compact()
-                        .rounded(px(crate::design::components(cx).control_radius))
-                        .label(t(cx, "终止", "Stop"))
-                        .on_click(cx.listener(move |panel, _, _, cx| {
-                            if panel.busy || panel.pending.is_some() {
-                                return;
-                            }
-                            panel.set_paused(true, cx);
-                            panel.run(Job::Inspect(selected.clone()), cx);
-                        })),
-                );
-            }
-            processes = processes.child(row);
-        }
-        if self.processes.is_empty() {
-            processes = processes.child(div().text_xs().text_color(rgb(visual.muted)).child(t(
-                cx,
-                "暂无进程采样",
-                "No process sample",
-            )));
-        }
-        let pages = self.processes.len().div_ceil(PROCESS_PAGE_SIZE).max(1);
-        if pages > 1 {
-            processes = processes.child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .items_center()
-                    .child(
-                        Button::new("process-page-previous")
-                            .icon(IconName::ChevronLeft)
-                            .ghost()
-                            .compact()
-                            .rounded(px(crate::design::components(cx).control_radius))
-                            .label(t(cx, "上一页", "Previous"))
-                            .on_click(cx.listener(|panel, _, _, cx| {
-                                panel.process_page = panel.process_page.saturating_sub(1);
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .child(format!("{} / {pages}", self.process_page + 1)),
-                    )
-                    .child(
-                        Button::new("process-page-next")
-                            .icon(IconName::ChevronRight)
-                            .ghost()
-                            .compact()
-                            .rounded(px(crate::design::components(cx).control_radius))
-                            .label(t(cx, "下一页", "Next"))
-                            .on_click(cx.listener(|panel, _, _, cx| {
-                                if (panel.process_page + 1) * PROCESS_PAGE_SIZE
-                                    < panel.processes.len()
-                                {
-                                    panel.process_page += 1;
-                                }
-                                cx.notify();
-                            })),
-                    ),
-            );
-        }
         let content = div()
             .id("monitor-scroll")
             .test_support()
@@ -1392,30 +940,21 @@ impl Render for MonitorPanel {
             .min_h_0()
             .overflow_y_scroll()
             .px_3()
-            .child(resources)
-            .child(processes)
+            .pb_2()
+            .child(self.resources_view(cx))
+            .child(self.processes_view(cx))
             .child(self.disk_view(cx))
-            .child(networks)
+            .child(self.networks_view(cx))
             .child(self.protocol.clone())
-            .child(sockets)
-            .child(disks)
+            .child(self.path_comparison.clone())
+            .child(self.sockets_view(cx))
+            .child(self.filesystems_view(cx))
             .child(self.capabilities_view(cx));
-        let mut confirmation = None;
-        if let Some(identity) = &self.pending {
-            let process = identity.process();
-            confirmation = Some(div().id("process-confirmation").max_h(px(250.)).overflow_y_scroll().m_2().p_2().bg(rgb(visual.danger_surface)).rounded(px(crate::design::components(cx).control_radius)).border_1().border_color(rgb(visual.danger_border)).flex().flex_col().gap_2()
-                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(t(cx, "确认终止进程", "Confirm termination")))
-                .child(div().text_xs().child(self.host.clone()))
-                .child(div().text_xs().child(format!("PID {} · {}", process.pid, process.user)))
-                .child(div().text_xs().child(process.command.clone()))
-                .child(div().text_xs().child(t(cx, "将发送 SIGTERM，可能中断任务。不会强制终止或提权；启动时间复核仍有极小的 PID 重用竞争。", "SIGTERM may interrupt work. No force kill or privilege escalation; a narrow PID reuse race remains after the start-time check.")))
-                .child(div().flex().gap_1()
-                    .child(Button::new("confirm-process-term").icon(IconName::Square).primary().compact().rounded(px(crate::design::components(cx).control_radius)).label(t(cx, "发送 SIGTERM", "Send SIGTERM"))
-                        .on_click(cx.listener(|panel, _, _, cx| { if !panel.busy && let Some(identity) = panel.pending.take() { panel.run(Job::Terminate(identity), cx); } })))
-                    .child(Button::new("cancel-process-term").ghost().compact().rounded(px(crate::design::components(cx).control_radius)).label(t(cx, "取消", "Cancel"))
-                        .on_click(cx.listener(|panel, _, _, cx| { panel.pending = None; panel.status = Message::new("已取消终止，自动刷新仍暂停。", "Termination cancelled. Polling remains paused."); cx.notify(); })))));
-        }
         div()
+            .id("monitor-panel")
+            .test_support()
+            .role(accesskit::Role::Group)
+            .aria_label(t(cx, "主机监控面板", "Host monitor panel"))
             .w(px(260.))
             .h_full()
             .flex_shrink_0()
@@ -1423,8 +962,8 @@ impl Render for MonitorPanel {
             .flex_col()
             .bg(rgb(visual.surface))
             .text_color(rgb(visual.text))
-            .child(controls)
-            .children(confirmation)
+            .child(self.controls_view(cx))
+            .children(self.process_confirmation_view(cx))
             .child(content)
             .child(
                 div()

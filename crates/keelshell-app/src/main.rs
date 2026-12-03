@@ -6,9 +6,11 @@
 mod ai_credentials;
 mod ai_request_options;
 mod ai_settings;
+mod app_windows;
 mod assistant;
 mod batch_commands;
 mod command_history;
+mod command_palette;
 mod command_suggestions;
 mod command_text;
 mod configuration_recovery;
@@ -37,7 +39,6 @@ mod workspace;
 #[cfg(test)]
 mod ui_tests;
 
-use gpui_kit::*;
 use keelshell_core::{AppState, StateStore};
 use std::sync::Arc;
 
@@ -83,59 +84,21 @@ fn main() {
     gpui_kit::application()
         .with_assets(application_assets())
         .run(move |cx| {
-            cx.set_app_identity("app.keelshell.desktop", "KeelShell");
+            cx.set_app_identity(
+                app_windows::APPLICATION_IDENTIFIER,
+                app_windows::APPLICATION_NAME,
+            );
             gpui_kit::init(cx);
             design::apply_settings(&state.settings, None, cx);
             i18n::set_language(state.settings.language, cx);
             workspace::bind_keys(cx);
             terminal::install_shutdown(cx);
-            let options = WindowOptions {
-                // Wayland desktop lookup and X11 WM_CLASS match keelshell.desktop.
-                app_id: Some("keelshell".into()),
-                #[cfg(target_os = "linux")]
-                icon: linux_window_icon(),
-                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                    None,
-                    size(px(1440.), px(900.)),
-                    cx,
-                ))),
-                window_min_size: Some(size(px(900.), px(580.))),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("KeelShell".into()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            };
-            if let Err(error) = gpui_kit::open_window(options, cx, |window, cx| {
-                window.on_window_should_close(cx, |_, cx| {
-                    terminal::shutdown_and_quit(cx);
-                    false
-                });
-                cx.new(|cx| {
-                    workspace::Workspace::new(store, state, load_error, runtime, window, cx)
-                })
-            }) {
+            if let Err(error) = app_windows::open(store, state, load_error, runtime, true, cx) {
                 eprintln!("Unable to open KeelShell: {error}");
                 cx.quit();
             }
             cx.activate(true);
         });
-}
-
-#[cfg(target_os = "linux")]
-fn linux_window_icon() -> Option<Arc<image::RgbaImage>> {
-    // GPUI consumes this RGBA image on X11. Wayland uses the desktop-file icon
-    // through app_id instead; no runtime filesystem path is required here.
-    match image::load_from_memory_with_format(
-        include_bytes!("../../../assets/icons/png/256.png"),
-        image::ImageFormat::Png,
-    ) {
-        Ok(icon) => Some(Arc::new(icon.into_rgba8())),
-        Err(error) => {
-            eprintln!("Unable to decode the embedded KeelShell window icon: {error}");
-            None
-        }
-    }
 }
 
 // The component-default bundle omits application icons such as split, AI and

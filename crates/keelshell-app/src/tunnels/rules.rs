@@ -6,6 +6,10 @@ use super::*;
 #[path = "management_tests.rs"]
 mod tests;
 
+#[cfg(test)]
+#[path = "reload_tests.rs"]
+mod reload_tests;
+
 /// One confirmed metadata change. The workspace validates it again before I/O.
 #[derive(Clone, PartialEq)]
 pub(crate) struct TunnelRuleEvent {
@@ -40,9 +44,251 @@ impl TunnelRuleEvent {
 }
 
 impl TunnelsPanel {
+    pub(crate) fn recovery_candidates(&self) -> Vec<TunnelRuntimeSnapshot> {
+        self.rule_state
+            .as_ref()
+            .into_iter()
+            .flat_map(|state| state.tunnel_runtime_snapshots.iter())
+            // A snapshot created by the currently listening row is already
+            // represented by the live runtime row. Keep the recovery area
+            // reserved for previous-session candidates, and retain a
+            // CleanupUnconfirmed snapshot so the user can inspect or discard
+            // the unresolved cleanup explicitly.
+            .filter(|snapshot| {
+                !self.rows.iter().any(|row| {
+                    !row.finished
+                        && row.unresolved_cleanup.is_none()
+                        && row
+                            .runtime_snapshot
+                            .as_ref()
+                            .is_some_and(|current| current.id == snapshot.id)
+                })
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn inspect_recovery_candidate(&mut self, id: uuid::Uuid, cx: &mut Context<Self>) {
+        if self.suspended || self.rule_reload_pending.is_some() {
+            return;
+        }
+        if self
+            .recovery_inspected
+            .is_some_and(|inspected| inspected == id)
+        {
+            self.recovery_inspected = None;
+        } else {
+            self.recovery_inspected = Some(id);
+        }
+        self.recovery_review = None;
+        cx.notify();
+    }
+
+    fn review_recovery_start(&mut self, id: uuid::Uuid, cx: &mut Context<Self>) {
+        if !self.accept_rule_action(self.rule_epoch)
+            || self.rule_store_blocked
+            || self.recovery_discard_pending.is_some()
+        {
+            return;
+        }
+        let Some(state) = self.rule_state.as_ref() else {
+            self.rule_status = Message::new(
+                "配置快照不可用，请重新加载配置后再审核恢复。",
+                "Configuration snapshot unavailable. Reload it before reviewing recovery.",
+            );
+            cx.notify();
+            return;
+        };
+        let Some(snapshot) = state
+            .tunnel_runtime_snapshots
+            .iter()
+            .find(|snapshot| snapshot.id == id)
+        else {
+            self.rule_status = recovery_error_message(TunnelRecoveryError::SnapshotNotFound);
+            cx.notify();
+            return;
+        };
+        if self.connection_id != Some(snapshot.connection.connection_id) {
+            self.rule_status = Message::new(
+                "当前面板连接与候选 connection_id 不匹配；请重新选择原连接后再审核。",
+                "The current panel connection does not match the candidate connection_id. Select the original connection before reviewing.",
+            );
+            cx.notify();
+            return;
+        }
+        match state.plan_tunnel_runtime_recovery_for(id, self.runtime_owner) {
+            Ok(plan) => {
+                self.recovery_inspected = Some(id);
+                self.recovery_review = Some(RuntimeRecoveryReview { plan });
+                self.rule_plan = None;
+                self.clear_change_review(cx);
+                self.rule_stop_review = None;
+                self.rule_status = Message::new(
+                    "恢复候选已通过当前规则和连接绑定检查；请检查详情后确认重新启动。",
+                    "The candidate matches the current rule and connection binding. Inspect the details, then confirm a fresh start.",
+                );
+                cx.notify();
+            }
+            Err(error) => {
+                self.rule_status = recovery_error_message(error);
+                cx.notify();
+            }
+        }
+    }
+
+    fn cancel_recovery_review(&mut self, token: TunnelRecoveryReviewToken, cx: &mut Context<Self>) {
+        if self
+            .recovery_review
+            .as_ref()
+            .is_some_and(|review| review.plan.review_token() == token)
+        {
+            self.recovery_review = None;
+            self.rule_status = Message::new(
+                "已取消恢复审核；候选仍保留。",
+                "Recovery review cancelled; the candidate was retained.",
+            );
+            cx.notify();
+        }
+    }
+
+    fn confirm_recovery_start(&mut self, token: TunnelRecoveryReviewToken, cx: &mut Context<Self>) {
+        if self.suspended
+            || self.rule_configuration_busy
+            || self.rule_reload_pending.is_some()
+            || self.rule_store_blocked
+            || self.rule_mutation.is_some()
+        {
+            return;
+        }
+        let Some(review) = self
+            .recovery_review
+            .as_ref()
+            .filter(|review| review.plan.review_token() == token)
+        else {
+            return;
+        };
+        let Some(state) = self.rule_state.clone() else {
+            self.rule_status = Message::new(
+                "配置快照不可用，未启动恢复隧道。",
+                "Configuration snapshot unavailable; recovery was not started.",
+            );
+            cx.notify();
+            return;
+        };
+        let confirmed = match review
+            .plan
+            .clone()
+            .confirm_for(&state, token, self.runtime_owner)
+        {
+            Ok(confirmed) => confirmed,
+            Err(error) => {
+                self.recovery_review = None;
+                self.rule_status = recovery_error_message(error);
+                cx.notify();
+                return;
+            }
+        };
+        let rule = confirmed.plan().snapshot().rule.clone();
+        if self.connection_id != Some(rule.connection_id) {
+            self.recovery_review = None;
+            self.rule_status = Message::new(
+                "当前连接已变化，未启动恢复隧道；请重新选择原连接并审核。",
+                "The current connection changed, so recovery was not started. Select the original connection and review again.",
+            );
+            cx.notify();
+            return;
+        }
+        let specification = match specification_from_rule(&rule) {
+            Ok(specification) => specification,
+            Err(error) => {
+                self.rule_status = error;
+                cx.notify();
+                return;
+            }
+        };
+        let connection_binding =
+            match TunnelConnectionBinding::from_state(&state, rule.connection_id) {
+                Ok(binding) => binding,
+                Err(error) => {
+                    self.rule_status = Message::detail(
+                        "无法确认当前连接路由",
+                        "Unable to confirm the current connection route",
+                        error,
+                    );
+                    cx.notify();
+                    return;
+                }
+            };
+        self.recovery_review = None;
+        self.rule_status = Message::new(
+            format!(
+                "已确认恢复审核；将为规则“{}”创建全新的隧道 worker。",
+                rule.name
+            ),
+            format!(
+                "Recovery review confirmed; a new tunnel worker will be created for “{}”.",
+                rule.name
+            ),
+        );
+        self.start_specification(
+            specification,
+            Some(rule.name.clone()),
+            Some(rule.id),
+            Some(rule),
+            Some(connection_binding),
+            cx,
+        );
+    }
+
+    fn discard_recovery_candidate(&mut self, id: uuid::Uuid, cx: &mut Context<Self>) {
+        if self.suspended
+            || self.rule_configuration_busy
+            || self.rule_reload_pending.is_some()
+            || self.rule_store_blocked
+            || self.recovery_discard_pending.is_some()
+        {
+            return;
+        }
+        let Some(state) = self.rule_state.clone() else {
+            self.rule_status = Message::new(
+                "配置快照不可用，无法安全丢弃候选。",
+                "Configuration snapshot unavailable; the candidate could not be safely discarded.",
+            );
+            cx.notify();
+            return;
+        };
+        if !state
+            .tunnel_runtime_snapshots
+            .iter()
+            .any(|snapshot| snapshot.id == id)
+        {
+            self.rule_status = Message::new(
+                "恢复候选已不在当前快照中，请重新加载配置。",
+                "The recovery candidate is absent from the current snapshot. Reload configuration.",
+            );
+            cx.notify();
+            return;
+        }
+        let operation = uuid::Uuid::new_v4();
+        self.recovery_discard_pending = Some((id, operation));
+        self.recovery_review = None;
+        self.rule_status = Message::new("正在丢弃恢复候选…", "Discarding recovery candidate…");
+        cx.emit(TunnelRuntimeEvent::Remove {
+            expected_state: Arc::new(state),
+            snapshot_id: id,
+            operation,
+        });
+        cx.notify();
+    }
+
     pub(super) fn rule_feedback(&self) -> Message {
         if self.rule_mutation.is_some() {
             Message::new("正在保存命名规则…", "Saving named tunnel rule…")
+        } else if self.rule_reload_pending.is_some() {
+            Message::new(
+                "正在重新加载配置，草稿已保留，旧审核已撤销…",
+                "Reloading configuration; draft retained and previous reviews expired…",
+            )
         } else if self.rule_configuration_busy {
             Message::new(
                 "配置正在保存或重新加载，请稍候…",
@@ -50,13 +296,13 @@ impl TunnelsPanel {
             )
         } else if self.rule_store_blocked {
             Message::new(
-                "规则保存失败或结果未知。草稿已保留，请重新打开应用或重新加载配置后再编辑。",
-                "Rule saving failed or its outcome is unknown. Draft retained; reopen the app or reload configuration before editing.",
+                "配置已变化或写入结果未知。草稿已保留，请使用本面板的“重新加载”后重新审核。",
+                "Configuration changed or a write outcome is unknown. Draft retained; use Reload in this panel before reviewing again.",
             )
         } else if self.rule_state.is_none() {
             Message::new(
-                "配置快照不可用，请重新打开应用。",
-                "Configuration snapshot unavailable. Reopen the app.",
+                "配置快照不可用，请使用本面板的“重新加载”。",
+                "Configuration snapshot unavailable. Use Reload in this panel.",
             )
         } else {
             self.rule_status.clone()
@@ -68,12 +314,14 @@ impl TunnelsPanel {
             && !self.rule_configuration_busy
             && self.rule_epoch == epoch
             && self.rule_mutation.is_none()
+            && self.rule_reload_pending.is_none()
     }
 
     fn editor_matches(&self, identity: uuid::Uuid) -> bool {
         !self.suspended
             && !self.rule_configuration_busy
             && self.rule_mutation.is_none()
+            && self.rule_reload_pending.is_none()
             && self
                 .rule_editor
                 .as_ref()
@@ -279,6 +527,7 @@ impl TunnelsPanel {
     fn confirm_rule_change(&mut self, operation: uuid::Uuid, cx: &mut Context<Self>) {
         if self.suspended
             || self.rule_configuration_busy
+            || self.rule_reload_pending.is_some()
             || self.rule_mutation.is_some()
             || self.rule_store_blocked
         {
@@ -335,24 +584,35 @@ impl TunnelsPanel {
     pub(super) fn clear_change_review(&mut self, cx: &mut Context<Self>) {
         self.rule_epoch = uuid::Uuid::new_v4();
         self.rule_change_review = None;
+        self.sync_rule_editor_disabled(cx);
+    }
+
+    pub(super) fn sync_rule_editor_disabled(&mut self, cx: &mut Context<Self>) {
+        let disabled = self.suspended
+            || self.rule_configuration_busy
+            || self.rule_mutation.is_some()
+            || self.rule_reload_pending.is_some()
+            || self.rule_change_review.is_some();
         if let Some(editor) = &mut self.rule_editor {
-            editor.set_disabled(self.suspended || self.rule_mutation.is_some(), cx);
+            editor.set_disabled(disabled, cx);
         }
     }
 
     pub(crate) fn set_rule_configuration_busy(&mut self, busy: bool, cx: &mut Context<Self>) {
         self.rule_configuration_busy = busy;
+        self.sync_rule_editor_disabled(cx);
         cx.notify();
     }
 
     pub(crate) fn mark_rule_store_uncertain(&mut self, cx: &mut Context<Self>) {
         self.rule_store_blocked = true;
+        self.rule_reload_pending = None;
         self.rule_epoch = uuid::Uuid::new_v4();
         self.rule_plan = None;
         self.clear_change_review(cx);
         self.rule_status = Message::new(
-            "规则保存失败或结果未知；请重新打开应用或重新加载配置后，再编辑或启动命名规则。",
-            "Rule saving failed or its outcome is unknown. Reopen the app or reload configuration before editing or starting named rules.",
+            "配置已变化或写入结果未知；草稿已保留，请使用本面板的“重新加载”后重新审核。",
+            "Configuration changed or a write outcome is unknown. Draft retained; use Reload in this panel before reviewing again.",
         );
         cx.notify();
     }
@@ -362,6 +622,7 @@ impl TunnelsPanel {
         !self.suspended
             && !self.rule_store_blocked
             && !self.rule_configuration_busy
+            && self.rule_reload_pending.is_none()
             && self.connection_id == Some(event.rule.connection_id)
             && self.rule_mutation.as_ref().is_some_and(|pending| {
                 pending == event && pending.expected_state.snapshot == event.expected_state.snapshot
@@ -417,6 +678,21 @@ impl TunnelsPanel {
             .any(|row| row.rule_id == Some(id) && !row.finished)
     }
 
+    #[cfg(test)]
+    pub(crate) fn runtime_row_count(&self) -> usize {
+        self.rows.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn any_runtime_listener(&self) -> bool {
+        self.rows.iter().any(|row| row.listening && !row.finished)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn all_runtime_rows_finished(&self) -> bool {
+        self.rows.iter().all(|row| row.finished)
+    }
+
     pub(super) fn rule_workers(&self, id: uuid::Uuid) -> Vec<usize> {
         self.rows
             .iter()
@@ -435,6 +711,7 @@ impl TunnelsPanel {
         cx: &mut Context<Self>,
     ) {
         if self.suspended
+            || self.rule_reload_pending.is_some()
             || self.rule_epoch != epoch
             || workers.is_empty()
             || self.rule_workers(id) != workers
@@ -444,7 +721,7 @@ impl TunnelsPanel {
         // Runtime ownership outlives saved metadata. A reload can remove the
         // rule or its connection without revoking the ability to stop its rows.
         self.rule_stop_review = Some(RuleStopReview {
-            token: uuid::Uuid::new_v4(),
+            token: self.runtime_owner.review_token(),
             owner: self.runtime_owner,
             rule_id: id,
             workers: workers.to_vec(),
@@ -454,7 +731,7 @@ impl TunnelsPanel {
         cx.notify();
     }
 
-    fn confirm_rule_stop(&mut self, token: uuid::Uuid, cx: &mut Context<Self>) {
+    fn confirm_rule_stop(&mut self, token: TunnelRuntimeReviewToken, cx: &mut Context<Self>) {
         let Some(review) = self
             .rule_stop_review
             .as_ref()
@@ -462,10 +739,11 @@ impl TunnelsPanel {
         else {
             return;
         };
-        if self.suspended {
+        if self.suspended || self.rule_reload_pending.is_some() {
             return;
         }
         let valid = self.runtime_owner == review.owner
+            && self.runtime_owner.accepts(token)
             && self.rule_workers(review.rule_id) == review.workers;
         if valid {
             let workers = review.workers.clone();
@@ -506,11 +784,15 @@ pub(super) struct RuleChangeReview {
 }
 
 pub(super) struct RuleStopReview {
-    pub token: uuid::Uuid,
-    pub owner: uuid::Uuid,
+    pub token: TunnelRuntimeReviewToken,
+    pub owner: TunnelRuntimeOwner,
     pub rule_id: uuid::Uuid,
     // Panel-local IDs are never reused; a later start cannot inherit this review.
     pub workers: Vec<usize>,
+}
+
+pub(super) struct RuntimeRecoveryReview {
+    pub plan: ValidatedTunnelRecoveryPlan,
 }
 
 pub(super) struct RuleManagementView {
@@ -680,6 +962,80 @@ fn rule_validation_message(error: &keelshell_core::ValidationError) -> Message {
     }
 }
 
+fn recovery_error_message(error: TunnelRecoveryError) -> Message {
+    match error {
+        TunnelRecoveryError::SnapshotNotFound => Message::new(
+            "恢复候选不存在，请重新加载配置。",
+            "The recovery candidate is missing. Reload configuration.",
+        ),
+        TunnelRecoveryError::UnsupportedSnapshotVersion => Message::new(
+            "恢复候选版本不受支持；候选已保留，请使用支持该版本的构建或明确丢弃。",
+            "The recovery candidate uses an unsupported version. It was retained; use a compatible build or explicitly discard it.",
+        ),
+        TunnelRecoveryError::CleanupUnconfirmed => Message::new(
+            "上次清理结果未确认，已阻止恢复；请先重新加载并确认清理，或明确丢弃候选。",
+            "Previous cleanup was not confirmed, so recovery is blocked. Reload and confirm cleanup, or explicitly discard the candidate.",
+        ),
+        TunnelRecoveryError::InvalidSnapshot => Message::new(
+            "恢复候选数据无效，已阻止启动；请重新加载配置。",
+            "The recovery candidate is invalid. Start was blocked; reload configuration.",
+        ),
+        TunnelRecoveryError::RuleMissing => Message::new(
+            "当前规则已不存在；候选已保留，请重新加载规则或明确丢弃。",
+            "The current rule no longer exists. The candidate was retained; reload the rule or explicitly discard it.",
+        ),
+        TunnelRecoveryError::RuleChanged => Message::new(
+            "当前规则内容已变化；必须重新检查规则后才能恢复。",
+            "The current rule changed. Inspect the current rule before recovery.",
+        ),
+        TunnelRecoveryError::ConnectionMissing => Message::new(
+            "当前连接已不存在；候选已保留，请重新加载连接或明确丢弃。",
+            "The saved connection no longer exists. The candidate was retained; reload the connection or explicitly discard it.",
+        ),
+        TunnelRecoveryError::ConnectionRouteChanged => Message::new(
+            "连接路由或跳板目标已变化；已阻止恢复，请重新选择连接并审核。",
+            "The connection route or jump target changed. Recovery was blocked; select and review the connection again.",
+        ),
+        TunnelRecoveryError::AuthenticationTargetChanged => Message::new(
+            "连接认证目标已变化；已阻止恢复，请重新审核。",
+            "The connection authentication target changed. Recovery was blocked; review it again.",
+        ),
+        TunnelRecoveryError::StateInvalid => Message::new(
+            "当前配置状态无效；请重新加载配置后再审核恢复。",
+            "The current configuration is invalid. Reload it before reviewing recovery.",
+        ),
+        TunnelRecoveryError::TokenMismatch => Message::new(
+            "恢复审核 token 不匹配，未启动。",
+            "The recovery review token did not match; nothing was started.",
+        ),
+        TunnelRecoveryError::StateChanged => Message::new(
+            "恢复审核已过期；请重新 Inspect 并 Review start。",
+            "The recovery review expired. Inspect the candidate and choose Review start again.",
+        ),
+        TunnelRecoveryError::RuntimeOwnerChanged => Message::new(
+            "原 SSH 会话已被替换，恢复审核已失效；请在当前会话重新审核。",
+            "The original SSH session was replaced, so recovery review expired. Review it again on the current session.",
+        ),
+    }
+}
+
+fn tunnel_kind_label(kind: TunnelRuleKind, cx: &App) -> String {
+    t(
+        cx,
+        match kind {
+            TunnelRuleKind::Local => "本地转发",
+            TunnelRuleKind::Remote => "远程转发",
+            TunnelRuleKind::Dynamic => "动态 SOCKS5",
+        },
+        match kind {
+            TunnelRuleKind::Local => "Local forwarding",
+            TunnelRuleKind::Remote => "Remote forwarding",
+            TunnelRuleKind::Dynamic => "Dynamic SOCKS5",
+        },
+    )
+    .to_owned()
+}
+
 impl TunnelsPanel {
     pub(super) fn rule_review_view(&self, cx: &mut Context<Self>) -> Option<RuleManagementView> {
         let visual = crate::design::palette(cx);
@@ -691,7 +1047,79 @@ impl TunnelsPanel {
             .flex()
             .flex_col()
             .gap_2();
-        let footer = if let Some(review) = &self.rule_change_review {
+        let footer = if let Some(review) = &self.recovery_review {
+            let token = review.plan.review_token();
+            let snapshot = review.plan.snapshot();
+            let assessment = self
+                .rule_state
+                .as_ref()
+                .and_then(|state| state.assess_tunnel_runtime_snapshot(snapshot.id).err());
+            body = body
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(t(cx, "确认恢复命名隧道", "Confirm named tunnel recovery")),
+                )
+                .child(tunnel_text(
+                    "tunnel-recovery-review-target",
+                    format!(
+                        "{}\n{}: {}\n{}: {}\n{}: {}\n{}: {}\n{}",
+                        t(cx, "规则", "Rule"),
+                        t(cx, "规则 ID", "Rule ID"),
+                        snapshot.rule.id,
+                        t(cx, "连接 ID", "Connection ID"),
+                        snapshot.connection.connection_id,
+                        t(cx, "上次实际监听", "Last assigned listener"),
+                        snapshot.assigned_listener,
+                        t(cx, "上次观察时间", "Last observed"),
+                        snapshot.started_at,
+                        t(
+                            cx,
+                            "这只会创建全新的 worker，不会复用旧 listener、SSH session 或流量。",
+                            "This creates a new worker; it never reuses the old listener, SSH session or traffic.",
+                        ),
+                    ),
+                ))
+                .child(tunnel_text(
+                    "tunnel-recovery-review-effect",
+                    assessment
+                        .map(recovery_error_message)
+                        .unwrap_or_else(|| {
+                            Message::new(
+                                "当前规则、路由和认证目标均与候选一致；确认后仍需重新建立当前连接并重新启动。",
+                                "The current rule, route and authentication target match; confirmation still creates a fresh start on the current connection.",
+                            )
+                        })
+                        .render(cx),
+                ));
+            div()
+                .flex()
+                .gap_2()
+                .child(
+                    Button::new("cancel-tunnel-recovery-review")
+                        .ghost()
+                        .min_h(px(32.))
+                        .label(t(cx, "取消审核", "Cancel review"))
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.cancel_recovery_review(token, cx)
+                        })),
+                )
+                .child(
+                    Button::new("confirm-tunnel-recovery-start")
+                        .primary()
+                        .min_h(px(32.))
+                        .disabled(
+                            self.rule_configuration_busy
+                                || self.rule_reload_pending.is_some()
+                                || self.rule_store_blocked
+                                || assessment.is_some(),
+                        )
+                        .label(t(cx, "确认并重新启动", "Confirm and start fresh"))
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.confirm_recovery_start(token, cx)
+                        })),
+                )
+        } else if let Some(review) = &self.rule_change_review {
             let operation = review.event.operation;
             let rule = &review.event.rule;
             body = body
@@ -724,7 +1152,9 @@ impl TunnelsPanel {
                     Button::new("confirm-tunnel-rule-change")
                         .primary()
                         .min_h(px(32.))
-                        .disabled(self.rule_configuration_busy)
+                        .disabled(
+                            self.rule_configuration_busy || self.rule_reload_pending.is_some(),
+                        )
                         .label(t(cx, "确认", "Confirm"))
                         .on_click(cx.listener(move |view, _, _, cx| {
                             view.confirm_rule_change(operation, cx)
@@ -799,6 +1229,7 @@ impl TunnelsPanel {
                     Button::new("confirm-tunnel-rule-stop")
                         .primary()
                         .min_h(px(32.))
+                        .disabled(self.rule_reload_pending.is_some())
                         .label(t(cx, "确认停止", "Confirm stop"))
                         .on_click(
                             cx.listener(move |view, _, _, cx| view.confirm_rule_stop(token, cx)),
@@ -813,11 +1244,297 @@ impl TunnelsPanel {
         })
     }
 
+    pub(super) fn recovery_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let visual = crate::design::palette(cx);
+        let components = crate::design::components(cx);
+        let candidates = self.recovery_candidates();
+        if candidates.is_empty() {
+            return None;
+        }
+        let candidate_count = candidates.len();
+        let inspected = self.recovery_inspected;
+        let mut cards = div().flex().flex_col().gap_1();
+        for snapshot in candidates {
+            let id = snapshot.id;
+            let connection_matches = self.connection_id == Some(snapshot.connection.connection_id);
+            let assessment_error = self
+                .rule_state
+                .as_ref()
+                .and_then(|state| state.assess_tunnel_runtime_snapshot(id).err());
+            let review_blocked = !connection_matches || assessment_error.is_some();
+            let state_color = if !connection_matches
+                || snapshot.status == TunnelRuntimeStatus::CleanupUnconfirmed
+            {
+                visual.danger
+            } else {
+                visual.warning
+            };
+            let state_surface = if !connection_matches
+                || snapshot.status == TunnelRuntimeStatus::CleanupUnconfirmed
+            {
+                visual.danger_surface
+            } else {
+                visual.selected
+            };
+            let status = if !connection_matches {
+                t(
+                    cx,
+                    "当前连接不匹配；请重新选择原连接",
+                    "Current connection does not match; select the original connection",
+                )
+            } else {
+                match snapshot.status {
+                    TunnelRuntimeStatus::PossibleRunning => t(
+                        cx,
+                        "可能仍在运行；需要重新审核",
+                        "May still be running; review required",
+                    ),
+                    TunnelRuntimeStatus::CleanupUnconfirmed => t(
+                        cx,
+                        "清理未确认；候选保留",
+                        "Cleanup unconfirmed; candidate retained",
+                    ),
+                }
+            };
+            let reason = if !connection_matches {
+                Message::new(
+                    "请打开候选所属的已保存连接；候选仍保留。",
+                    "Open the saved connection that owns this candidate; the candidate was retained.",
+                )
+            } else {
+                assessment_error
+                    .map(recovery_error_message)
+                    .unwrap_or_else(|| {
+                        Message::new(
+                            "当前规则和连接绑定可供审核",
+                            "Current rule and connection binding are reviewable",
+                        )
+                    })
+            };
+            let details = format!(
+                "{}: {}\n{}: {}\n{}: {}",
+                t(cx, "类型", "Type"),
+                tunnel_kind_label(snapshot.rule.kind, cx),
+                t(cx, "实际监听", "Assigned listener"),
+                snapshot.assigned_listener,
+                t(cx, "观察时间", "Observed"),
+                snapshot.started_at,
+            );
+            let card_label = format!("{}\n{}\n{}", snapshot.rule.name, status, reason.render(cx));
+            let mut card = div()
+                .id(format!("tunnel-recovery-candidate-{id}"))
+                .test_support()
+                .role(accesskit::Role::Group)
+                .aria_label(card_label)
+                .p_2()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .rounded(px(components.panel_radius))
+                .border_1()
+                .border_color(rgb(visual.border))
+                .bg(rgb(visual.surface))
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap_2()
+                        .child(
+                            div()
+                                .pt_1()
+                                .text_color(rgb(state_color))
+                                .child(IconName::CircleAlert),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().font_weight(FontWeight::SEMIBOLD).child(tunnel_text(
+                                    format!("tunnel-recovery-candidate-name-{id}"),
+                                    snapshot.rule.name.clone(),
+                                )))
+                                .child(div().text_xs().text_color(rgb(visual.muted)).child(
+                                    tunnel_text(
+                                        format!("tunnel-recovery-candidate-details-{id}"),
+                                        details,
+                                    ),
+                                )),
+                        ),
+                )
+                .child(
+                    div()
+                        .id(format!("tunnel-recovery-candidate-state-{id}"))
+                        .test_support()
+                        .role(accesskit::Role::Status)
+                        .aria_label(format!("{}\n{}", status, reason.render(cx)))
+                        .px_2()
+                        .py_1()
+                        .rounded(px(components.control_radius))
+                        .bg(rgb(state_surface))
+                        .text_color(rgb(state_color))
+                        .child(tunnel_text(
+                            format!("tunnel-recovery-candidate-status-{id}"),
+                            format!("{}\n{}", status, reason.render(cx)),
+                        )),
+                )
+                .child(
+                    div()
+                        .id(format!("tunnel-recovery-candidate-actions-{id}"))
+                        .test_support()
+                        .flex()
+                        .flex_wrap()
+                        .justify_end()
+                        .gap_1()
+                        .border_t_1()
+                        .border_color(rgb(visual.border))
+                        .pt_2()
+                        .child(
+                            Button::new(format!("inspect-tunnel-recovery-{id}"))
+                                .ghost()
+                                .compact()
+                                .icon(IconName::Eye)
+                                .label(t(cx, "Inspect", "Inspect"))
+                                .disabled(self.rule_reload_pending.is_some())
+                                .accessibility_label(format!(
+                                    "{}: {}",
+                                    t(cx, "检查恢复候选", "Inspect recovery candidate"),
+                                    snapshot.rule.name
+                                ))
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    view.inspect_recovery_candidate(id, cx)
+                                })),
+                        )
+                        .child(
+                            Button::new(format!("review-recovery-start-{id}"))
+                                .ghost()
+                                .compact()
+                                .icon(IconName::Play)
+                                .label(t(cx, "审核启动", "Review start"))
+                                .disabled(
+                                    review_blocked
+                                        || self.suspended
+                                        || self.rule_store_blocked
+                                        || self.rule_configuration_busy
+                                        || self.rule_reload_pending.is_some()
+                                        || self.recovery_discard_pending.is_some(),
+                                )
+                                .accessibility_label(format!(
+                                    "{}: {}",
+                                    t(cx, "审核恢复启动", "Review recovery start"),
+                                    snapshot.rule.name
+                                ))
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    view.review_recovery_start(id, cx)
+                                })),
+                        )
+                        .child(
+                            Button::new(format!("discard-tunnel-recovery-{id}"))
+                                .ghost()
+                                .compact()
+                                .icon(IconName::Trash)
+                                .label(t(cx, "Discard", "Discard"))
+                                .disabled(
+                                    self.suspended
+                                        || self.rule_store_blocked
+                                        || self.rule_configuration_busy
+                                        || self.rule_reload_pending.is_some()
+                                        || self.recovery_discard_pending.is_some(),
+                                )
+                                .accessibility_label(format!(
+                                    "{}: {}",
+                                    t(cx, "丢弃恢复候选", "Discard recovery candidate"),
+                                    snapshot.rule.name
+                                ))
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    view.discard_recovery_candidate(id, cx)
+                                })),
+                        ),
+                );
+            if inspected == Some(id) {
+                card = card.child(
+                    div()
+                        .id(format!("tunnel-recovery-candidate-inspected-panel-{id}"))
+                        .test_support()
+                        .px_2()
+                        .py_1()
+                        .rounded(px(components.control_radius))
+                        .bg(rgb(if connection_matches {
+                            visual.canvas
+                        } else {
+                            visual.danger_surface
+                        }))
+                        .text_color(rgb(visual.muted))
+                        .child(tunnel_text(
+                            format!("tunnel-recovery-candidate-inspected-{id}"),
+                            format!(
+                                "{}\n{}",
+                                t(
+                                    cx,
+                                    "只读详情：不会复用旧 listener、SSH session、worker 或流量。",
+                                    "Read-only details: the old listener, SSH session, worker and traffic are never reused.",
+                                ),
+                                snapshot.connection.connection_id
+                            ),
+                        )),
+                );
+            }
+            cards = cards.child(card);
+        }
+        Some(
+            div()
+                .id("tunnel-recovery-section")
+                .test_support()
+                .role(accesskit::Role::Group)
+                .aria_label(t(cx, "隧道恢复候选", "Tunnel recovery candidates"))
+                .px_3()
+                .py_3()
+                .flex_shrink_0()
+                .border_b_1()
+                .border_color(rgb(visual.border))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_color(rgb(visual.warning))
+                        .child(IconName::CircleAlert)
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(t(
+                                    cx,
+                                    "上次可能运行过的命名隧道",
+                                    "Named tunnels that may have survived",
+                                ))
+                                .child(
+                                    div()
+                                        .text_color(rgb(visual.muted))
+                                        .child(format!("({candidate_count})")),
+                                ),
+                        ),
+                )
+                .child(
+                    div().py_2()
+                        .text_color(rgb(visual.muted))
+                        .child(t(
+                            cx,
+                            "候选只记录上次观察到的状态，不代表当前仍在线。请先检查，再审核并确认全新启动。",
+                            "Candidates record the last observed state and are not an online indicator. Inspect, review, then confirm a fresh start.",
+                        )),
+                )
+                .child(cards)
+                .into_any_element(),
+        )
+    }
+
     pub(super) fn rule_editor_view(&self, cx: &mut Context<Self>) -> Option<RuleManagementView> {
         let editor = self.rule_editor.as_ref()?;
         let visual = crate::design::palette(cx);
-        let disabled =
-            self.suspended || self.rule_mutation.is_some() || self.rule_change_review.is_some();
+        let disabled = self.suspended
+            || self.rule_configuration_busy
+            || self.rule_reload_pending.is_some()
+            || self.rule_mutation.is_some()
+            || self.rule_change_review.is_some();
         let identity = editor.identity;
         let title = if editor.id.is_some() {
             t(cx, "编辑命名规则", "Edit named rule")

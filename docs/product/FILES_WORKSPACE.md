@@ -1,5 +1,51 @@
 # 文件工作区 / Files workspace
 
+## 2026-11-16 文件列表键盘
+
+双栏各自保留原生焦点、滚动与稳定路径游标，支持方向键、范围、翻页、首尾、
+全选/清空、打开、上级和刷新。超出 32 项的选区整次拒绝。
+远程 F2 后的名称 Enter 与 Delete 只提出完整审核，修改须独立确认。
+列表之外的控件保持自己的按键路由；实际状态和位置提供完整辅助技术文本。
+操作表见[键盘指南](FILE_BROWSER_KEYBOARD.md)，验证边界见
+[本批记录](../testing/records/2026-11-16-file-browser-keyboard.md)。
+
+Each list has its own native focus, scrolling and stable path cursor.
+Navigation follows the displayed order and oversized selections preserve the
+previous state. Remote rename/delete shortcuts propose a complete review and
+require separate confirmation. See the keyboard guide and batch record for
+the exact bindings, engineering results and native acceptance boundaries.
+
+## 2026-11-15 远程文本读取编码
+
+远程文件标题旁提供读取编码，展开后选择 Unicode 自动或五种旧编码，
+再明确打开文件。选项只影响下一次读取，当前草稿、原始字节和保存格式保持；
+脏草稿重读先审核放弃，取消不改变内容。保存前严格验证无损编码，
+完整审核与确认/取消继续使用原固定动作区，三主题共用 Palette 和组件 token。
+参见[文本编码合同](REMOTE_TEXT_FORMAT.md)及
+[本批记录](../testing/records/2026-11-15-legacy-editor-encodings.md)。
+
+The remote header exposes a next-read encoding disclosure. Explicit selection
+does not send requests or reinterpret an open draft. Reopening dirty text needs
+review; exact encoding and complete target readback govern saving. The existing
+fixed approval controls and three registered theme families are retained.
+
+## 2026-11-15 客户端归档批次
+
+传输设置新增 ZIP/tar.gz 归档区域，本地多选可准备打包上传，单个远端归档可
+准备下载解包到新的本地目录。完整成员和准确路径先审核，确认后重新校验源；
+不静默覆盖目标。输入、选择和格式变化撤销旧审核，三主题继续共用语义 token。
+客户端实现已接入，工程与独立复核结果见
+[本批测试记录](../testing/records/2026-11-15-reviewed-archive-transfer.md)；
+下方历史原生验收不覆盖归档流程。Windows 暂停用解包，打包上传保留。
+见[归档指南](ARCHIVE_TRANSFERS.md)与 [HANDOFF](../HANDOFF.md)。
+
+The transfer settings include reviewed ZIP/tar.gz packing and extraction.
+Sources, every member and the new destination require explicit review; changing
+drafts, selection or format invalidates approval. The client implementation is
+integrated; the batch test record tracks engineering and independent review.
+Historical native receipts do not approve the new archive flow. Windows
+extraction remains disabled while packed uploads are retained.
+
 ## 当前文件布局 — 2026-11-05
 
 文件区默认优先展示本地与远程文件列表。正常浏览时，路径独占一行；

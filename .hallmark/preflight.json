@@ -1,36 +1,124 @@
 {
   "version": "2.0.0",
-  "date": "2026-11-06",
+  "date": "2026-11-07",
   "scope": "app",
   "framework": "native GPUI Kit",
   "genre": "modern-minimal",
   "audience": "developers and operators managing remote SSH hosts",
   "tone": "utilitarian",
   "theme": "Frost, Graphite, Lavender through the existing registry",
-  "job": "edit remote UTF-8 text with exact format-preserving save reviews and inspect explicitly reviewed bounded remote Linux routes",
+  "job": "manage real remote SSH workspaces through pane layouts, exact command review, file operations and AI-assisted diagnostics",
   "sources": [
-    "crates/keelshell-app/src/files.rs",
-    "crates/keelshell-app/src/monitor_protocol.rs",
+    "crates/keelshell-app/src/design.rs",
+    "crates/keelshell-app/src/workspace/pane_view.rs",
     "docs/design/HALLMARK_NATIVE.md",
-    "docs/product/REMOTE_TEXT_FORMAT.md"
+    "docs/adr/0116-pane-connection-identity-bar.md",
+    "docs/testing/records/2026-11-07-pane-connection-identity-bar.md"
   ],
   "preserve": [
     "Frost/Graphite/Lavender registry and semantic tokens",
     "current pane/tab/connection review authority",
-    "complete original/candidate content review and fixed confirm/cancel",
+    "command, file, AI and transport ownership boundaries",
     "background transport work and unknown-result isolation"
   ],
   "introduce": [
-    "one-BOM body/format separation and original uniform LF/CRLF insertion policy",
-    "explicit traceroute protocol/family/limits and complete command review",
-    "unknown stars and distinct hop-limit/unreachable/tool-permission outcomes"
+    "pane identity headers with real SSH endpoint, protocol and lifecycle text",
+    "theme-owned chrome and typography tokens with stable split-pane geometry",
+    "explicit macOS native evidence for split, merge, disconnect and recovery"
   ],
-  "base_sha": "fa7c05914e0eefc0f24ab32f8af690bdc50a63ed",
-  "source_status": "editor-r3 and traceroute-r3 source approved; combined543 inputs/21 paths; full-gate-r3 actual0/reaped,2355 ordinary/23ignored,14rustdoc,Python131/1skip;42 new and204 baseline names passed; combined-r3/r4 scoped source/gate/package approvals",
-  "native_status": "PARTIAL_NATIVE_ACCEPTANCE_FULL_NATIVE_HOLD;non-author native-r1 approves limited macOS BOM/CRLF cancel+confirmed save and SSH UI UDPv4/v6 one-hop observations;NR1-P2-01 inline editor footer actions remain partly clipped;merge-adopt/save,late-save,consecutive-zero-newline NOT_RUN",
-  "finish_review": "APPROVE_LIMITED_543_INPUT_BATCH_DELIVERY_WITH_OPEN_P2_AND_EXPLICIT_NATIVE_HOLDS;full native finish remains HOLD;previous scoped approvals retain their original source/package boundaries",
-  "evidence": "docs/testing/records/2026-11-06-editor-traceroute-native.md",
+  "base_sha": "b2f875458e42cf374cb3d388d808e986a415c2cd",
+  "source_status": "exact pane identity source plus live IPv6 endpoint formatting fix; full local gate exited0 with Python131/1skip, app1079/2ignored, core197, session434/16ignored, strict Clippy and formatting passed",
+  "native_status": "CURRENT_PACKAGE_R5_STRUCTURE_AND_THEME_BILINGUAL_SMOKE; detailed SSH split/merge/close/disconnect/recovery observations remain bound to historical package-r3/source2589d3b; 900x580, Windows/Linux, IME, VoiceOver and full keyboard matrix remain open",
+  "artifact_source_commit": "b2f875458e42cf374cb3d388d808e986a415c2cd",
+  "artifact_package": "work/native-cua-20261107/package-r5",
+  "historical_native_artifact": "work/native-cua-20261107/package-r3",
+  "finish_review": "CURRENT_SOURCE_PACKAGE_BOUND_WITH_SCOPED_NATIVE_HISTORY; exact-tip independent review unavailable after two bounded attempts; provisional APPROVE_WITH_HOLDS only",
+  "evidence": "docs/testing/records/2026-11-07-pane-connection-identity-bar.md",
   "baseline_evidence": "docs/testing/records/2026-11-06-resource-knowledge-native.md",
   "baseline_native_scope": "native-r4 approves scoped macOS resource/batch evidence for14cb801e with same-run parent read-only export; known capture-tool P2/failed-inventory-summary P3 remain open in that immutable attempt",
-  "web_render": "not_applicable to native Rust/GPUI; actual GPUI and native checks recorded separately"
+  "web_render": "not_applicable to native Rust/GPUI; actual GPUI and native checks recorded separately",
+  "archive_validation_20261115": {
+    "base_sha": "6e2b0a7ee3493ace52ba157049ab668ba464c4f0",
+    "scope": "existing native FilesPanel server-tool component",
+    "preserve": [
+      "three registered theme families",
+      "semantic state colors and shared Kit controls",
+      "background transport and exact approval identity"
+    ],
+    "introduce": [
+      "reviewed tool version observations",
+      "fixed in-memory stream checks with explicit untested rows"
+    ],
+    "source_evidence": [
+      "crates/keelshell-app/src/files/archive_inspection.rs",
+      "crates/keelshell-app/src/files/archive_validation.rs",
+      "docs/adr/0139-reviewed-archive-tool-validation.md"
+    ],
+    "status": "AUTHOR_GATE_PASS / NON_AUTHOR_SOURCE_APPROVED / NATIVE_DESKTOP_NOT_RUN",
+    "evidence": "docs/testing/records/2026-11-15-archive-tool-validation.md"
+  },
+  "legacy_editor_20261115": {
+    "base_sha": "2cfe0deb732db78f43a9b76d9e2c7e5c214a1f24",
+    "scope": "existing native FilesPanel next-read encoding component",
+    "preserve": [
+      "Frost/Graphite/Lavender registry",
+      "Palette and shared Kit controls",
+      "current document encoding and byte-bound approvals",
+      "fixed review actions and real file browsing"
+    ],
+    "introduce": [
+      "transient explicit read choices in a native Kit popover",
+      "separate opened-document encoding description",
+      "strict lossless failure feedback"
+    ],
+    "source_evidence": [
+      "crates/keelshell-app/src/files/editor_encoding.rs",
+      "crates/keelshell-app/src/files/navigation_view.rs",
+      "docs/adr/0140-explicit-legacy-editor-encodings.md"
+    ],
+    "status": "AUTHOR_GATE_PASS / UI_SOURCE_APPROVED / NATIVE_DESKTOP_NOT_RUN",
+    "evidence": "docs/testing/records/2026-11-15-legacy-editor-encodings.md"
+  },
+  "mcp_client_history_20261117": {
+    "base_sha": "f4562ad17efc918976738b241352e7a4f8af434e",
+    "scope": "existing native MCP settings and exact-proposal acknowledgement",
+    "sources": [
+      "crates/keelshell-app/src/workspace/mcp/client_view.rs:1",
+      "crates/keelshell-app/src/workspace/mcp/history.rs:1",
+      "crates/keelshell-app/src/workspace/mcp/history_view.rs:1",
+      "crates/keelshell-app/src/workspace/modal_scope.rs:27",
+      "docs/adr/0160-mcp-client-templates-and-unknown-history.md"
+    ],
+    "preserve": "registry, Palette, shared Kit controls, fixed grant actions, remote review and mutation quarantine boundaries",
+    "introduce": [
+      "explicit Codex and Claude configuration template clipboard actions",
+      "bulk history clearing limited to known terminal states",
+      "single-action unknown-outcome review with fixed confirm/cancel and retained original state"
+    ],
+    "web_render": "not_applicable to native Rust/GPUI; no browser artifact is used as native evidence",
+    "verification_record": "docs/testing/records/2026-11-17-mcp-client-history.md",
+    "native_status": "LOCKED / GUI_ACTIONS_0 / SCREENSHOTS_0"
+  },
+  "mcp_pinned_file_target_20261117": {
+    "base_sha": "f51b68c2251e1e27b354de48ba5af27c8d476682",
+    "scope": "existing native complete MCP file review",
+    "sources": [
+      "crates/keelshell-app/src/workspace/mcp/view.rs:47",
+      "crates/keelshell-app/src/workspace/tests/mcp_first_proposal.rs",
+      "docs/adr/0163-pinned-mcp-file-target.md"
+    ],
+    "preserve": [
+      "theme registry, Palette, chrome and typography tokens",
+      "exact immutable file proposal and current approval authority",
+      "independent full-content scrolling and fixed review actions"
+    ],
+    "introduce": [
+      "fixed compact connection identity, action state and canonical file path",
+      "complete escaped accessible identity and target tooltip",
+      "horizontal inspection of long paths without expanding the fixed header"
+    ],
+    "verification_record": "docs/testing/records/2026-11-17-mcp-pinned-file-target.md",
+    "web_render": "not_applicable to native Rust/GPUI",
+    "validation": "Source, headless geometry/behavior, final gate, normal package and native evidence are recorded separately in the verification record; old normal r1 screenshots do not sign this increment."
+  }
 }

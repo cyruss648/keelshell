@@ -25,6 +25,7 @@ impl RenderOnce for RetainedModalButton {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ModalKind {
+    WindowClose,
     KeyboardInteractive,
     HostApproval,
     Login,
@@ -36,6 +37,7 @@ pub(super) enum ModalKind {
     AiSettings,
     Mcp,
     McpFileReview,
+    McpUnknownReview,
     Workflow,
     Batch,
     Archive,
@@ -47,12 +49,16 @@ pub(super) enum ModalKind {
     Destination,
     Folder,
     Connection,
+    WindowSwitcher,
     Manager,
+    QuickConnect,
+    CommandPalette,
 }
 
 impl ModalKind {
     fn title(self, cx: &App) -> &'static str {
         match self {
+            Self::WindowClose => t(cx, "关闭窗口审核", "Review window close"),
             Self::KeyboardInteractive | Self::HostApproval | Self::Login => {
                 t(cx, "SSH 连接与认证", "SSH connection and authentication")
             }
@@ -66,6 +72,7 @@ impl ModalKind {
             Self::AiSettings => t(cx, "AI 配置", "AI configurations"),
             Self::Mcp => t(cx, "对外 MCP 授权与审阅", "External MCP grants and review"),
             Self::McpFileReview => t(cx, "远程文件修改审阅", "Remote file change review"),
+            Self::McpUnknownReview => t(cx, "核对未知远端结果", "Review unknown remote outcome"),
             Self::Workflow => t(cx, "依赖工作流", "Dependency workflow"),
             Self::Batch => t(cx, "批量任务", "Batch tasks"),
             Self::Archive => t(cx, "上次会话草稿", "Previous session drafts"),
@@ -76,7 +83,10 @@ impl ModalKind {
             Self::Destination => t(cx, "选择目标文件夹", "Choose destination folder"),
             Self::Folder => t(cx, "文件夹", "Folder"),
             Self::Connection => t(cx, "SSH 连接配置", "SSH connection profile"),
+            Self::WindowSwitcher => t(cx, "工作区窗口", "Workspace windows"),
             Self::Manager => t(cx, "连接管理器", "Connection manager"),
+            Self::QuickConnect => t(cx, "快速连接", "Quick connect"),
+            Self::CommandPalette => t(cx, "快速操作中心", "Command palette"),
         }
     }
 }
@@ -207,10 +217,20 @@ impl Workspace {
         self.modal_scope.generation
     }
 
+    #[cfg(test)]
+    pub(super) fn set_pane_input_generation_for_test(&mut self, generation: u64) {
+        self.modal_scope.generation = generation;
+    }
+
     fn surface_challenge(&self) -> Option<uuid::Uuid> {
         self.keyboard_interactive
             .as_ref()
             .map(|prompt| prompt.identity)
+            .or_else(|| {
+                (self.mcp.show)
+                    .then_some(self.mcp.unknown_reviewing)
+                    .flatten()
+            })
             .or_else(|| (self.mcp.show).then_some(self.mcp.reviewing).flatten())
     }
     pub(super) fn protect_surface_input(
@@ -249,6 +269,12 @@ impl Workspace {
         // draft rather than leave a security decision hidden behind that draft.
         [
             (
+                self.close_review.is_some()
+                    || self.closing.is_some()
+                    || self.cleanup_unknown.is_some(),
+                ModalKind::WindowClose,
+            ),
+            (
                 self.keyboard_interactive.is_some(),
                 ModalKind::KeyboardInteractive,
             ),
@@ -263,6 +289,10 @@ impl Workspace {
                 ModalKind::ConfigurationRecovery,
             ),
             (self.ai_settings.is_some(), ModalKind::AiSettings),
+            (
+                self.mcp.show && self.mcp.unknown_reviewing.is_some(),
+                ModalKind::McpUnknownReview,
+            ),
             (
                 self.mcp.show && self.mcp.reviewing.is_some(),
                 ModalKind::McpFileReview,
@@ -282,7 +312,10 @@ impl Workspace {
             (self.destination_prompt.is_some(), ModalKind::Destination),
             (self.folder_form.is_some(), ModalKind::Folder),
             (self.form.is_some(), ModalKind::Connection),
+            (self.show_window_switcher, ModalKind::WindowSwitcher),
             (self.show_connections, ModalKind::Manager),
+            (self.show_quick_connect, ModalKind::QuickConnect),
+            (self.show_command_palette, ModalKind::CommandPalette),
         ]
         .into_iter()
         .find_map(|(present, kind)| present.then_some(kind))
@@ -451,6 +484,7 @@ impl Workspace {
             return false;
         };
         match kind {
+            ModalKind::WindowClose => self.cancel_window_close(window, cx),
             ModalKind::KeyboardInteractive | ModalKind::HostApproval => {
                 self.cancel_connect_route(window, cx)
             }
@@ -458,6 +492,11 @@ impl Workspace {
             ModalKind::Appearance if !self.saving => self.show_appearance = false,
             ModalKind::Updates => {
                 self.update_panel = None;
+                self.app_windows.update(cx, |shared, _| {
+                    if shared.update_owner == Some(self.window_id) {
+                        shared.update_owner = None;
+                    }
+                });
             }
             ModalKind::ProfileSync => {
                 if let Some(panel) = self.profile_sync.clone() {
@@ -479,6 +518,7 @@ impl Workspace {
                 self.ai_settings_subscription = None;
             }
             ModalKind::McpFileReview => self.mcp.reviewing = None,
+            ModalKind::McpUnknownReview => self.mcp.unknown_reviewing = None,
             ModalKind::Mcp => self.mcp.show = false,
             ModalKind::Workflow => self.show_workflow = false,
             ModalKind::Batch => self.show_batch = false,
@@ -491,7 +531,10 @@ impl Workspace {
             ModalKind::Destination if !self.saving => self.close_destination(window, cx),
             ModalKind::Folder if !self.saving => self.close_folder_form(window, cx),
             ModalKind::Connection if !self.saving => self.form = None,
+            ModalKind::WindowSwitcher => self.close_window_switcher(window, cx),
             ModalKind::Manager => self.show_connections = false,
+            ModalKind::QuickConnect => self.show_quick_connect = false,
+            ModalKind::CommandPalette => self.close_command_palette(window, cx),
             _ => {}
         }
         self.focus_current_surface(window, cx);
@@ -506,6 +549,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match kind {
+            ModalKind::WindowClose => self.window_close_modal(cx),
             ModalKind::KeyboardInteractive | ModalKind::HostApproval | ModalKind::Login => {
                 self.authentication_modal(cx)
             }
@@ -527,6 +571,7 @@ impl Workspace {
             }
             ModalKind::Mcp => self.mcp_modal(cx),
             ModalKind::McpFileReview => self.mcp_file_review_modal(cx),
+            ModalKind::McpUnknownReview => self.mcp_unknown_review_modal(cx),
             ModalKind::Workflow => self.workflow_modal(cx),
             ModalKind::Batch => self.batch_modal(cx),
             ModalKind::Archive => self.archive_confirmation(cx),
@@ -537,7 +582,10 @@ impl Workspace {
             ModalKind::LibraryBatch => self.library_batch_modal(cx),
             ModalKind::Destination | ModalKind::Folder => self.library_modal(cx),
             ModalKind::Connection => self.connection_form(cx),
+            ModalKind::WindowSwitcher => self.workspace_window_switcher(window, cx),
             ModalKind::Manager => self.connection_manager(window.viewport_size().width, cx),
+            ModalKind::QuickConnect => self.quick_connect_surface(cx),
+            ModalKind::CommandPalette => self.command_palette_modal(cx),
         }
     }
 
@@ -553,7 +601,7 @@ impl Workspace {
             .absolute()
             .inset_0()
             .occlude()
-            .bg(rgba(0x17243a66))
+            .bg(rgba(visual.overlay))
             .flex()
             .items_center()
             .justify_center()
@@ -606,6 +654,7 @@ impl Workspace {
                 }
             }))
             .on_action(cx.listener(Self::open_connections))
+            .on_action(cx.listener(Self::open_command_palette))
             .on_action(cx.listener(Self::close_tab))
             .on_action(cx.listener(Self::toggle_assistant))
             .child(self.modal_chrome(kind, cx))

@@ -3,30 +3,46 @@
   "project": {
     "name": "KeelShell",
     "repository": "https://github.com/cyruss648/keelshell",
-    "branch": "main",
-    "revision": "3f9ec9581d086b301bd8cac56f06176e7a95e415",
-    "revision_short": "3f9ec95",
-    "updated_at": "2026-11-07T14:21:53+08:00",
+    "branch": "feature/window-lifecycle-close-reconnect-20261202",
+    "revision": "56661c2b38714ef59205632e4cf26ab5a76e58ca",
+    "revision_short": "56661c2",
+    "updated_at": "2026-12-03T00:19:54+08:00",
     "timezone": "Asia/Shanghai"
   },
   "session": {
     "state": "in_progress",
-    "headline": "进度看板已发布，本地会话状态桥正在运行",
-    "detail": "KeelShell Progress Console 已发布为私有 Sites 站点。页面优先读取本机 127.0.0.1:7357/status；不可用时回退到 GitHub main 的 docs/PROJECT_STATUS.json。",
+    "headline": "当前完整门禁与独立复核完成，等待远端推送与 main 收口",
+    "detail": "当前工作树继续开发 KeelShell 的原生 GPUI Kit 功能。AI 审核命令片段保存、一次性审核绑定、保存回调上下文校验、会话标签生命周期投影、TransportGate 和审核绑定回收专项已通过。修复后的完整 scripts/check.py 已返回 0，workspace 为 3505 passed / 0 failed / 68 ignored，应用为 1428 passed / 0 failed / 2 ignored，Python 工具测试为 529 passed / 3 skipped。独立复核 P0–P3 均为 0。源码已提交为 56661c2。",
     "started_at": "2026-11-07T14:05:09+08:00",
     "owner": "Codex local session",
-    "next": "后续开发、修复、测试和验收阶段更新本文件；站点会在 30 秒内刷新状态。"
+    "next": "推送当前分支并读回 local、tracking 和 remote SHA，随后完成 main 整合与资源清理。"
   },
   "summary": {
-    "headline": "产品目标仍在进行中；当前基线已完成一批功能交付和限定原生收口",
+    "headline": "产品目标仍在进行中，当前批次已完成完整门禁与独立复核",
     "facts": [
-      "main 当前提交为 3f9ec9581d086b301bd8cac56f06176e7a95e415，包含远程文本格式与审核式 traceroute 变更。",
-      "r3 完整门禁、macOS 打包和静态检查已通过；原生验证仍有编辑器底部动作可达性和完整多平台验收边界。",
-      "独立工作窗口正在隔离工作树中开发，尚无实现或验收结论。",
-      "Windows/Linux 真实桌面、外部 AI 供应商账户、签名安装、多窗口和若干运行态恢复矩阵仍开放。"
+      "当前源码提交基线为 56661c2b38714ef59205632e4cf26ab5a76e58ca，状态文档将随本次交接回写一并提交。",
+      "本机实际使用 Rust/Cargo 1.100.1，workspace 集中声明最低 Rust 版本 1.100，仓库不固定精确 Rust 工具链，直接 registry 依赖继续集中在 workspace.dependencies 并使用 x.y 声明。",
+      "当前续接专项为命令审核目标 1 项、片段编辑器 11 项、AI 片段保存 10 项、审核绑定 3 项、session tabs 9 项、tooltip i18n 5 项、生命周期回归 4 项、审核绑定回收 1 项、SSH bridge 15 项、ZModem 关闭控制 1 项和 worker 启动错误显示 1 项通过。",
+      "当前 TransportGate、审核绑定回收和 workspace Rust 最低版本声明源码的完整 scripts/check.py 已返回 0，workspace 为 3505 passed / 0 failed / 68 ignored，应用为 1428 passed / 0 failed / 2 ignored，Python 工具测试为 529 passed / 3 skipped，独立复核 P0–P3 均为 0。三平台真实桌面、真实 SSH/Podman 长流程和发行验收仍开放。"
     ]
   },
   "workstreams": [
+    {
+      "id": "ai-reviewed-snippet",
+      "title": "AI 审核命令保存为片段",
+      "priority": "P1",
+      "status": "in_progress",
+      "stage": "完整门禁与独立复核完成，提交待完成",
+      "summary": "shell 建议和诊断步骤统一通过 SaveSuggestion 进入一次性审核绑定，Workspace 在打开和最终保存时都绑定并校验 session、target、审核时间、response revision、editor identity、modal generation 和 configuration epoch。",
+      "acceptance": "当前 headless GPUI 专项和完整门禁通过，独立非作者复核 P0–P3 均为 0。",
+      "evidence": [
+        "docs/adr/0128-ai-reviewed-snippet-draft.md",
+        "docs/testing/records/2026-12-02-ai-snippet-workspace-dependency-integration.md",
+        "docs/adr/0165-transport-close-gate-and-review-binding-bounds.md",
+        "docs/testing/records/2026-12-03-transport-close-gate-and-review-binding.md"
+      ],
+      "next": "提交并推送当前改动，真实供应商和三平台原生编辑器仍按后续验收范围推进。"
+    },
     {
       "id": "remote-text-format",
       "title": "远程文本格式",
@@ -101,9 +117,9 @@
   "validation": {
     "overall": "partial",
     "gate": {
-      "name": "full-gate-r3",
+      "name": "current-worktree-full-gate",
       "status": "passed",
-      "details": "2355 ordinary / 23 ignored，14 rustdoc，Python 131 run = 130 passed + 1 skipped；42 新增与基线 204 个具体名通过。"
+      "details": "当前 TransportGate、审核绑定回收和 workspace Rust 最低版本声明源码的完整 scripts/check.py 已返回 0。workspace 为 3505 passed / 0 failed / 68 ignored，其中 keelshell-app 为 1428 passed / 0 failed / 2 ignored，Python 工具测试为 529 passed / 3 skipped，格式、严格 Clippy、依赖策略和三个 controller 阶段均通过。独立复核 P0–P3 均为 0。"
     },
     "native": {
       "status": "limited",
@@ -111,27 +127,15 @@
     },
     "release": {
       "status": "open",
-      "details": "当前交接要求将 543 输入提交并启动新 SHA 对应的 current-ci 观察器；新的 run/exec/deadline 尚未绑定。"
+      "details": "当前分支已完成源码门禁、独立复核并提交为 56661c2，待远端推送、main 整合与资源清理。三平台原生桌面、签名安装和发行验收继续开放。"
     }
   },
   "blockers": [
     {
       "severity": "P1",
-      "title": "inline 编辑器底部动作可达性",
-      "status": "open",
-      "detail": "合并与保存相关原生场景保持 NOT_RUN，不能用源码或夹具观察替代。"
-    },
-    {
-      "severity": "P1",
       "title": "多平台真实桌面验收",
       "status": "open",
       "detail": "Windows/Linux 真实桌面、完整几何/IME/辅助技术和签名安装仍未关闭。"
-    },
-    {
-      "severity": "P2",
-      "title": "新的 CI 观察器尚未绑定",
-      "status": "pending",
-      "detail": "需要基于新 main SHA 启动一次新的 current-ci 观察器，旧 fa7 run 不代表本批结果。"
     }
   ],
   "maintenance_contract": {
@@ -149,34 +153,28 @@
   },
   "recent_commits": [
     {
-      "sha": "3f9ec9581d086b301bd8cac56f06176e7a95e415",
-      "short_sha": "3f9ec95",
-      "date": "2026-11-06T13:41:15+08:00",
-      "title": "feat: preserve remote text formats and add reviewed traceroute"
+      "sha": "56661c2b38714ef59205632e4cf26ab5a76e58ca",
+      "short_sha": "56661c2",
+      "date": "2026-12-03T11:24:03+08:00",
+      "title": "fix: close transport lifecycle races and declare Rust MSRV"
     },
     {
-      "sha": "fa7c05914e0eefc0f24ab32f8af690bdc50a63ed",
-      "short_sha": "fa7c059",
-      "date": "2026-11-06T10:59:28+08:00",
-      "title": "feat: add per-function monitoring and reviewed knowledge categories"
+      "sha": "4499c1626aafc3816d4dd285144b5ef5d841b2d8",
+      "short_sha": "4499c16",
+      "date": "2026-12-02T18:04:17+08:00",
+      "title": "feat: harden reviewed AI snippet persistence"
     },
     {
-      "sha": "850b77b77b576f3bd2527883ffef9d97a666afd0",
-      "short_sha": "850b77b",
-      "date": "2026-11-06T07:29:43+08:00",
-      "title": "feat: add resource history and reviewed knowledge batch deletion"
+      "sha": "801301116089f1c42dfb754d00462ce52802bf85",
+      "short_sha": "8013011",
+      "date": "2026-12-02T15:53:04+08:00",
+      "title": "docs: add auditable project status source"
     },
     {
-      "sha": "5b7772ca45b0562af6b623792322087842758654",
-      "short_sha": "5b7772c",
-      "date": "2026-11-06T02:51:19+08:00",
-      "title": "feat: add reviewed ICMP diagnostics and pane consent isolation"
-    },
-    {
-      "sha": "56d5440e4fa260f53ee6ea404fee9223f41d2188",
-      "short_sha": "56d5440",
-      "date": "2026-11-06T00:18:55+08:00",
-      "title": "feat: restore saved SSH workspace panes on startup"
+      "sha": "a55bf199e5440b5426e5bd5d634f29a83465a161",
+      "short_sha": "a55bf19",
+      "date": "2026-12-02T15:52:50+08:00",
+      "title": "fix(app): project session lifecycle state before polling"
     }
   ]
 }

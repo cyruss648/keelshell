@@ -13,6 +13,9 @@ use gpui_kit::{Context, Window};
 use keelshell_session::{ConnectionState, SshSession};
 use std::{cell::RefCell, rc::Rc, sync::atomic::Ordering};
 
+#[path = "workspace_reload_tests.rs"]
+mod reload_regressions;
+
 struct TunnelTab {
     panel: Entity<TunnelsPanel>,
     _output: mpsc::SyncSender<keelshell_session::SessionEvent>,
@@ -200,9 +203,9 @@ async fn reload_updates_existing_and_new_panels(
             .record_knowledge_entry(entry.clone())
             .expect("seed entry");
         let saved = fixture.store.save(&state).expect("persist fixture");
+        adopt_fixture_state(&fixture, saved.clone(), cx);
         cx.update_window(fixture.window, |_, window, cx| {
             fixture.workspace.update(cx, |workspace, cx| {
-                workspace.state = saved;
                 workspace.refresh_knowledge_library(cx);
                 workspace.refresh_tunnel_panels(cx);
             });
@@ -394,6 +397,10 @@ async fn closing_tab_guards_deletion_until_remote_cleanup_ack_and_releases_owner
     drop(closing);
     cx.wait_for(fixture.window, Duration::from_secs(5), |_, _| {
         cleanup.requested.load(Ordering::Acquire)
+    })
+    .await;
+    cx.wait_for(fixture.window, Duration::from_secs(5), |_, cx| {
+        !fixture.workspace.read(cx).saving
     })
     .await;
     let before = std::fs::read(fixture.store.path()).expect("pre-delete bytes");
@@ -669,6 +676,12 @@ async fn authoritative_removal_of_rule_metadata_keeps_live_rows_stoppable(cx: &m
             !fixture.ssh.session.is_closed(),
             "shared SSH session is retained"
         );
+        window.scroll(
+            "tunnel-management-scroll",
+            gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-500.))),
+            cx,
+        );
+        window.render_frame(cx);
         click(window, ("stop-tunnel", 1_usize), cx);
         click(window, "confirm-tunnel-rule-stop", cx);
     })
@@ -756,13 +769,17 @@ async fn configuration_recovery_clears_uncertainty_before_a_new_tunnel_panel(
     })
     .expect("accepted recovery clears uncertainty without replaying runtime owners");
 
+    // Closing the last production tab closes its authenticated connection.
+    // Reconnect through a fresh isolated SSH fixture before exercising a rule
+    // on the recovered configuration.
+    let reconnected = SshFixture::new();
     let new_tab = cx
         .update_window(fixture.window, |_, window, cx| {
             fixture.workspace.update(cx, |workspace, cx| {
                 assert!(workspace.configuration_recovery.is_none());
                 add_tab_with_session(
                     workspace,
-                    fixture.ssh.session.clone(),
+                    reconnected.session.clone(),
                     fixture.ssh.connection_id,
                     window,
                     cx,
@@ -797,7 +814,7 @@ async fn configuration_recovery_clears_uncertainty_before_a_new_tunnel_panel(
             .tunnel_rules,
         fixture.ssh.state.tunnel_rules
     );
-    assert!(!fixture.ssh.session.is_closed());
+    assert!(!reconnected.session.is_closed());
 }
 
 async fn wait_for_recovery(fixture: &Fixture, cx: &mut TestAppContext) {

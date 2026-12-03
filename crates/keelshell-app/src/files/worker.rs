@@ -110,7 +110,7 @@ async fn queued_transfer(
     let direction = spec.direction;
     let queue = sftp.transfer_queue();
     let mut transfer = queue.enqueue(spec).await.map_err(FileFailure::from)?;
-    observe_transfer(&mut transfer, direction, None, stop, pause, progress).await
+    observe_transfer(&mut transfer, direction, None, stop, pause, progress, None).await
 }
 
 pub(super) async fn observe_transfer(
@@ -120,7 +120,11 @@ pub(super) async fn observe_transfer(
     stop: Arc<AtomicBool>,
     mut pause: tokio::sync::watch::Receiver<bool>,
     progress: &mpsc::SyncSender<WorkerMessage>,
+    recovery: Option<&mut TransferRecoveryWriter>,
 ) -> Result<Outcome, FileFailure> {
+    let mut recovery = recovery;
+    let mut last_bytes = existing.map_or(0, |(bytes, _)| bytes);
+    let mut last_total = None;
     #[cfg(test)]
     let pause_handoff = super::test_server::pause_handoff_fixture::before_forward(&pause).await;
     if *pause.borrow_and_update() {
@@ -135,14 +139,34 @@ pub(super) async fn observe_transfer(
             biased;
             _ = cancellation(&stop) => {
                 transfer.cancel();
-                return tokio::time::timeout(Duration::from_secs(6), finish_cancelled_transfer(transfer,progress))
-                    .await.unwrap_or(Err(FileFailure::CancellationUnconfirmed));
+                let (result, bytes, total) = tokio::time::timeout(
+                    Duration::from_secs(6),
+                    finish_cancelled_transfer(transfer, progress),
+                )
+                .await
+                .unwrap_or((
+                    Err(FileFailure::CancellationUnconfirmed),
+                    last_bytes,
+                    last_total,
+                ));
+                recovery_finish(&mut recovery, &result, bytes, total);
+                return result;
             }
             changed = pause.changed() => {
                 if changed.is_err() {
                     transfer.cancel();
-                    return tokio::time::timeout(Duration::from_secs(6), finish_cancelled_transfer(transfer, progress))
-                        .await.unwrap_or(Err(FileFailure::CancellationUnconfirmed));
+                    let (result, bytes, total) = tokio::time::timeout(
+                        Duration::from_secs(6),
+                        finish_cancelled_transfer(transfer, progress),
+                    )
+                    .await
+                    .unwrap_or((
+                        Err(FileFailure::CancellationUnconfirmed),
+                        last_bytes,
+                        last_total,
+                    ));
+                    recovery_finish(&mut recovery, &result, bytes, total);
+                    return result;
                 }
                 #[cfg(test)]
                 let pause_handoff = super::test_server::pause_handoff_fixture::before_forward(&pause).await;
@@ -158,83 +182,166 @@ pub(super) async fn observe_transfer(
                 match event {
                     Some(TransferEvent::Queued { .. }) => { let _ = progress.send(WorkerMessage::Transfer(TransferUpdate::Queued)); }
                     Some(TransferEvent::Started { total, .. }) => {
+                        last_total = total;
+                        recovery_checkpoint(&mut recovery, last_bytes, total, progress);
                         let _ = progress.send(WorkerMessage::Transfer(TransferUpdate::Started(total)));
                         if existing.is_none() { send_worker_progress(progress, transfer_progress_message(direction, 0, total)); }
                     }
                     Some(TransferEvent::Progress { transferred, total, .. }) => {
+                        last_bytes = transferred;
+                        last_total = total;
+                        recovery_checkpoint(&mut recovery, transferred, total, progress);
                         let _ = progress.try_send(WorkerMessage::Transfer(TransferUpdate::Progress(transferred,total)));
                         send_worker_progress(progress, existing.map_or_else(|| transfer_progress_message(direction,transferred,total), |(existing,directory)| resume_progress_message(transferred,total,existing,directory)));
                     }
                     Some(TransferEvent::Paused { transferred, total, .. }) => {
+                        last_bytes = transferred;
+                        last_total = total;
+                        recovery_checkpoint(&mut recovery, transferred, total, progress);
                         let _ = progress.send(WorkerMessage::Transfer(TransferUpdate::Paused(transferred,total)));
                     }
                     Some(TransferEvent::Resumed { transferred, total, .. }) => {
+                        last_bytes = transferred;
+                        last_total = total;
+                        recovery_checkpoint(&mut recovery, transferred, total, progress);
                         let _ = progress.send(WorkerMessage::Transfer(TransferUpdate::Resumed(transferred,total)));
                     }
                     Some(TransferEvent::Completed { bytes, .. }) => {
+                        recovery_checkpoint(&mut recovery, bytes, last_total, progress);
                         let _ = progress.send(WorkerMessage::Transfer(TransferUpdate::Finished(bytes)));
-                        if let Some((existing,directory)) = existing {
-                            if directory { return Ok(Outcome::Done(Message::new(format!("目录续传完成：{bytes} 字节（含原有部分）；请刷新列表"),format!("Folder continuation complete: {bytes} bytes including existing content; refresh to reload")))); }
-                            return Ok(Outcome::Done(Message::new(
-                                format!("续传完成：目标 {bytes} 字节，本次新增 {} 字节；请刷新列表",bytes.saturating_sub(existing)),
-                                format!("Continuation complete: {bytes} destination bytes, {} new bytes; refresh to reload",bytes.saturating_sub(existing)),
-                            )));
-                        }
-                        let (zh, en) = match direction {
-                            TransferDirection::Upload => (
-                                format!("已通过传输队列上传 {bytes} 字节，请刷新列表"),
-                                format!("Uploaded {bytes} bytes through the transfer queue; refresh to reload"),
-                            ),
-                            TransferDirection::Download => (
-                                format!("已通过传输队列下载 {bytes} 字节"),
-                                format!("Downloaded {bytes} bytes through the transfer queue"),
-                            ),
+                        let result = if let Some((existing,directory)) = existing {
+                            if directory {
+                                Ok(Outcome::Done(Message::new(format!("目录续传完成：{bytes} 字节（含原有部分）；请刷新列表"),format!("Folder continuation complete: {bytes} bytes including existing content; refresh to reload"))))
+                            } else {
+                                Ok(Outcome::Done(Message::new(
+                                    format!("续传完成：目标 {bytes} 字节，本次新增 {} 字节；请刷新列表",bytes.saturating_sub(existing)),
+                                    format!("Continuation complete: {bytes} destination bytes, {} new bytes; refresh to reload",bytes.saturating_sub(existing)),
+                                )))
+                            }
+                        } else {
+                            let (zh, en) = match direction {
+                                TransferDirection::Upload => (
+                                    format!("已通过传输队列上传 {bytes} 字节，请刷新列表"),
+                                    format!("Uploaded {bytes} bytes through the transfer queue; refresh to reload"),
+                                ),
+                                TransferDirection::Download => (
+                                    format!("已通过传输队列下载 {bytes} 字节"),
+                                    format!("Downloaded {bytes} bytes through the transfer queue"),
+                                ),
+                            };
+                            Ok(Outcome::Done(Message::new(zh, en)))
                         };
-                        return Ok(Outcome::Done(Message::new(zh, en)));
+                        recovery_finish(&mut recovery, &result, bytes, last_total);
+                        return result;
                     }
                     Some(TransferEvent::Cancelled { bytes, .. }) => {
+                        recovery_checkpoint(&mut recovery, bytes, last_total, progress);
                         let _ = progress.send(WorkerMessage::Transfer(TransferUpdate::Finished(bytes)));
-                        return Err(FileFailure::Cancelled);
+                        let result = Err(FileFailure::Cancelled);
+                        recovery_finish(&mut recovery, &result, bytes, last_total);
+                        return result;
                     }
-                    Some(TransferEvent::Uncertain { bytes, error, .. }) => { let _ = progress.send(WorkerMessage::Transfer(TransferUpdate::Finished(bytes))); return Err(FileFailure::OutcomeUncertain(error)); }
-                    Some(TransferEvent::Failed { error, .. }) => return Err(FileFailure::Transport(error)),
-                    None => return Err(FileFailure::WorkerStopped),
+                    Some(TransferEvent::Uncertain { bytes, error, .. }) => {
+                        recovery_checkpoint(&mut recovery, bytes, last_total, progress);
+                        let _ = progress.send(WorkerMessage::Transfer(TransferUpdate::Finished(bytes)));
+                        let result = Err(FileFailure::OutcomeUncertain(error));
+                        recovery_finish(&mut recovery, &result, bytes, last_total);
+                        return result;
+                    }
+                    Some(TransferEvent::Failed { error, .. }) => {
+                        let result = Err(FileFailure::Transport(error));
+                        recovery_finish(&mut recovery, &result, last_bytes, last_total);
+                        return result;
+                    }
+                    None => {
+                        let result = Err(FileFailure::WorkerStopped);
+                        recovery_finish(&mut recovery, &result, last_bytes, last_total);
+                        return result;
+                    }
                 }
             }
         }
     }
 }
 
+fn recovery_checkpoint(
+    recovery: &mut Option<&mut TransferRecoveryWriter>,
+    bytes: u64,
+    total: Option<u64>,
+    progress: &mpsc::SyncSender<WorkerMessage>,
+) {
+    if let Some(writer) = recovery.as_deref_mut() {
+        writer.checkpoint(bytes, total);
+        if let Some(error) = writer.take_error() {
+            send_worker_progress(
+                progress,
+                Message::new(
+                    format!("传输恢复记录暂时无法保存：{error}"),
+                    format!("Transfer recovery metadata could not be saved: {error}"),
+                ),
+            );
+        }
+    }
+}
+
+fn recovery_finish(
+    recovery: &mut Option<&mut TransferRecoveryWriter>,
+    result: &Result<Outcome, FileFailure>,
+    bytes: u64,
+    total: Option<u64>,
+) {
+    if let Some(writer) = recovery.as_deref_mut() {
+        writer.finish(result, bytes, total);
+    }
+}
+
 async fn finish_cancelled_transfer(
     transfer: &mut keelshell_session::sftp::TransferHandle,
     progress: &mpsc::SyncSender<WorkerMessage>,
-) -> Result<Outcome, FileFailure> {
+) -> (Result<Outcome, FileFailure>, u64, Option<u64>) {
+    let mut last_bytes = 0;
+    let mut last_total = None;
     while let Some(event) = transfer.recv().await {
         match event {
             TransferEvent::Completed { bytes, .. } => {
                 let _ = progress.send(WorkerMessage::Transfer(TransferUpdate::Finished(bytes)));
-                return Ok(Outcome::Done(Message::new(
-                    format!("传输在取消请求前已完成 {bytes} 字节"),
-                    format!("Transfer completed {bytes} bytes before cancellation took effect"),
-                )));
+                return (
+                    Ok(Outcome::Done(Message::new(
+                        format!("传输在取消请求前已完成 {bytes} 字节"),
+                        format!("Transfer completed {bytes} bytes before cancellation took effect"),
+                    ))),
+                    bytes,
+                    last_total,
+                );
             }
             TransferEvent::Cancelled { bytes, .. } => {
                 let _ = progress.send(WorkerMessage::Transfer(TransferUpdate::Finished(bytes)));
-                return Err(FileFailure::Cancelled);
+                return (Err(FileFailure::Cancelled), bytes, last_total);
             }
             TransferEvent::Uncertain { bytes, error, .. } => {
                 let _ = progress.send(WorkerMessage::Transfer(TransferUpdate::Finished(bytes)));
-                return Err(FileFailure::OutcomeUncertain(error));
+                return (Err(FileFailure::OutcomeUncertain(error)), bytes, last_total);
             }
-            TransferEvent::Failed { error, .. } => return Err(FileFailure::Transport(error)),
-            TransferEvent::Queued { .. }
-            | TransferEvent::Started { .. }
-            | TransferEvent::Progress { .. }
-            | TransferEvent::Paused { .. }
-            | TransferEvent::Resumed { .. } => {}
+            TransferEvent::Failed { error, .. } => {
+                return (Err(FileFailure::Transport(error)), last_bytes, last_total);
+            }
+            TransferEvent::Queued { .. } => {}
+            TransferEvent::Started { total, .. } => last_total = total,
+            TransferEvent::Progress {
+                transferred, total, ..
+            }
+            | TransferEvent::Paused {
+                transferred, total, ..
+            }
+            | TransferEvent::Resumed {
+                transferred, total, ..
+            } => {
+                last_bytes = transferred;
+                last_total = total;
+            }
         }
     }
-    Err(FileFailure::WorkerStopped)
+    (Err(FileFailure::WorkerStopped), last_bytes, last_total)
 }
 
 pub(super) async fn operate(
@@ -243,6 +350,7 @@ pub(super) async fn operate(
     stop: Arc<AtomicBool>,
     pause: tokio::sync::watch::Receiver<bool>,
     progress: &mpsc::SyncSender<WorkerMessage>,
+    recovery_context: Option<(Arc<TransferRecoveryStore>, TransferRecoveryClaim)>,
 ) -> Result<Outcome, FileFailure> {
     let journal = if let Operation::ApplyDirectorySync(_, journal) = &operation {
         Some(journal.clone())
@@ -256,6 +364,7 @@ pub(super) async fn operate(
         pause,
         progress,
         journal.as_ref(),
+        recovery_context,
     )
     .await;
     if let Some(journal) = journal
@@ -276,7 +385,35 @@ async fn operate_inner(
     pause: tokio::sync::watch::Receiver<bool>,
     progress: &mpsc::SyncSender<WorkerMessage>,
     journal: Option<&super::sync::journal::SharedJournal>,
+    recovery_context: Option<(Arc<TransferRecoveryStore>, TransferRecoveryClaim)>,
 ) -> Result<Outcome, FileFailure> {
+    let server_archive_matches = match &operation {
+        Operation::PlanServerArchive(request) => request.matches_session(&session),
+        Operation::PackServerArchive(plan) => plan.matches_session(&session),
+        _ => true,
+    };
+    if !server_archive_matches {
+        return Err(FileFailure::CancelledBeforeStart);
+    }
+    if let Operation::InspectArchiveTools(probe) = &operation {
+        if !probe.matches_session(&session) {
+            return Err(FileFailure::CancelledBeforeStart);
+        }
+        let report = if probe.validates_tools() {
+            archive_inspection::Reply::Validation(tokio::select! {
+                biased;
+                _ = cancellation(&stop) => return Err(FileFailure::CancelledBeforeStart),
+                result = session.validate_archive_tools(&stop) => result?,
+            })
+        } else {
+            archive_inspection::Reply::Paths(tokio::select! {
+                biased;
+                _ = cancellation(&stop) => return Err(FileFailure::CancelledBeforeStart),
+                result = session.inspect_archive_tools(&stop) => result?,
+            })
+        };
+        return Ok(Outcome::ArchiveTools(probe.clone(), report));
+    }
     let sftp = tokio::select! {
         biased;
         _ = cancellation(&stop) => return Err(FileFailure::CancelledBeforeStart),
@@ -290,6 +427,10 @@ async fn operate_inner(
             | Operation::TransferFile(..)
             | Operation::ResumeFile(..)
             | Operation::ResumeDirectory(..)
+            | Operation::ResumePersistedFile(..)
+            | Operation::ResumePersistedDirectory(..)
+            | Operation::TransferArchive(_)
+            | Operation::PackServerArchive(_)
     );
     let action = async {
         match operation {
@@ -325,13 +466,22 @@ async fn operate_inner(
             }
             Operation::Read(entry) => {
                 let snapshot = sftp.read_regular_snapshot(&entry.path, 1024 * 1024).await?;
-                let document = Utf8TextDocument::decode(&snapshot.content)
-                    .map_err(FileFailure::TextDocument)?;
+                let document = editor_encoding::decode_read(&snapshot.content, None)?;
                 Ok(Outcome::Read(snapshot, document))
             }
-            Operation::ReadMerge { path, base, draft } => {
+            Operation::ReadEncoded(entry, encoding) => {
+                let snapshot = sftp.read_regular_snapshot(&entry.path, 1024 * 1024).await?;
+                let document = editor_encoding::decode_read(&snapshot.content, Some(encoding))?;
+                Ok(Outcome::Read(snapshot, document))
+            }
+            Operation::ReadMerge {
+                path,
+                base,
+                format,
+                draft,
+            } => {
                 let snapshot = sftp.read_regular_snapshot(&path, 1024 * 1024).await?;
-                merge_outcome(snapshot, base, draft)
+                merge_outcome(snapshot, base, format, draft)
             }
             Operation::ApplyPatchToDraft { path, draft, patch } => {
                 let result = keelshell_core::apply_text_patch(&path, &draft, &patch)
@@ -399,7 +549,49 @@ async fn operate_inner(
             Operation::PlanBatch(request) => Ok(Outcome::PlannedBatch(Box::new(
                 batch::prepare(&sftp, request, &stop).await?,
             ))),
+            Operation::PlanArchive(request) => Ok(Outcome::PlannedArchive(Box::new(
+                archive::prepare(&sftp, request, &stop).await?,
+            ))),
+            Operation::PlanServerArchive(request) => Ok(Outcome::PlannedServerArchive(Box::new(
+                server_archive::prepare(&sftp, request, &stop).await?,
+            ))),
+            Operation::PackServerArchive(plan) => {
+                let receipt = sftp.execute_server_archive(plan.transfer, &stop).await?;
+                Ok(Outcome::Done(Message::new(
+                    format!(
+                        "服务器归档已生成并完整核验：{} 项，归档 {} 字节，源文件 {} 字节。\n{}\n请刷新列表，再选择下载或解包。",
+                        receipt.member_count,
+                        receipt.archive_bytes,
+                        receipt.expanded_bytes,
+                        receipt.remote
+                    ),
+                    format!(
+                        "Server archive created and fully verified: {} members, {} archive bytes, {} source bytes.\n{}\nRefresh the list, then choose download or extraction.",
+                        receipt.member_count,
+                        receipt.archive_bytes,
+                        receipt.expanded_bytes,
+                        receipt.remote
+                    ),
+                )))
+            }
+            Operation::TransferArchive(plan) => {
+                let receipt = sftp
+                    .execute_archive_transfer(plan.transfer, &|| !stop.load(Ordering::Acquire))
+                    .await?;
+                Ok(Outcome::Done(Message::new(
+                    format!(
+                        "归档传输完成：{} 项，归档 {} 字节，展开 {} 字节。请刷新目标列表。",
+                        receipt.member_count, receipt.archive_bytes, receipt.expanded_bytes
+                    ),
+                    format!(
+                        "Archive transfer completed: {} members, {} archive bytes, {} expanded bytes. Refresh the destination list.",
+                        receipt.member_count, receipt.archive_bytes, receipt.expanded_bytes
+                    ),
+                )))
+            }
             Operation::TransferBatch(_) => Err(FileFailure::WorkerStopped),
+            Operation::InspectArchiveTools(_) => Err(FileFailure::WorkerStopped),
+            Operation::DiscardPersistedRecoveryBatch(_) => Err(FileFailure::WorkerStopped),
             Operation::TransferFile(plan) => {
                 let direction = plan.direction();
                 let queue = sftp.clone().transfer_queue();
@@ -411,6 +603,7 @@ async fn operate_inner(
                     stop.clone(),
                     pause,
                     progress,
+                    None,
                 )
                 .await
             }
@@ -465,6 +658,74 @@ async fn operate_inner(
                     ))
                 }
             }
+            Operation::PlanPersistedRecovery {
+                id,
+                spec,
+                directory,
+            } => {
+                let Some((recovery_store, recovery_claim)) = recovery_context else {
+                    return Err(FileFailure::RecoveryUnavailable(
+                        "the recovery claim was not retained for inspection".to_owned(),
+                    ));
+                };
+                if directory {
+                    let plan = sftp.plan_directory_resume(spec).await?;
+                    let mut records = recovery_store
+                        .load()
+                        .map_err(|error| FileFailure::RecoveryUnavailable(error.to_string()))?;
+                    let mut record = records
+                        .drain(..)
+                        .find(|record| record.id == id)
+                        .ok_or_else(|| {
+                            FileFailure::RecoveryUnavailable(
+                                "the claimed recovery record disappeared".to_owned(),
+                            )
+                        })?;
+                    super::update_persisted_recovery_progress(
+                        &mut record,
+                        plan.existing_bytes(),
+                        plan.bytes(),
+                    )
+                    .map_err(FileFailure::RecoveryUnavailable)?;
+                    record.updated_at = super::current_unix_timestamp().max(record.created_at);
+                    recovery_store
+                        .upsert_with_claim(&recovery_claim, record)
+                        .map_err(|error| FileFailure::RecoveryUnavailable(error.to_string()))?;
+                    Ok(Outcome::PlannedPersistedDirectoryResume {
+                        id,
+                        plan,
+                        recovery_claim,
+                    })
+                } else {
+                    let plan = sftp.plan_file_resume(spec).await?;
+                    let mut records = recovery_store
+                        .load()
+                        .map_err(|error| FileFailure::RecoveryUnavailable(error.to_string()))?;
+                    let mut record = records
+                        .drain(..)
+                        .find(|record| record.id == id)
+                        .ok_or_else(|| {
+                            FileFailure::RecoveryUnavailable(
+                                "the claimed recovery record disappeared".to_owned(),
+                            )
+                        })?;
+                    super::update_persisted_recovery_progress(
+                        &mut record,
+                        plan.existing_bytes(),
+                        plan.bytes(),
+                    )
+                    .map_err(FileFailure::RecoveryUnavailable)?;
+                    record.updated_at = super::current_unix_timestamp().max(record.created_at);
+                    recovery_store
+                        .upsert_with_claim(&recovery_claim, record)
+                        .map_err(|error| FileFailure::RecoveryUnavailable(error.to_string()))?;
+                    Ok(Outcome::PlannedPersistedFileResume {
+                        id,
+                        plan,
+                        recovery_claim,
+                    })
+                }
+            }
             Operation::ResumeFile(plan) => {
                 let direction = plan.direction();
                 let existing = plan.existing_bytes();
@@ -480,6 +741,26 @@ async fn operate_inner(
                     stop.clone(),
                     pause,
                     progress,
+                    None,
+                )
+                .await
+            }
+            Operation::ResumePersistedFile(_, plan) => {
+                let direction = plan.direction();
+                let existing = plan.existing_bytes();
+                let queue = sftp.clone().transfer_queue();
+                let mut transfer = queue
+                    .enqueue_resume(plan)
+                    .await
+                    .map_err(FileFailure::from)?;
+                observe_transfer(
+                    &mut transfer,
+                    direction,
+                    Some((existing, false)),
+                    stop.clone(),
+                    pause,
+                    progress,
+                    None,
                 )
                 .await
             }
@@ -498,6 +779,26 @@ async fn operate_inner(
                     stop.clone(),
                     pause,
                     progress,
+                    None,
+                )
+                .await
+            }
+            Operation::ResumePersistedDirectory(_, plan) => {
+                let direction = plan.direction();
+                let existing = plan.existing_bytes();
+                let queue = sftp.clone().transfer_queue();
+                let mut transfer = queue
+                    .enqueue_directory_resume(plan)
+                    .await
+                    .map_err(FileFailure::from)?;
+                observe_transfer(
+                    &mut transfer,
+                    direction,
+                    Some((existing, true)),
+                    stop.clone(),
+                    pause,
+                    progress,
+                    None,
                 )
                 .await
             }
@@ -520,6 +821,7 @@ async fn operate_inner(
                         stop.clone(),
                         pause,
                         progress,
+                        None,
                     )
                     .await
                 }
@@ -538,6 +840,7 @@ async fn operate_inner(
             Operation::Save {
                 path,
                 reviewed,
+                format,
                 content,
             } => {
                 if path != reviewed.entry.path {
@@ -549,17 +852,32 @@ async fn operate_inner(
                     || current.entry.permissions != reviewed.entry.permissions
                     || current.entry.modified != reviewed.entry.modified
                 {
-                    return merge_outcome(
-                        current,
-                        reviewed.content,
-                        String::from_utf8(content).map_err(|_| FileFailure::InvalidEditor)?,
-                    );
+                    // The reviewed format is authoritative here. In a
+                    // BOM-less UTF-8 document, leading U+FEFF bytes are
+                    // editable content rather than a newly observed BOM.
+                    let draft = format
+                        .decode_body(&content)
+                        .map_err(FileFailure::TextDocument)?;
+                    return merge_outcome(current, reviewed.content, format, draft);
                 }
                 let backup = sftp
-                    .write_editor_reviewed_authorized(&reviewed, &content, &|| {
-                        !stop.load(Ordering::Acquire)
-                    })
-                    .await?;
+                    .write_editor_reviewed_with_format_authorized(
+                        &reviewed,
+                        &content,
+                        format,
+                        &|| !stop.load(Ordering::Acquire),
+                    )
+                    .await
+                    .map_err(|error| {
+                        // The editor's authority check can observe cancellation
+                        // before the outer cancellation timer. Preserve its
+                        // meaning without obscuring UNKNOWN mutation outcomes.
+                        if matches!(error, SessionError::Closed) && stop.load(Ordering::Acquire) {
+                            FileFailure::Cancelled
+                        } else {
+                            FileFailure::from(error)
+                        }
+                    })?;
                 let saved = sftp
                     .read_regular_snapshot(&path, 1024 * 1024)
                     .await
@@ -567,12 +885,17 @@ async fn operate_inner(
                 if saved.content != content {
                     return Err(FileFailure::SavedReadback("saved contents differ from the acknowledged review; inspect the remote file".into()));
                 }
-                let document = Utf8TextDocument::decode(&saved.content)
+                let observed = editor_encoding::decode_observation(&saved.content, format)
+                    .map_err(|error| FileFailure::SavedReadback(error.to_string()))?;
+                let format = format.with_line_ending(observed.format().line_ending());
+                let body = format
+                    .decode_body(&saved.content)
                     .map_err(|error| FileFailure::SavedReadback(error.to_string()))?;
                 Ok(Outcome::Saved {
                     snapshot: saved,
                     backup,
-                    document,
+                    format,
+                    body,
                 })
             }
         }
@@ -660,7 +983,10 @@ mod tests {
 
 #[cfg(test)]
 mod future_size_tests {
-    use super::{Arc, AtomicBool, Operation, SshSession, WorkerMessage, mpsc, operate};
+    use super::{
+        Arc, AtomicBool, Operation, SshSession, TransferRecoveryClaim, TransferRecoveryStore,
+        WorkerMessage, mpsc, operate,
+    };
     #[test]
     fn file_worker_keeps_directory_mirror_state_within_its_stack_budget() {
         fn size<F>(
@@ -670,6 +996,7 @@ mod future_size_tests {
                 Arc<AtomicBool>,
                 tokio::sync::watch::Receiver<bool>,
                 &'static mpsc::SyncSender<WorkerMessage>,
+                Option<(Arc<TransferRecoveryStore>, TransferRecoveryClaim)>,
             ) -> F,
         ) -> usize {
             std::mem::size_of::<F>()
@@ -683,25 +1010,30 @@ mod future_size_tests {
 fn merge_outcome(
     snapshot: RegularFileSnapshot,
     base: Vec<u8>,
+    format: TextFormat,
     draft: String,
 ) -> Result<Outcome, FileFailure> {
-    let original_document = Utf8TextDocument::decode(&base).map_err(FileFailure::TextDocument)?;
+    let original = format
+        .decode_body(&base)
+        .map_err(FileFailure::TextDocument)?;
     let remote_document =
-        Utf8TextDocument::decode(&snapshot.content).map_err(FileFailure::TextDocument)?;
-    if !original_document
-        .format()
-        .is_compatible_with(remote_document.format())
-    {
+        editor_encoding::decode_observation(&snapshot.content, format).map_err(|error| {
+            if format.encoding().is_legacy() {
+                FileFailure::EditorFormatChanged
+            } else {
+                FileFailure::TextDocument(error)
+            }
+        })?;
+    if !format.is_compatible_with(remote_document.format()) {
         return Err(FileFailure::EditorFormatChanged);
     }
-    let original = std::str::from_utf8(&base).map_err(|_| FileFailure::InvalidEditor)?;
-    let remote = std::str::from_utf8(&snapshot.content).map_err(|_| FileFailure::InvalidEditor)?;
-    let plan =
-        keelshell_core::merge_text(original, &draft, remote).map_err(FileFailure::TextEdit)?;
-    Ok(Outcome::MergeLoaded {
+    let plan = keelshell_core::merge_text(&original, &draft, remote_document.body())
+        .map_err(FileFailure::TextEdit)?;
+    Ok(Outcome::MergeLoaded(merge::MergeObservation {
         snapshot,
         plan,
         base,
         draft,
-    })
+        format,
+    }))
 }

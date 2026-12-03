@@ -1,4 +1,5 @@
-//! SFTP operations on the authenticated SSH transport, without shell commands.
+//! SFTP operations on the authenticated SSH transport. Reviewed server archives
+//! explicitly execute the core's bounded helper; ordinary file operations use SFTP.
 
 use std::sync::{
     Arc, Mutex,
@@ -18,16 +19,33 @@ use tokio::sync::{mpsc, oneshot};
 use crate::ssh::{ChannelStreamOwner, OwnedRawSftpSession, SshSession, deadline};
 use crate::{Result, SessionError};
 
+mod archive_transfer;
 mod control;
+pub use archive_transfer::{ArchiveTransferPlan, ArchiveTransferReceipt, ArchiveTransferRequest};
 mod directory;
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "Controlled test fixtures fail immediately when their required state is missing"
+)]
+mod editor_backup_tests;
+#[cfg(test)]
+mod editor_encoding_tests;
 mod file_resume;
 mod file_transfer;
 pub use file_transfer::{FileTransferPlan, MAX_REVIEWED_FILE_BYTES};
 mod inspection;
 mod mutation;
 pub use mutation::FileMutationScope;
+mod server_archive;
+pub use server_archive::{ServerArchivePlan, ServerArchiveTransferReceipt};
 mod queue;
+mod zmodem_local;
 use control::{TransferContext, TransferControl, local_io, remote_io};
+pub(crate) use zmodem_local::ZmodemLocalReservation;
+#[cfg(target_os = "macos")]
+pub(crate) use zmodem_local::private_file_acl as zmodem_private_file_acl;
 
 /// Observe a completed SFTP setup reply if an owning transfer is being polled.
 /// Setup/admission deadlines remain separate and this does not resolve writes.
@@ -600,25 +618,110 @@ impl SftpSession {
     /// Authorization is checked before each mutation; unknown results retain the
     /// existing shared target quarantine. This does not expand MCP's 64 KiB limit.
     /// SFTP supplies observations rather than an atomic compare-and-swap lock.
+    /// This compatibility entry point accepts only Unicode; explicitly selected
+    /// legacy formats require [`Self::write_editor_reviewed_with_format_authorized`].
+    /// The returned backup path has completed checked readback of the original
+    /// bytes before target replacement starts. An acknowledged backup that fails
+    /// this check returns [`SessionError::EditorBackupUnverified`].
     pub async fn write_editor_reviewed_authorized(
         &self,
         reviewed: &RegularFileSnapshot,
         data: &[u8],
         authorized: &(dyn Fn() -> bool + Sync),
     ) -> Result<String> {
-        if std::str::from_utf8(data).is_err()
-            || data.contains(&0)
-            || std::str::from_utf8(&reviewed.content).is_err()
-            || reviewed.content.contains(&0)
-        {
-            return Err(SessionError::Invalid(
-                "editor replacement requires UTF-8 text without NUL",
-            ));
-        }
-        inspection::inspection_path(&reviewed.entry.path)?;
         if reviewed.content.len() > 1024 * 1024 || data.len() > 1024 * 1024 {
             return Err(SessionError::OutputLimit(1024 * 1024));
         }
+        let reviewed_document =
+            keelshell_core::TextDocument::decode(&reviewed.content).map_err(|_| {
+                SessionError::Invalid(
+                    "editor replacement requires supported Unicode text without NUL",
+                )
+            })?;
+        let replacement_document = keelshell_core::TextDocument::decode(data).map_err(|_| {
+            SessionError::Invalid("editor replacement requires supported Unicode text without NUL")
+        })?;
+        if reviewed_document.format().encoding() != replacement_document.format().encoding() {
+            return Err(SessionError::Invalid(
+                "editor replacement encoding differs from the reviewed file",
+            ));
+        }
+        self.write_editor_backup_then_replace(reviewed, data, authorized)
+            .await
+    }
+
+    /// Replace a reviewed editor file using its explicitly selected text format.
+    ///
+    /// The supplied encoding, BOM and line-ending policy govern both the exact
+    /// reviewed bytes and the replacement; neither is guessed or converted.
+    /// A BOM-less UTF-8 format therefore retains a leading U+FEFF as body text.
+    /// Before any backup or other remote mutation, the source must round-trip
+    /// exactly and the decoded replacement must prepare to exactly `data`.
+    /// Raw bytes, decoded bodies and final bytes are bounded to 1 MiB. The
+    /// 4096-line save bound applies to the replacement, not the unchanged source.
+    ///
+    /// Returns the backup path after complete checked readback of the original
+    /// raw bytes and acknowledged target replacement.
+    /// Authority checks, complete snapshot revalidation, shared mutation
+    /// quarantine and mandatory POSIX rename follow the Unicode editor path.
+    /// The caller still needs a complete target readback to verify the result;
+    /// SFTP cannot atomically compare the target against the review.
+    ///
+    /// # Errors
+    /// Returns a content-free [`SessionError::Invalid`] for invalid, lossy or
+    /// mismatched text/format, and [`SessionError::OutputLimit`] for oversized
+    /// raw input. An acknowledged backup that fails checked readback returns
+    /// [`SessionError::EditorBackupUnverified`] before target replacement starts.
+    /// Backup publication, authorization and replacement failures retain the
+    /// existing typed transport and mutation errors.
+    pub async fn write_editor_reviewed_with_format_authorized(
+        &self,
+        reviewed: &RegularFileSnapshot,
+        data: &[u8],
+        format: keelshell_core::TextFormat,
+        authorized: &(dyn Fn() -> bool + Sync),
+    ) -> Result<String> {
+        if reviewed.content.len() > keelshell_core::MAX_TEXT_EDIT_BYTES
+            || data.len() > keelshell_core::MAX_TEXT_EDIT_BYTES
+        {
+            return Err(SessionError::OutputLimit(
+                keelshell_core::MAX_TEXT_EDIT_BYTES,
+            ));
+        }
+        let source_body = format.decode_body(&reviewed.content).map_err(|_| {
+            SessionError::Invalid("reviewed editor bytes do not match the supplied text format")
+        })?;
+        // An unchanged observation may exceed the save line bound. It must
+        // still reproduce every byte under the supplied format's EOL policy.
+        if !format.matches_bytes(&source_body, &reviewed.content) {
+            return Err(SessionError::Invalid(
+                "reviewed editor bytes do not round-trip under the supplied text format",
+            ));
+        }
+        let replacement_body = format.decode_body(data).map_err(|_| {
+            SessionError::Invalid("editor replacement is invalid under the supplied text format")
+        })?;
+        let prepared = format.prepare_save(&replacement_body).map_err(|_| {
+            SessionError::Invalid(
+                "editor replacement cannot be saved under the supplied text format",
+            )
+        })?;
+        if prepared != data {
+            return Err(SessionError::Invalid(
+                "editor replacement bytes differ from the supplied text format's save result",
+            ));
+        }
+        self.write_editor_backup_then_replace(reviewed, data, authorized)
+            .await
+    }
+
+    async fn write_editor_backup_then_replace(
+        &self,
+        reviewed: &RegularFileSnapshot,
+        data: &[u8],
+        authorized: &(dyn Fn() -> bool + Sync),
+    ) -> Result<String> {
+        inspection::inspection_path(&reviewed.entry.path)?;
         let (parent, name) = reviewed
             .entry
             .path
@@ -643,6 +746,7 @@ impl SftpSession {
         authorized: &(dyn Fn() -> bool + Sync),
     ) -> Result<String> {
         let scope = self.reserve_remote(&[backup], true, authorized).await?;
+        let mut published = false;
         let result = deadline(self.timeout, "SFTP editor backup", async {
             self.verify_regular_snapshot(reviewed).await?;
             self.replace_from_reader_checked(
@@ -655,9 +759,44 @@ impl SftpSession {
             )
             .await
             .map_err(transfer_session_error)?;
+            published = true;
+            scope.revalidate().await?;
+            // Reuse the checked reader without taking another mutation scope:
+            // the acknowledged backup stays reserved until readback completes.
+            let observed =
+                Box::pin(self.read_regular_snapshot(backup, reviewed.content.len())).await;
+            if self.is_closed() || !authorized() {
+                return Err(SessionError::Closed);
+            }
+            let observed = observed.map_err(|error| match error {
+                SessionError::Closed
+                | SessionError::MutationBusy
+                | SessionError::MutationQuarantined
+                | SessionError::MutationUncertain => error,
+                _ => SessionError::EditorBackupUnverified,
+            })?;
+            scope.revalidate().await?;
+            if observed.content != reviewed.content
+                || observed.entry.size != Some(reviewed.content.len() as u64)
+                || observed.entry.permissions != Some(0o100600)
+            {
+                return Err(SessionError::EditorBackupUnverified);
+            }
             Ok(backup.to_owned())
         })
         .await;
+        // The original whole-backup deadline also bounds readback. A timeout
+        // after publication does not imply that target replacement was sent.
+        let result = match result {
+            Err(SessionError::Timeout(_)) if published => {
+                if self.is_closed() || !authorized() {
+                    Err(SessionError::Closed)
+                } else {
+                    Err(SessionError::EditorBackupUnverified)
+                }
+            }
+            result => result,
+        };
         scope.complete(result).await
     }
 

@@ -500,7 +500,10 @@ async fn reviewed_agent_stop_and_edit_question_is_reachable_in_small_bilingual_t
                 window.render_frame(cx);
                 window.render_frame(cx);
                 let question = window.find("assistant-question").bounds();
-                assert!(question.top() >= px(0.) && question.bottom() <= px(580.), "editing must reveal the actual question from the scrolled history: {question:?}");
+                assert!(
+                    question.top() >= px(0.) && question.bottom() <= px(580.),
+                    "editing must reveal the actual question from the scrolled history: {question:?}"
+                );
                 window.press("secondary-a", cx);
                 window.input("fresh question 中文", cx);
                 assert_eq!(prompt.read(cx).value(), "fresh question 中文");
@@ -589,10 +592,12 @@ async fn independent_agent_closed_lifecycle_producer_blocks_paused_write_without
         assert!(f.workspace.read(cx).agent_backend_current_for_test());
         drop(signal);
         // Keep this foreground turn occupied: neither the 16ms terminal poll,
-        // its observer, nor the 200ms workspace maintenance can process End.
+        // its observer, nor the 200ms workspace maintenance can update the
+        // visible terminal status. The closed watch is still an immediate
+        // input and backend authority boundary.
         assert!(
-            panes[0].terminal.read(cx).is_open(),
-            "producer closure is not yet published by Terminal.poll"
+            !panes[0].terminal.read(cx).is_open(),
+            "producer closure must reject terminal input before Terminal.poll"
         );
         assert_ne!(
             panes[0].terminal.read(cx).status,

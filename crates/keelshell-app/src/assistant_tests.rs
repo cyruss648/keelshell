@@ -1,13 +1,18 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use super::{AssistantEvent, AssistantPanel, PreparedAssistantRequest, shell_blocks};
-use crate::{ai_settings::EphemeralCredentials, i18n::set_language};
+use super::{
+    AssistantEvent, AssistantPanel, AssistantWorkflowStep, MAX_PENDING_SNIPPET_REVIEWS,
+    PreparedAssistantRequest, ReviewedCommandSuggestion, shell_blocks,
+};
+use crate::{
+    ai_settings::EphemeralCredentials, i18n::set_language, snippet_editor::AI_REVIEW_LIFETIME,
+};
 use gpui_kit::{
     AnyWindowHandle, AppContext, Bounds, Entity, InputEvent as _, TestAppContext, WindowBounds,
     WindowOptions, point, px, size,
     test::{TestAppContextExt, TestWindowExt},
 };
-use keelshell_ai::RequestCancellation;
+use keelshell_ai::{AiError, RequestCancellation};
 use keelshell_core::{
     AiApiStyle, AiAuthentication, AiPreset, AiProfileCatalog, Language, NamedAiProfile,
 };
@@ -753,6 +758,14 @@ fn request_options_credential_change_on_inactive_profile_revokes_review(cx: &mut
 }
 
 fn mount(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<AssistantPanel>) {
+    mount_with_size(cx, 720., 900.)
+}
+
+fn mount_with_size(
+    cx: &mut TestAppContext,
+    width: f32,
+    height: f32,
+) -> (AnyWindowHandle, Entity<AssistantPanel>) {
     cx.update(gpui_kit::init);
     let one = profile("Profile A");
     let catalog = AiProfileCatalog {
@@ -771,7 +784,7 @@ fn mount(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<AssistantPanel>) {
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                     point(px(0.), px(0.)),
-                    size(px(720.), px(900.)),
+                    size(px(width), px(height)),
                 ))),
                 ..Default::default()
             },
@@ -800,6 +813,262 @@ fn mount(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<AssistantPanel>) {
     .unwrap_or_else(|error| panic!("assistant fixture: {error}"));
     cx.run_until_parked();
     fixture
+}
+
+#[gpui_kit::test]
+fn reviewed_snippet_binding_is_one_shot_and_matches_every_review_field(cx: &mut TestAppContext) {
+    let (_, panel) = mount(cx);
+    panel.update(cx, |panel, _| {
+        let reviewed_at = Instant::now();
+        let review_id = uuid::Uuid::new_v4();
+        let suggestion = ReviewedCommandSuggestion {
+            command: "printf reviewed".into(),
+            target: "ops@server.example:22".into(),
+            session_id: "session-A".into(),
+            review_id,
+            reviewed_at,
+            response_revision: panel.response_revision,
+        };
+        panel
+            .pending_snippet_reviews
+            .insert(review_id, suggestion.clone());
+
+        assert!(panel.consume_snippet_review(
+            &suggestion.command,
+            &suggestion.target,
+            &suggestion.session_id,
+            suggestion.review_id,
+            suggestion.reviewed_at,
+            suggestion.response_revision,
+        ));
+        assert!(!panel.consume_snippet_review(
+            &suggestion.command,
+            &suggestion.target,
+            &suggestion.session_id,
+            suggestion.review_id,
+            suggestion.reviewed_at,
+            suggestion.response_revision,
+        ));
+
+        for (command, target, session_id, reviewed_at, response_revision) in [
+            (
+                "printf wrong-command",
+                suggestion.target.as_str(),
+                suggestion.session_id.as_str(),
+                suggestion.reviewed_at,
+                suggestion.response_revision,
+            ),
+            (
+                suggestion.command.as_str(),
+                "ops@other.example:22",
+                suggestion.session_id.as_str(),
+                suggestion.reviewed_at,
+                suggestion.response_revision,
+            ),
+            (
+                suggestion.command.as_str(),
+                suggestion.target.as_str(),
+                "session-B",
+                suggestion.reviewed_at,
+                suggestion.response_revision,
+            ),
+            (
+                suggestion.command.as_str(),
+                suggestion.target.as_str(),
+                suggestion.session_id.as_str(),
+                suggestion.reviewed_at + Duration::from_millis(1),
+                suggestion.response_revision,
+            ),
+        ] {
+            panel
+                .pending_snippet_reviews
+                .insert(review_id, suggestion.clone());
+            assert!(!panel.consume_snippet_review(
+                command,
+                target,
+                session_id,
+                review_id,
+                reviewed_at,
+                response_revision,
+            ));
+            assert!(!panel.consume_snippet_review(
+                &suggestion.command,
+                &suggestion.target,
+                &suggestion.session_id,
+                review_id,
+                suggestion.reviewed_at,
+                suggestion.response_revision,
+            ));
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn reviewed_snippet_bindings_expire_and_remain_bounded(cx: &mut TestAppContext) {
+    let (_, panel) = mount(cx);
+    panel.update(cx, |panel, _| {
+        let now = Instant::now();
+        let expired_id = uuid::Uuid::new_v4();
+        panel.pending_snippet_reviews.insert(
+            expired_id,
+            ReviewedCommandSuggestion {
+                command: "printf expired".into(),
+                target: "ops@server.example:22".into(),
+                session_id: "session-expired".into(),
+                review_id: expired_id,
+                reviewed_at: now
+                    .checked_sub(AI_REVIEW_LIFETIME + Duration::from_secs(1))
+                    .unwrap_or(now),
+                response_revision: panel.response_revision,
+            },
+        );
+
+        let mut review_ids = Vec::with_capacity(MAX_PENDING_SNIPPET_REVIEWS + 1);
+        for index in 0..=MAX_PENDING_SNIPPET_REVIEWS {
+            let review_id = uuid::Uuid::new_v4();
+            review_ids.push(review_id);
+            panel.remember_snippet_review(ReviewedCommandSuggestion {
+                command: format!("printf {index}"),
+                target: "ops@server.example:22".into(),
+                session_id: format!("session-{index}"),
+                review_id,
+                reviewed_at: now
+                    .checked_sub(Duration::from_millis(
+                        (MAX_PENDING_SNIPPET_REVIEWS - index) as u64,
+                    ))
+                    .unwrap_or(now),
+                response_revision: panel.response_revision,
+            });
+        }
+
+        assert!(!panel.pending_snippet_reviews.contains_key(&expired_id));
+        assert_eq!(
+            panel.pending_snippet_reviews.len(),
+            MAX_PENDING_SNIPPET_REVIEWS
+        );
+        assert!(!panel.pending_snippet_reviews.contains_key(&review_ids[0]));
+        assert!(
+            panel.pending_snippet_reviews.contains_key(
+                review_ids
+                    .last()
+                    .unwrap_or_else(|| panic!("newest review id"))
+            )
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn reviewed_snippet_binding_rejects_old_response_revision_and_new_response_after_invalidation(
+    cx: &mut TestAppContext,
+) {
+    let (_, panel) = mount(cx);
+    panel.update(cx, |panel, cx| {
+        let reviewed_at = Instant::now();
+        let review_id = uuid::Uuid::new_v4();
+        let suggestion = ReviewedCommandSuggestion {
+            command: "printf reviewed".into(),
+            target: "ops@server.example:22".into(),
+            session_id: "session-A".into(),
+            review_id,
+            reviewed_at,
+            response_revision: panel.response_revision,
+        };
+        panel
+            .pending_snippet_reviews
+            .insert(review_id, suggestion.clone());
+        panel.response_revision = panel.response_revision.wrapping_add(1);
+        assert!(!panel.consume_snippet_review(
+            &suggestion.command,
+            &suggestion.target,
+            &suggestion.session_id,
+            suggestion.review_id,
+            suggestion.reviewed_at,
+            suggestion.response_revision,
+        ));
+
+        let next_review_id = uuid::Uuid::new_v4();
+        let next_review = ReviewedCommandSuggestion {
+            review_id: next_review_id,
+            response_revision: panel.response_revision,
+            ..suggestion
+        };
+        panel
+            .pending_snippet_reviews
+            .insert(next_review_id, next_review.clone());
+        panel.invalidate_request(cx);
+        assert!(!panel.consume_snippet_review(
+            &next_review.command,
+            &next_review.target,
+            &next_review.session_id,
+            next_review.review_id,
+            next_review.reviewed_at,
+            next_review.response_revision,
+        ));
+    });
+}
+
+#[gpui_kit::test]
+fn starting_a_new_request_invalidates_pending_snippet_reviews_before_reply(
+    cx: &mut TestAppContext,
+) {
+    let (_, panel) = mount(cx);
+    panel.update(cx, |panel, cx| {
+        let mut loopback = profile("Loopback");
+        loopback.endpoint = "http://127.0.0.1:1/v1/chat/completions".into();
+        panel.set_profile(Some(loopback), None, cx);
+        panel.prepare(cx);
+        assert!(panel.prepared.is_some());
+
+        let reviewed_at = Instant::now();
+        let review_id = uuid::Uuid::new_v4();
+        let suggestion = ReviewedCommandSuggestion {
+            command: "printf stale".into(),
+            target: panel.host.clone(),
+            session_id: panel.session_id.clone(),
+            review_id,
+            reviewed_at,
+            response_revision: panel.response_revision,
+        };
+        panel.pending_snippet_reviews.insert(review_id, suggestion);
+        let previous_revision = panel.response_revision;
+
+        panel.send(cx);
+
+        assert_ne!(panel.response_revision, previous_revision);
+        assert!(panel.pending_snippet_reviews.is_empty());
+        panel.invalidate_request(cx);
+    });
+}
+
+#[gpui_kit::test]
+fn failed_reply_invalidates_pending_snippet_reviews(cx: &mut TestAppContext) {
+    let (_, panel) = mount(cx);
+    panel.update(cx, |panel, cx| {
+        let reviewed_at = Instant::now();
+        let review_id = uuid::Uuid::new_v4();
+        panel.pending_snippet_reviews.insert(
+            review_id,
+            ReviewedCommandSuggestion {
+                command: "printf stale".into(),
+                target: panel.host.clone(),
+                session_id: panel.session_id.clone(),
+                review_id,
+                reviewed_at,
+                response_revision: panel.response_revision,
+            },
+        );
+        let previous_revision = panel.response_revision;
+
+        panel.finish_request(
+            panel.request_revision,
+            (panel.host.clone(), panel.session_id.clone()),
+            Err(AiError::Transport),
+            cx,
+        );
+
+        assert_ne!(panel.response_revision, previous_revision);
+        assert!(panel.pending_snippet_reviews.is_empty());
+    });
 }
 
 #[gpui_kit::test]
@@ -1535,6 +1804,11 @@ async fn selected_directory_review_runs_in_background_and_preserves_scrollable_p
     });
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
+        // The workflow header keeps the long request review below the first
+        // viewport; bring the nested preview into view before dispatching
+        // user-like two-axis scroll input.
+        panel.read(cx).content_scroll.scroll_to_bottom();
+        window.render_frame(cx);
         let viewport = window.find("assistant-request-full-preview").bounds();
         let scroll = panel.read(cx).preview_scroll.clone();
         assert!(
@@ -2131,4 +2405,182 @@ fn local_environment_key_requires_explicit_binding_and_freezes_review_snapshot(
             assert!(panel._job.is_none());
         });
     }
+}
+
+#[gpui_kit::test]
+fn assistant_workflow_surface_separates_capture_preview_reply_and_knowledge_review(
+    cx: &mut TestAppContext,
+) {
+    let (window, panel) = mount(cx);
+    cx.update_window(window, |_, window, cx| {
+        set_language(keelshell_core::Language::ZhCn, cx);
+        window.render_frame(cx);
+        assert!(window.find("assistant-header").visible());
+        assert!(window.find("assistant-workflow-rail").visible());
+        assert!(
+            window
+                .find("assistant-header")
+                .label()
+                .unwrap_or_default()
+                .contains("提问")
+        );
+        assert!(
+            window
+                .find("assistant-context-summary")
+                .label()
+                .unwrap_or_default()
+                .contains("已明确捕获")
+        );
+        assert!(window.find("assistant-status-card").visible());
+        assert!(
+            window
+                .try_find("assistant-request-review-summary")
+                .is_none()
+        );
+
+        panel.update(cx, |panel, cx| panel.prepare(cx));
+        window.render_frame(cx);
+        assert!(window.find("assistant-request-review-summary").visible());
+        assert!(window.find("assistant-confirmation-footer").visible());
+        assert!(
+            window
+                .find("assistant-workflow-rail")
+                .label()
+                .unwrap_or_default()
+                .contains("发送")
+        );
+        assert!(
+            window
+                .find("assistant-request-review-summary")
+                .label()
+                .unwrap_or_default()
+                .contains("人工审核请求")
+        );
+
+        panel.update(cx, |panel, cx| {
+            panel.prepared = None;
+            panel.preview = false;
+            panel.receive_review_response_for_test(
+                "已收到回复\n```sh\nprintf 'reviewed'\n```".into(),
+                cx,
+            );
+        });
+        window.render_frame(cx);
+        panel.read(cx).content_scroll.scroll_to_bottom();
+        window.render_frame(cx);
+        assert!(window.find("assistant-response-header").visible());
+        assert!(window.find("assistant-response-body").visible());
+        assert!(window.try_find("assistant-confirmation-footer").is_none());
+        assert!(
+            window
+                .find("assistant-workflow-rail")
+                .label()
+                .unwrap_or_default()
+                .contains("审核回复")
+        );
+
+        panel.update(cx, |panel, cx| {
+            panel.set_context(
+                "service is healthy".into(),
+                "fixture-host".into(),
+                "session-a".into(),
+                cx,
+            );
+            panel.build_knowledge_preview(cx);
+        });
+        window.render_frame(cx);
+        panel
+            .read(cx)
+            .content_scroll
+            .set_offset(point(px(0.), px(0.)));
+        window.render_frame(cx);
+        assert!(window.find("knowledge-preview").visible());
+        assert!(
+            window
+                .find("assistant-workflow-rail")
+                .label()
+                .unwrap_or_default()
+                .contains("保存知识")
+        );
+    })
+    .unwrap_or_else(|error| panic!("assistant workflow surface: {error}"));
+}
+
+#[gpui_kit::test]
+fn assistant_workflow_rail_wraps_all_stages_inside_a_narrow_bilingual_panel(
+    cx: &mut TestAppContext,
+) {
+    let (window, _) = mount_with_size(cx, 360., 760.);
+    cx.update_window(window, |_, window, cx| {
+        for language in [keelshell_core::Language::ZhCn, keelshell_core::Language::En] {
+            set_language(language, cx);
+            window.render_frame(cx);
+            let rail = window.find("assistant-workflow-rail");
+            let rail_bounds = rail.bounds();
+            for index in 0..AssistantWorkflowStep::ALL.len() {
+                let step = window.find(("assistant-workflow-step", index));
+                let bounds = step.bounds();
+                assert!(step.visible(), "workflow step {index} is hidden");
+                assert!(
+                    bounds.left() >= rail_bounds.left() && bounds.right() <= rail_bounds.right(),
+                    "workflow step {index} is clipped: {bounds:?} / {rail_bounds:?}"
+                );
+            }
+        }
+    })
+    .unwrap_or_else(|error| panic!("narrow workflow rail: {error}"));
+}
+
+#[gpui_kit::test]
+fn assistant_workflow_surface_retranslates_without_replacing_reviewed_payload(
+    cx: &mut TestAppContext,
+) {
+    let (window, panel) = mount(cx);
+    let exact = panel.update(cx, |panel, cx| {
+        panel.prepare(cx);
+        panel
+            .prepared
+            .as_ref()
+            .map(PreparedAssistantRequest::preview_json)
+            .unwrap_or_else(|| panic!("prepared request"))
+            .to_owned()
+    });
+    cx.update_window(window, |_, window, cx| {
+        for language in [keelshell_core::Language::ZhCn, keelshell_core::Language::En] {
+            set_language(language, cx);
+            panel.update(cx, |panel, cx| panel.refresh_locale(window, cx));
+            window.render_frame(cx);
+            assert!(window.find("assistant-request-review-summary").visible());
+            assert!(window.find("send-approved-request").visible());
+            assert_eq!(
+                panel
+                    .read(cx)
+                    .prepared
+                    .as_ref()
+                    .map(PreparedAssistantRequest::preview_json),
+                Some(exact.as_str())
+            );
+            let header = window
+                .find("assistant-header")
+                .label()
+                .unwrap_or_default()
+                .to_owned();
+            let context = window
+                .find("assistant-context-summary")
+                .label()
+                .unwrap_or_default()
+                .to_owned();
+            match language {
+                keelshell_core::Language::ZhCn => {
+                    assert!(header.contains("人工确认发送"));
+                    assert!(context.contains("已明确捕获"));
+                }
+                keelshell_core::Language::En => {
+                    assert!(header.contains("human-confirmed send"));
+                    assert!(context.contains("Explicitly captured"));
+                }
+            }
+        }
+    })
+    .unwrap_or_else(|error| panic!("assistant bilingual review surface: {error}"));
 }

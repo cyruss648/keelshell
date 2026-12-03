@@ -1,8 +1,14 @@
 //! Real SSH process responses arriving after the panel has retired its authority.
 #[path = "monitor_tests/capabilities.rs"]
 mod capabilities;
+#[path = "monitor_tests/darwin.rs"]
+mod darwin;
+#[path = "monitor_tests/darwin_sockets.rs"]
+mod darwin_sockets;
 #[path = "monitor_tests/independent_disk_monitor.rs"]
 mod independent_disk_monitor;
+#[path = "monitor_tests/windows.rs"]
+mod windows;
 use super::{Job, MonitorPanel};
 use gpui_kit::{
     AnyWindowHandle, AppContext, Bounds, Entity, TestAppContext, WindowBounds, WindowOptions,
@@ -33,6 +39,13 @@ impl<T, E: std::fmt::Debug> Checked<T> for Result<T, E> {
     }
 }
 struct Control {
+    darwin: AtomicBool,
+    windows: AtomicBool,
+    environment_unconfirmed: AtomicBool,
+    platform_probes: AtomicUsize,
+    windows_probes: AtomicUsize,
+    windows_cpu_basis_points: AtomicUsize,
+    windows_empty: AtomicBool,
     commands: AtomicUsize,
     sockets: AtomicUsize,
     probes: AtomicUsize,
@@ -60,6 +73,13 @@ struct Control {
 impl Default for Control {
     fn default() -> Self {
         Self {
+            darwin: AtomicBool::new(false),
+            windows: AtomicBool::new(false),
+            environment_unconfirmed: AtomicBool::new(false),
+            platform_probes: AtomicUsize::new(0),
+            windows_probes: AtomicUsize::new(0),
+            windows_cpu_basis_points: AtomicUsize::new(2500),
+            windows_empty: AtomicBool::new(false),
             commands: AtomicUsize::new(0),
             sockets: AtomicUsize::new(0),
             probes: AtomicUsize::new(0),
@@ -118,7 +138,31 @@ impl server::Handler for Peer {
         self.0.commands.fetch_add(1, Ordering::Release);
         session.channel_success(id)?;
         let command = String::from_utf8_lossy(data);
-        let (body, status) = if command.contains("ss -H -lntup") {
+        let (body, status) = if command.contains("@@KS:monitor-platform:1@@") {
+            self.0.platform_probes.fetch_add(1, Ordering::Release);
+            if self.0.windows.load(Ordering::Acquire)
+                || self.0.environment_unconfirmed.load(Ordering::Acquire)
+            {
+                (String::new(), 64)
+            } else {
+                let platform = if self.0.darwin.load(Ordering::Acquire) {
+                    "Darwin"
+                } else {
+                    "Linux"
+                };
+                (
+                    format!(
+                        "@@KS:monitor-platform:1@@\nplatform\t{platform}\nruntime\tposix\n@@KS:end@@\n"
+                    ),
+                    0,
+                )
+            }
+        } else if let Some((operation, skip_capacity)) = windows::operation(&command) {
+            match windows::reply(&self.0, operation, skip_capacity).await? {
+                Some(reply) => reply,
+                None => return Ok(()),
+            }
+        } else if command.contains("ss -H -lntup") {
             self.0.sockets.fetch_add(1, Ordering::Release);
             if self.0.timeout_socket_once.swap(false, Ordering::AcqRel) {
                 // Leave this accepted channel silent. The production SSH exec
@@ -133,11 +177,18 @@ impl server::Handler for Peer {
                     .map_err(|_| russh::Error::Disconnect)?
                     .forget();
             }
-            (
-                "tcp LISTEN 0 128 127.0.0.1:2222 0.0.0.0:* users:((\"fixture\",pid=42,fd=3))\n"
-                    .into(),
-                self.0.socket_failure.load(Ordering::Acquire) as u32,
-            )
+            let status = self.0.socket_failure.load(Ordering::Acquire) as u32;
+            let body = if self.0.darwin.load(Ordering::Acquire) {
+                if status == 0 {
+                    darwin_sockets::wire().into()
+                } else {
+                    String::new()
+                }
+            } else {
+                "@@KS:linux-sockets:1@@\ntcp LISTEN 0 128 127.0.0.1:2222 0.0.0.0:* users:((\"fixture\",pid=42,fd=3))\n@@KS:ss-status@@\n0\n@@KS:end@@\n"
+                    .into()
+            };
+            (body, status)
         } else if command.contains("command -v nc") {
             self.0.probes.fetch_add(1, Ordering::Release);
             ("@@KS:probe@@\n0\n".into(), 0)
@@ -167,7 +218,16 @@ impl server::Handler for Peer {
                 .map_err(|_| russh::Error::Disconnect)?;
             permit.forget();
             (String::new(), 0)
+        } else if command.contains("cat /proc/stat") && self.0.darwin.load(Ordering::Acquire) {
+            let sample = self.0.disk_samples.fetch_add(1, Ordering::AcqRel);
+            let collecting_df = command.contains("df -Pk");
+            if self.0.fail_resources.load(Ordering::Acquire) {
+                (String::new(), 66)
+            } else {
+                (darwin::resources(sample, collecting_df), 0)
+            }
         } else if command.contains("cat /proc/stat") {
+            let sample = self.0.disk_samples.fetch_add(1, Ordering::AcqRel);
             if self.0.hold_resources.load(Ordering::Acquire) {
                 self.0
                     .resource_release
@@ -176,7 +236,6 @@ impl server::Handler for Peer {
                     .map_err(|_| russh::Error::Disconnect)?
                     .forget();
             }
-            let sample = self.0.disk_samples.fetch_add(1, Ordering::AcqRel);
             let df_failure = self.0.df_failure.load(Ordering::Acquire);
             let collecting_df = command.contains("df -Pk");
             if collecting_df {
@@ -268,6 +327,10 @@ impl Drop for Harness {
 }
 impl Harness {
     fn new(cx: &mut TestAppContext) -> Self {
+        Self::with_control(cx, Arc::new(Control::default()))
+    }
+
+    fn with_control(cx: &mut TestAppContext, control: Arc<Control>) -> Self {
         let runtime = Arc::new(
             tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(2)
@@ -275,7 +338,6 @@ impl Harness {
                 .build()
                 .checked("monitor runtime"),
         );
-        let control = Arc::new(Control::default());
         let listener = runtime
             .block_on(TcpListener::bind("127.0.0.1:0"))
             .checked("monitor fixture listener");

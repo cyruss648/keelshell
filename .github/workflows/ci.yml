@@ -2,6 +2,8 @@ name: Quality
 on:
   push:
     branches: ['**']
+    # Evidence-only pushes must not replace a running source validation.
+    paths-ignore: ['docs/**']
   pull_request:
 permissions:
   contents: read
@@ -27,6 +29,47 @@ jobs:
       - uses: ./.github/actions/setup-build
       - name: Packaging regression tests
         run: python -m unittest discover -s packaging -p "test_*.py" -v
+      - name: Windows native filesystem preflight
+        if: runner.os == 'Windows'
+        run: cargo test --locked -p keelshell-platform --lib -- --test-threads=1
+      - name: Windows archive codec preflight
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $listing = & cargo test --locked -p keelshell-core --test archive -- --list
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $listing
+          foreach ($case in @(
+            'reencoding_discards_dangerous_incoming_permissions_and_ownership',
+            'zip_records_private_file_and_directory_modes_in_unix_metadata'
+          )) {
+            if ($listing -cnotcontains "${case}: test") {
+              throw "Required archive codec test was not compiled: $case"
+            }
+          }
+          cargo test --locked -p keelshell-core --test archive -- --test-threads=1
+          exit $LASTEXITCODE
+      - name: Windows session backend preflight
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $listing = & cargo test --locked -p keelshell-session --lib -- --list
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $listing
+          foreach ($case in @(
+            'sftp::archive_transfer::local::tests::windows_archive_private_nested_tree_publishes_after_child_creation_handles_close',
+            'sftp::archive_transfer::local::tests::windows_archive_empty_private_tree_publishes_with_exact_root_identity',
+            'sftp::archive_transfer::local::tests::windows_archive_same_content_replacement_after_release_fails_published_readback',
+            'zmodem::local::tests::zmodem_windows_retained_source_blocks_ancestor_rename_and_preserves_review',
+            'zmodem::local::tests::zmodem_windows_retained_reviews_block_grandparent_rename_and_preserve_namespace',
+            'zmodem::local::tests::zmodem_local_publication_rejects_a_replaced_parent_without_writing_either_tree'
+          )) {
+            if ($listing -cnotcontains "${case}: test") {
+              throw "Required Windows session test was not compiled: $case"
+            }
+          }
+          cargo test --locked -p keelshell-session --lib -- --test-threads=1
+          exit $LASTEXITCODE
       - name: Rust quality gate
         run: python scripts/check.py
       - name: Prepare Linux OpenSSH interoperability server
@@ -39,6 +82,9 @@ jobs:
       - name: OpenSSH interoperability (macOS and Linux)
         if: runner.os == 'macOS' || runner.os == 'Linux'
         run: python scripts/openssh_interop.py
+      - name: OpenSSH forwarding lifecycles (macOS and Linux)
+        if: runner.os == 'macOS' || runner.os == 'Linux'
+        run: python scripts/openssh_interop.py --forwarding
       - name: Preserve OpenSSH interoperability receipts
         if: always() && (runner.os == 'macOS' || runner.os == 'Linux')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

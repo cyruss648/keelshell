@@ -28,7 +28,10 @@ use crate::terminal::{TerminalCommand, TerminalView};
 
 mod ai_command_review_target;
 mod ai_metadata;
+mod ai_snippet_save;
+mod command_palette;
 mod configuration_recovery;
+mod connection_indicators;
 pub(crate) mod independent_disk_monitor;
 mod knowledge_library;
 pub(crate) mod mirror_sync_combination;
@@ -39,6 +42,7 @@ pub(crate) mod protocol_diagnostics;
 mod reviewed_agent;
 mod session_tabs;
 mod startup_restore;
+pub(super) mod windows;
 mod workbench_layout;
 
 trait Checked<T> {
@@ -107,6 +111,7 @@ fn mount_state_sized(cx: &mut TestAppContext, state: AppState, width: f32, heigh
     );
     cx.update(|cx| {
         gpui_kit::init(cx);
+        crate::workspace::bind_keys(cx);
         i18n::set_language(state.settings.language, cx);
     });
     let workspace_store = store.clone();
@@ -134,6 +139,46 @@ fn mount_state_sized(cx: &mut TestAppContext, state: AppState, width: f32, heigh
         store,
         _state_directory: guard,
     }
+}
+
+/// Adopt a deliberately persisted fixture snapshot into the shared configuration
+/// authority before exercising a production action.
+///
+/// Test setup sometimes writes through a separate `StateStore` call after the
+/// real workspace has been mounted. Updating only `Workspace::state` would
+/// leave its revision and epoch behind the process-wide gate, so every guarded
+/// action would be rejected as stale. This helper models the completed reload
+/// boundary used by the production event handlers while keeping live panes and
+/// drafts owned by the test workspace.
+fn adopt_fixture_state(fixture: &Fixture, state: AppState, cx: &mut TestAppContext) {
+    cx.update_window(fixture.window, |_, _, cx| {
+        fixture.workspace.update(cx, |view, cx| {
+            view.state = state.clone();
+            let gate = view.app_windows.read(cx).gate.clone();
+            let reload =
+                crate::app_windows::ConfigurationGate::begin_reload_lease(&gate, view.window_id)
+                    .checked("begin fixture configuration adoption");
+            reload.finish(Some(&state));
+            view.configuration_epoch = gate
+                .lock()
+                .checked("lock fixture configuration gate")
+                .epoch();
+            view.configuration_invalidated = false;
+            cx.notify();
+        });
+    })
+    .checked("adopt persisted fixture configuration");
+}
+
+fn save_and_adopt_fixture_state(
+    fixture: &Fixture,
+    state: AppState,
+    operation: &str,
+    cx: &mut TestAppContext,
+) -> AppState {
+    let saved = fixture.store.save(&state).checked(operation);
+    adopt_fixture_state(fixture, saved.clone(), cx);
+    saved
 }
 
 /// Mount an already sampled monitor beside production workspace/terminal controls.
@@ -230,11 +275,12 @@ pub(crate) fn verify_disk_monitor_minimum_workspace(
                     );
                     window.render_frame(cx);
                 }
+                let row_bounds = window.find(("monitor-disk-device", 11_usize)).bounds();
+                let choices_bounds = window.find("monitor-disk-devices").bounds();
                 assert!(
-                    window.find(("monitor-disk-device", 11_usize)).visible(),
-                    "{language:?}/{theme:?}: chooser {:?}, row {:?}, viewport {:?}",
-                    window.find("monitor-disk-devices").bounds(),
-                    window.find(("monitor-disk-device", 11_usize)).bounds(),
+                    row_bounds.origin.y >= choices_bounds.origin.y
+                        && row_bounds.bottom() <= choices_bounds.bottom(),
+                    "{language:?}/{theme:?}: last disk row is clipped: row={row_bounds:?}, chooser={choices_bounds:?}, outer={:?}",
                     window.find("monitor-scroll").bounds()
                 );
                 assert_eq!(
@@ -301,7 +347,10 @@ fn first_launch_is_chinese_without_a_local_or_remote_terminal(cx: &mut TestAppCo
         assert!(workspace.remote_sessions.is_empty());
         assert!(workspace.panels.is_empty());
         assert_eq!(window.find("new-connection").label(), Some("新建连接"));
-        assert_eq!(window.find("language").label(), Some("中文 / EN"));
+        assert_eq!(
+            window.find("language").label(),
+            Some("切换语言：中文或英文")
+        );
         assert_eq!(window.find("new-session").label(), Some("新建 SSH 会话"));
         assert_eq!(window.find("quick-host").label(), Some("主机或 IP 地址"));
         assert_eq!(window.find("quick-port").label(), Some("端口"));
@@ -760,7 +809,9 @@ fn writes(pane: &RemotePane) -> Vec<u8> {
         .try_iter()
         .filter_map(|command| match command {
             TerminalCommand::Write(bytes) => Some(bytes),
-            TerminalCommand::Resize(_, _) => None,
+            TerminalCommand::Resize(_, _)
+            | TerminalCommand::Zmodem(_)
+            | TerminalCommand::ResumeInput(_) => None,
         })
         .flatten()
         .collect()

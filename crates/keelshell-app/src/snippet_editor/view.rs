@@ -47,11 +47,92 @@ impl Render for SnippetEditor {
                     } else {
                         t(cx, "新建命令片段", "New command snippet")
                     }))
-                    .child(label(cx, t(
+                    .child(label(
                         cx,
-                        "保存常用命令，使用时先填入命令栏审核。",
-                        "Save reusable commands and review them in the command bar before running.",
-                    ))),
+                        if self.source.is_some() {
+                            t(
+                                cx,
+                                "AI 命令已审核；请填写片段信息并再次确认保存。",
+                                "The AI command was reviewed; complete the snippet details and confirm saving.",
+                            )
+                        } else {
+                            t(
+                                cx,
+                                "保存常用命令，使用时先填入命令栏审核。",
+                                "Save reusable commands and review them in the command bar before running.",
+                            )
+                        },
+                    ))
+                    .when_some(self.source.as_ref(), |body, source| {
+                        let command_changed =
+                            self.command.read(cx).value().as_ref() != source.original_command;
+                        let review_state = if command_changed {
+                            t(
+                                cx,
+                                "命令已编辑；原审核只覆盖原始命令。保存后使用前仍需重新审核。",
+                                "Command edited; the original review covers only the original command. Review again before use.",
+                            )
+                        } else {
+                            t(
+                                cx,
+                                "保存只写入命令库，不会执行命令。",
+                                "Saving writes to the command library only; it does not execute the command.",
+                            )
+                        };
+                        body.child(
+                            div()
+                                .id("snippet-ai-review-source")
+                                .test_support()
+                                .mt_1()
+                                .p_2()
+                                .rounded(px(crate::design::components(cx).control_radius))
+                                .bg(rgb(visual.selected))
+                                .border_1()
+                                .border_color(rgb(visual.accent))
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(visual.accent))
+                                        .child(t(
+                                            cx,
+                                            "AI 建议已通过审核",
+                                            "AI suggestion reviewed",
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .id("snippet-ai-review-target")
+                                        .test_support()
+                                        .text_xs()
+                                        .font_family(crate::design::typography(cx).code_font_family)
+                                .aria_label(format!(
+                                    "{} · {}",
+                                    source.target, source.session_id
+                                ))
+                                        .child(format!(
+                                            "{} · {}",
+                                            source.target, source.session_id
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .id("snippet-ai-review-state")
+                                        .test_support()
+                                        .text_xs()
+                                        .text_color(rgb(if command_changed {
+                                            visual.warning
+                                        } else {
+                                            visual.muted
+                                        }))
+                                        .aria_label(review_state)
+                                        .child(review_state),
+                                ),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -72,7 +153,13 @@ impl Render for SnippetEditor {
                             .flex_col()
                             .gap_1()
                             .child(label(cx, t(cx, "名称", "Name")))
-                            .child(Input::new(&self.name).id("snippet-name").disabled(self.saving)),
+                            .child(
+                                Input::new(&self.name)
+                                    .id("snippet-name")
+                                    .accessibility_id("snippet-name")
+                                    .aria_label(t(cx, "片段名称", "Snippet name"))
+                                    .disabled(self.saving),
+                            ),
                     )
                     .child(
                         div()
@@ -81,7 +168,13 @@ impl Render for SnippetEditor {
                             .flex_col()
                             .gap_1()
                             .child(label(cx, t(cx, "说明 · 可选", "Description · optional")))
-                            .child(Input::new(&self.description).id("snippet-description").disabled(self.saving)),
+                            .child(
+                                Input::new(&self.description)
+                                    .id("snippet-description")
+                                    .accessibility_id("snippet-description")
+                                    .aria_label(t(cx, "片段说明", "Snippet description"))
+                                    .disabled(self.saving),
+                            ),
                     )
                     .child(
                         div()
@@ -90,7 +183,13 @@ impl Render for SnippetEditor {
                             .flex_col()
                             .gap_1()
                             .child(label(cx, t(cx, "标签 · 逗号分隔", "Tags · comma-separated")))
-                            .child(Input::new(&self.tags).id("snippet-tags").disabled(self.saving)),
+                            .child(
+                                Input::new(&self.tags)
+                                    .id("snippet-tags")
+                                    .accessibility_id("snippet-tags")
+                                    .aria_label(t(cx, "片段标签", "Snippet tags"))
+                                    .disabled(self.saving),
+                            ),
                     )
                     .child(
                         div().flex_shrink_0().flex().flex_col().gap_2()
@@ -99,7 +198,7 @@ impl Render for SnippetEditor {
                                 .child(Button::new("snippet-parameters-toggle").ghost().label(if self.parameterized {t(cx,"已启用", "Enabled")}else{t(cx,"未启用", "Disabled")}).disabled(self.saving).on_click(cx.listener(|editor,_,_,cx|editor.toggle_parameters(cx)))))
                             .when(self.parameterized,|body|body
                                 .child(label(cx, t(cx,"使用 {{name}}；填写值时自动作为字面参数引用，不要给变量加引号。", "Use {{name}}. Values are quoted as literal arguments; do not quote placeholders.")))
-                                .child(div().text_xs().font_family("monospace").child("cat {{path}} · tar --file={{archive}}"))
+                                .child(div().text_xs().font_family(crate::design::typography(cx).code_font_family).child("cat {{path}} · tar --file={{archive}}"))
                                 .when_some(self.template_feedback.as_ref(),|body,feedback| {
                                     if let Some(error)=&feedback.error {
                                         body.child(div().id("snippet-template-feedback").test_support().text_xs().text_color(rgb(visual.danger)).child(error.render(cx)))
@@ -118,7 +217,30 @@ impl Render for SnippetEditor {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(label(cx, t(cx, "命令 · 支持多行", "Command · multiple lines supported")))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(label(
+                                        cx,
+                                        t(cx, "命令 · 支持多行", "Command · multiple lines supported"),
+                                    ))
+                                    .when(self.command_locked, |row| {
+                                        row.child(
+                                            div()
+                                                .id("snippet-command-locked")
+                                                .test_support()
+                                                .text_xs()
+                                                .text_color(rgb(visual.accent))
+                                                .child(t(
+                                                    cx,
+                                                    "已审核正文 · 只读",
+                                                    "Reviewed body · read-only",
+                                                )),
+                                        )
+                                    }),
+                            )
                             .child(
                                 div()
                                     .id("snippet-command-container")
@@ -131,8 +253,8 @@ impl Render for SnippetEditor {
                                             .accessibility_id("snippet-command")
                                             .aria_label(t(cx, "命令内容", "Command text"))
                                             .h(relative(1.))
-                                            .font_family("monospace")
-                                            .disabled(self.saving),
+                                            .font_family(crate::design::typography(cx).code_font_family)
+                                            .disabled(self.saving || self.command_locked),
                                     ),
                             ),
                     ),
@@ -153,6 +275,7 @@ impl Render for SnippetEditor {
                     .child(
                         div()
                             .id("snippet-plaintext-notice")
+                            .test_support()
                             .text_xs()
                             .text_color(rgb(visual.muted))
                             .child(t(
@@ -162,6 +285,7 @@ impl Render for SnippetEditor {
                             )),
                     )
                     .when_some(self.error.as_ref(), |footer, error| {
+                        let error_text = error.render(cx);
                         footer.child(
                             div()
                                 .id("snippet-editor-error")
@@ -170,7 +294,22 @@ impl Render for SnippetEditor {
                                 .overflow_y_scroll()
                                 .text_xs()
                                 .text_color(rgb(visual.danger))
-                                .child(error.render(cx)),
+                                .aria_label(error_text.clone())
+                                .child(error_text),
+                        )
+                    })
+                    .when(self.source.is_some(), |footer| {
+                        footer.child(
+                            div()
+                                .id("snippet-ai-review-notice")
+                                .test_support()
+                                .text_xs()
+                                .text_color(rgb(visual.muted))
+                                .child(t(
+                                    cx,
+                                    "如需修改命令，请取消当前保存流程并重新审核；不会自动执行命令。",
+                                    "To change the command, cancel this save flow and review it again. Nothing runs automatically.",
+                                )),
                         )
                     })
                     .child(
@@ -197,7 +336,11 @@ impl Render for SnippetEditor {
                             .child(
                                 Button::new("snippet-editor-save")
                                     .primary()
-                                    .label(t(cx, "保存片段", "Save snippet"))
+                                    .label(if self.source.is_some() && !self.save_confirmed {
+                                        t(cx, "确认保存片段", "Confirm save snippet")
+                                    } else {
+                                        t(cx, "保存片段", "Save snippet")
+                                    })
                                     .disabled(self.saving)
                                     .on_click(cx.listener(|editor, _, window, cx| editor.save(window, cx))),
                             ),

@@ -32,6 +32,36 @@ fn external(h: &Harness, path: &str, text: &[u8]) {
         .checked("owned external file change");
 }
 
+fn dispatch_pointer(
+    window: &mut gpui_kit::Window,
+    position: gpui_kit::Point<gpui_kit::Pixels>,
+    cx: &mut gpui_kit::App,
+) {
+    for input in [
+        gpui_kit::MouseMoveEvent {
+            position,
+            ..Default::default()
+        }
+        .to_platform_input(),
+        gpui_kit::MouseDownEvent {
+            button: gpui_kit::MouseButton::Left,
+            position,
+            click_count: 1,
+            ..Default::default()
+        }
+        .to_platform_input(),
+        gpui_kit::MouseUpEvent {
+            button: gpui_kit::MouseButton::Left,
+            position,
+            click_count: 1,
+            ..Default::default()
+        }
+        .to_platform_input(),
+    ] {
+        window.dispatch_event(input, cx);
+    }
+}
+
 #[gpui_kit::test]
 async fn queue_details_move_focus_out_of_the_manual_conflict_draft(cx: &mut TestAppContext) {
     let h = Harness::new(cx);
@@ -107,6 +137,158 @@ async fn independent_remote_changes_merge_to_reviewed_draft_and_full_readback(
                 .content,
             b"A\r\nB\r\nc"
         );
+    });
+}
+
+#[gpui_kit::test]
+async fn merge_adopt_save_keeps_late_newer_draft_and_rebases_next_save(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    h.idle(cx).await;
+    let path = "/merge-late-newer.txt";
+    let local_line = "local-".to_owned() + &"x".repeat(40_000);
+    let merged_line = format!("{local_line}\r\n");
+    let base = b"base\r\nunchanged\r\n";
+    let draft = format!("{local_line}\nunchanged\n");
+    let remote = b"base\r\nremote\r\n";
+    let merged = format!("{merged_line}remote\r\n");
+    let late_line = "latest-".to_owned() + &"y".repeat(40_000);
+    let late_draft = format!("{late_line}\nremote\n");
+    let next_saved = format!("{late_line}\r\nremote\r\n").into_bytes();
+
+    open(&h, path, base, &draft, cx).await;
+    external(&h, path, remote);
+    h.click(cx, "read-remote-merge");
+    h.idle(cx).await;
+    h.panel.read_with(cx, |panel, cx| {
+        let review = panel
+            .merge_review
+            .as_ref()
+            .checked_option("three-way merge review");
+        assert!(review.plan.conflicts().is_empty());
+        assert_eq!(panel.editor.read(cx).value().as_str(), draft);
+    });
+
+    h.click(cx, "adopt-text-merge");
+    h.panel.read_with(cx, |panel, cx| {
+        assert_eq!(panel.editor.read(cx).value().as_str(), merged);
+        assert_eq!(
+            panel
+                .editor_snapshot
+                .as_ref()
+                .checked_option("adopted remote baseline")
+                .content,
+            remote
+        );
+        assert!(panel.has_unsaved_draft(cx));
+    });
+    assert_eq!(h.read(path), remote);
+    h.click(cx, "save-remote-file");
+    h.panel.read_with(cx, |panel, _cx| {
+        match &panel
+            .pending
+            .as_ref()
+            .checked_option("complete save review")
+            .1
+        {
+            Operation::Save {
+                reviewed, content, ..
+            } => {
+                assert_eq!(reviewed.content.as_slice(), remote);
+                assert_eq!(content.as_slice(), merged.as_bytes());
+            }
+            _ => panic!("expected a complete reviewed save"),
+        }
+    });
+
+    // The merged result is larger than one fixture WRITE. The first hold
+    // therefore pauses the real target publication after its first chunk,
+    // after the small original backup has completed. The replacement hook
+    // exercises the exact POSIX-rename boundary while preserving the reviewed
+    // bytes, so the readback path remains successful and deterministic.
+    h.server
+        .filesystem
+        .replace_after_atomic_rename(path, merged.as_bytes())
+        .checked("arm the exact post-rename readback fixture");
+    let write_hold = h
+        .server
+        .filesystem
+        .hold_atomic_writes_after_first()
+        .checked("hold the reviewed target after its first write");
+    h.click(cx, "confirm-file-operation");
+    cx.wait_for(h.window, Duration::from_secs(5), |_, _| {
+        write_hold.entered() > 0
+    })
+    .await;
+    assert!(
+        write_hold.entered() > 0,
+        "save must be held before the late edit"
+    );
+    edit(&h, &late_draft, cx);
+    write_hold.release();
+    h.idle(cx).await;
+
+    let merged_bytes = merged.as_bytes().to_vec();
+    assert_eq!(h.read(path), merged_bytes);
+    h.panel.read_with(cx, |panel, cx| {
+        assert_eq!(panel.editor.read(cx).value().as_str(), late_draft);
+        assert!(panel.has_unsaved_draft(cx));
+        assert_eq!(
+            panel
+                .editing
+                .as_ref()
+                .checked_option("baseline after late readback")
+                .1,
+            merged_bytes
+        );
+        assert_eq!(
+            panel
+                .editor_snapshot
+                .as_ref()
+                .checked_option("snapshot after late readback")
+                .content,
+            merged_bytes
+        );
+        assert!(panel.pending.is_none() && panel.merge_review.is_none());
+    });
+
+    // The next review must use the successful merged readback as its baseline,
+    // while the retained LF editor draft is prepared with the original CRLF
+    // insertion policy.
+    h.click(cx, "save-remote-file");
+    h.panel.read_with(cx, |panel, _| {
+        match &panel
+            .pending
+            .as_ref()
+            .checked_option("rebased next save review")
+            .1
+        {
+            Operation::Save {
+                reviewed, content, ..
+            } => {
+                assert_eq!(reviewed.content.as_slice(), merged_bytes.as_slice());
+                assert_eq!(content.as_slice(), next_saved.as_slice());
+            }
+            _ => panic!("expected the rebased next save"),
+        }
+    });
+    h.click(cx, "confirm-file-operation");
+    h.idle(cx).await;
+    assert_eq!(h.read(path), next_saved);
+    h.panel.read_with(cx, |panel, cx| {
+        assert_eq!(
+            panel.editor.read(cx).value().as_str(),
+            String::from_utf8_lossy(&next_saved)
+        );
+        assert!(!panel.has_unsaved_draft(cx));
+        assert_eq!(
+            panel
+                .editor_snapshot
+                .as_ref()
+                .checked_option("final next-save baseline")
+                .content,
+            next_saved
+        );
+        assert!(panel.pending.is_none() && panel.merge_review.is_none());
     });
 }
 
@@ -298,6 +480,128 @@ async fn changed_remote_version_after_merge_adoption_restarts_review_and_link_fa
 }
 
 #[gpui_kit::test]
+async fn stale_merge_frame_actions_cannot_mutate_a_replacement_review(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    h.idle(cx).await;
+    open(
+        &h,
+        "/stale-merge-frame.txt",
+        b"a\nb\nc\nd\n",
+        "LOCAL_A\nb\nLOCAL_C\nd\n",
+        cx,
+    )
+    .await;
+    external(&h, "/stale-merge-frame.txt", b"REMOTE_A\nb\nREMOTE_C\nd\n");
+    h.click(cx, "read-remote-merge");
+    h.idle(cx).await;
+    h.click(cx, "merge-use-draft");
+    h.click(cx, "merge-next-conflict");
+    h.click(cx, "merge-use-remote");
+
+    let (old_review_id, old_actions) = cx
+        .update_window(h.window, |_, window, cx| {
+            window.render_frame(cx);
+            h.panel.read_with(cx, |panel, _| {
+                let review = panel
+                    .merge_review
+                    .as_ref()
+                    .checked_option("old merge review");
+                let actions = [
+                    "merge-use-draft",
+                    "merge-previous-conflict",
+                    "adopt-text-merge",
+                    "close-text-merge",
+                ]
+                .map(|id| (id, window.find(id).bounds().center()));
+                (review.review_id, actions)
+            })
+        })
+        .checked("paint and capture the old merge action frame");
+
+    external(
+        &h,
+        "/stale-merge-frame.txt",
+        b"REMOTE_NEW_A\nb\nREMOTE_NEW_C\nd\n",
+    );
+    cx.update_window(h.window, |_, window, cx| {
+        h.panel.update(cx, |panel, cx| {
+            panel.request_merge(window, cx);
+        });
+    })
+    .checked("start a fresh remote merge observation");
+    // Draining ready GPUI tasks alone neither advances the result receiver's
+    // timer nor waits for the real SSH worker. Keep the existing Harness::idle
+    // ceiling, but do not explicitly repaint the retained action frame.
+    let started = Instant::now();
+    loop {
+        cx.run_until_parked();
+        if cx.update(|cx| {
+            let panel = h.panel.read(cx);
+            !panel.busy && panel.operation_id.is_none()
+        }) {
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(12),
+            "replacement merge worker did not complete before stale-frame dispatch"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+        cx.executor().advance_clock(Duration::from_millis(1));
+    }
+
+    h.panel.read_with(cx, |panel, _| {
+        let review = panel
+            .merge_review
+            .as_ref()
+            .checked_option("replacement merge review");
+        assert_ne!(review.review_id, old_review_id);
+        assert_eq!(review.active, 0);
+        assert!(review.choices.iter().all(Option::is_none));
+    });
+    // Model a newer observation arriving after the replacement frame was
+    // painted. The retained listeners still carry the previous review ID, so
+    // they must fail closed without requiring another layout pass.
+    cx.update(|cx| {
+        h.panel.update(cx, |panel, _| {
+            panel
+                .merge_review
+                .as_mut()
+                .checked_option("replacement review for stale listener")
+                .review_id = uuid::Uuid::new_v4();
+        });
+    });
+
+    cx.update_window(h.window, |_, window, cx| {
+        // Do not repaint: these coordinates and listeners still belong to the
+        // old frame. Every retained action must fail closed against the new
+        // review identity.
+        for (_, position) in old_actions {
+            dispatch_pointer(window, position, cx);
+        }
+    })
+    .checked("dispatch retained old-frame merge actions");
+
+    h.panel.read_with(cx, |panel, cx| {
+        let review = panel
+            .merge_review
+            .as_ref()
+            .checked_option("current merge review after stale actions");
+        assert_eq!(review.active, 0);
+        assert!(review.choices.iter().all(Option::is_none));
+        assert_eq!(
+            panel.editor.read(cx).value().as_str(),
+            "LOCAL_A\nb\nLOCAL_C\nd\n"
+        );
+        assert!(panel.pending.is_none());
+    });
+    assert_eq!(
+        h.read("/stale-merge-frame.txt"),
+        b"REMOTE_NEW_A\nb\nREMOTE_NEW_C\nd\n"
+    );
+    assert_eq!(h.server.filesystem.atomic_writes_started(), 0);
+}
+
+#[gpui_kit::test]
 async fn patch_rejection_and_bilingual_full_review_preserve_state(cx: &mut TestAppContext) {
     let h = Harness::new(cx);
     h.idle(cx).await;
@@ -454,9 +758,21 @@ async fn complete_merge_versions_keep_literal_rows_and_two_axis_scroll_without_w
                 let maximum = h.panel.read(cx).text_review_scroll.max_offset();
                 assert!(maximum.x > px(100.) && maximum.y > px(100.));
                 let outer_before = h.panel.read(cx).tools_scroll.offset();
-                let outer=window.find("file-tools-scroll").bounds();
-                let top=viewport.origin.y.max(outer.origin.y);let bottom=viewport.bottom().min(outer.bottom());
-                assert!(bottom-top>px(10.),"version text viewport has a visible intersection {viewport:?} in {outer:?}");
+                let outer = window.find("file-tools-scroll").bounds();
+                let inline_body = window.find("text-merge-inline-body").bounds();
+                let top = viewport
+                    .origin
+                    .y
+                    .max(outer.origin.y)
+                    .max(inline_body.origin.y);
+                let bottom = viewport
+                    .bottom()
+                    .min(outer.bottom())
+                    .min(inline_body.bottom());
+                assert!(
+                    bottom - top > px(10.),
+                    "version text viewport has a visible intersection {viewport:?} in {outer:?} and {inline_body:?}"
+                );
                 let position=point(viewport.origin.x+px(12.),top+(bottom-top)/2.);
                 window.dispatch_event(
                     gpui_kit::MouseMoveEvent {

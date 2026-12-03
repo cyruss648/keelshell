@@ -47,9 +47,13 @@ Each source package retains its own acceptance scope; the ordinary character-inp
 
 The [file workspace](docs/product/FILES_WORKSPACE.md) gives browsing priority with two file lists and a dedicated path row. Vertical input browses file rows; horizontal input reveals remote columns. File actions and transfer settings expand on demand; batch upload/download and the queue remain accessible, preserving drafts and review rules across switches.
 
+Both lists support [keyboard browsing](docs/product/FILE_BROWSER_KEYBOARD.md): arrows, Shift ranges, paging, edge navigation and select all follow the visible order and scroll the cursor into view. Remote F2 followed by editing and Enter proposes a rename review; Delete proposes a deletion review. Both require separate confirmation. Local Enter only browses a folder or fills a transfer path.
+
 [Workspace layout](docs/product/WORKSPACE_LAYOUT.md) supports bounded nested horizontal/vertical splits, pointer and keyboard ratio controls, per-pane tabs, merging, focus and explicit saving. The repaired package has [scoped native evidence](docs/testing/records/2026-11-05-native-pane-layout.md) for four controlled macOS SSH channels, retained tool selection, pointer dragging on both axes, keyboard control of all three dividers and saved-layout readback. A fresh non-author combined review and Hallmark finish have passed for the inspected subset.
 
 Single-window startup restoration now restores the saved active window's pane layout, tab order and selection, with disconnected, unsaved and missing-connection states. Only an explicit Connect action authenticates using the current profile. Startup does not replay commands, transfers, tunnels or AI actions. Focused checks have passed; the full gate and new-package native checks are tracked in the [restoration record](docs/testing/records/2026-11-05-workspace-startup-restore.md). OS window positioning, multiple native windows, compact OS geometry and the complete platform matrix remain open. Commit, push and exact CI outcomes are recorded separately.
+
+The tunnel panel provides an explicit local configuration reload to recover rule management after a conflict. Drafts, live SSH and running tunnels are retained, while old reviews expire. Failed reads keep writes blocked and allow a retry after repair. Engineering and native acceptance are tracked in the [reload record](docs/testing/records/2026-11-16-tunnel-configuration-reload.md).
 
 ## Features
 
@@ -57,9 +61,9 @@ Single-window startup restoration now restores the saved active window's pane la
 | --- | --- |
 | **Connections** | One-time quick connections, folders, tags, favorites, recent connections and trash; reviewed bulk organization, import/export and encrypted profile sync; password, private key, SSH Agent and keyboard-interactive authentication; jump hosts and SOCKS5 / HTTP CONNECT upstream proxies |
 | **Remote terminals** | Session and per-pane tabs, nested splits, explicit layout saving and single-window startup restoration, ANSI/VT terminal, scrollback search, selection, paste and CJK input; manual reconnection in the original tab and optional bounded automatic reconnection |
-| **Remote files** | SFTP browsing, file and recursive directory transfers, pause and content-verified resumption; permissions, text editing, three-way merging with individual conflict choices and strict patch drafts; folder comparison, content verification, bidirectional merging and individually reviewed directory mirrors |
+| **Remote files** | SFTP browsing, file and recursive directory transfers, pause and content-verified resumption; reviewed ZIP/tar.gz packed uploads, server packing and downloaded extraction; permissions, text editing, three-way merging with individual conflict choices and strict patch drafts; folder comparison, content verification, bidirectional merging and individually reviewed directory mirrors |
 | **Commands and tasks** | Session history, snippets, explicit parameters, remote command/path completion; per-target batch commands, dependency workflows, finite schedules and read-only task history |
-| **Monitoring and networking** | Linux host status and per-device disk I/O, per-function capability status and explicit rechecks; listening sockets and remote DNS / TLS / HTTP(S) HEAD diagnostics; an explicitly reviewed, bounded [ICMP ping candidate](docs/product/ICMP_DIAGNOSTICS.md); local/remote TCP forwarding and loopback SOCKS5 tunnels; [reviewed named-rule creation, editing, deletion and stopping](docs/product/NAMED_TUNNEL_RULE_MANAGEMENT.md) |
+| **Monitoring and networking** | Linux host status and per-device disk I/O, macOS read-only resources and process listing; [Windows read-only monitoring implementation and acceptance boundaries](docs/product/WINDOWS_MONITORING.md); [per-function capabilities, unknown values and explicit rechecks](docs/product/MONITOR_CAPABILITIES.md); Linux TCP/UDP, macOS TCP listeners and bound UDP endpoints visible to the current account, and remote DNS / TLS / HTTP(S) HEAD diagnostics; an explicitly reviewed, bounded [ICMP ping candidate](docs/product/ICMP_DIAGNOSTICS.md); local/remote TCP forwarding and loopback SOCKS5 tunnels; [reviewed named-rule creation, editing, deletion and stopping](docs/product/NAMED_TUNNEL_RULE_MANAGEMENT.md); [user-managed SSH relays and reviewed path comparisons](docs/product/SSH_RELAY.md), with network conditions and native acceptance recorded separately |
 | **AI assistance** | Named model API / Codex CLI / Claude Code profiles; model discovery and connection testing, explicit context, complete request previews, answers, diagnostic suggestions and a finite Agent workflow reviewed each round; source-bound local knowledge saving, search and categories, reviewed editing and multi-selection batch deletion |
 | **External MCP** | External agents read explicitly granted session information, terminal fragments, SFTP and monitoring; commands and file changes are proposed for review and execution in the desktop app |
 | **Configuration recovery** | Up to eight local metadata snapshots rotated before saves; replacement previews, explicit confirmation, preserved originals and rejection of concurrent changes; credential stores stay independent |
@@ -72,6 +76,16 @@ The ICMP candidate admits only remote Linux iputils 20240117. Utility-reported a
 
 The [multi-selection and reviewed batch-transfer workflow](docs/product/FILE_BROWSER_BATCH_TRANSFERS.md) integrates selection, complete per-target previews and the transfer queue. Drag-and-drop upload has a controlled GPUI event path; native file-manager drag-and-drop retains separate acceptance gaps. See [HANDOFF](docs/HANDOFF.md) for current evidence and next steps.
 
+[Client-side archive transfers](docs/product/ARCHIVE_TRANSFERS.md) pack selected local files and folders into ZIP/tar.gz uploads, or download and extract one remote archive into a new local folder. Every member, path and size is reviewed before confirmation, sources are revalidated and existing targets are preserved. Format and size limits apply. macOS/Linux use directory handles for safe publication; Windows now integrates component-relative handles, private permissions and no-replace publication. Windows native filesystem and desktop workflows remain unverified. Platform-specific results are tracked in the [local backend record](docs/testing/records/2026-11-15-windows-local-backend.md); initial real OpenSSH interoperability is in the [archive test record](docs/testing/records/2026-11-15-reviewed-archive-transfer.md).
+
+[Server archives](docs/product/SERVER_ARCHIVES.md) pack sibling remote selections into a new ZIP/tar.gz. Confirm the complete read-only inspection command first, then separately review every member, digest, packing command and exact standard input. Completion requires full readback verification; download or extraction is a separate choice. The remote host needs macOS/Linux, Python 3.8+ and verifiable private permissions. Existing targets are preserved and unknown results remain isolated without automatic retry. Engineering, review and native acceptance scopes are tracked separately in the [server archive record](docs/testing/records/2026-11-15-server-archive-integration.md).
+
+[Terminal Zmodem](docs/product/ZMODEM.md) handles `rz` / `sz` on the existing SSH PTY. Uploads require review of complete paths, sizes and digests; each download requires its own new destination and confirmation. Ordinary input is blocked during the exchange, existing local targets are preserved, and verified file saves remain distinct from batch handshake completion. Receive cleanup waits for a bounded interval after confirmed output of the final reply and reports missing `OO` as an unconfirmed handshake; exact input handoff permits new input on the same shell. Strict completion still requires actual `OO`. Windows now integrates safe local file handling and file selection; native execution remains unverified, as tracked in the [local backend record](docs/testing/records/2026-11-15-windows-local-backend.md). Direct-TTY strict handshake compatibility and native interactions on all platforms retain separate acceptance gaps; see the [test record](docs/testing/records/2026-11-15-bounded-zmodem-farewell.md).
+
+[Server archive tool inspection](docs/product/ARCHIVE_TOOL_INSPECTION.md) reviews the complete fixed command before observing PATH resolution for seven tool names in the current SSH environment. A discovered path does not verify a version, feature or interoperability. tar.gz gains a [bounded PAX subset](docs/adr/0134-bounded-pax-archive-metadata.md) while retaining checks on ordinary and effective paths and the complete raw size. Both increments passed the combined engineering gate, real OpenSSH interoperability and independent source review. Native platform interactions remain open; see the [integration record](docs/testing/records/2026-11-15-archive-tools-pax-integration.md).
+
+[Tool versions and stream checks](docs/product/ARCHIVE_TOOL_INSPECTION.md#versions-and-stream-checks) use a separate approval to run seven fixed version invocations and tiny in-memory tar, gzip and Python archive samples. They create no files, read no user archives and never start Zmodem. zip, unzip, rz and sz functional checks remain explicitly untested; version text and passing samples authorize no subsequent transfer. The engineering gate, real OpenSSH, Linux helper checks and scoped nonauthor reviews passed; this batch's native desktop acceptance remains open. See the [batch record](docs/testing/records/2026-11-15-archive-tool-validation.md).
+
 The [local knowledge library](docs/product/AI_KNOWLEDGE_LIBRARY.md) organizes explicitly reviewed terminal summaries. Editing and deletion require preview and confirmation. [Reviewed batch deletion](docs/product/KNOWLEDGE_BULK_MANAGEMENT.md) selects up to 32 entries, includes hidden selections in the full review, writes nothing on cancel and persists once on confirmation. Management selection stays independent of [Ask attachments](docs/product/AI_KNOWLEDGE_CONTEXT.md). Sending still requires historical-source and complete-request review; starting a save immediately revokes affected old reviews. Engineering and new-package native results are tracked in the [integration record](docs/testing/records/2026-11-06-resource-knowledge-integration.md).
 
 [Host resource trends](docs/product/HOST_RESOURCE_TRENDS.md) reuse Linux sampling on the current authenticated session to show up to 60 CPU and memory samples from the last five minutes. Unknown values are not zeros; pauses, errors and counter anomalies break the series. Drawing and theme changes add no remote commands. History stays in that session's memory; real sampling and native platform coverage have separate acceptance in the integration record.
@@ -79,6 +93,28 @@ The [local knowledge library](docs/product/AI_KNOWLEDGE_LIBRARY.md) organizes ex
 [Per-function monitoring capabilities](docs/product/MONITOR_CAPABILITIES.md) preserve valid resources when filesystem, process or listener tools are unavailable, with reasons, actual check ages and an explicit recheck. [Knowledge categories](docs/product/KNOWLEDGE_CATEGORIES.md) provide all, uncategorized and category counts with intersecting text filters; category changes require review, and labels remain local. Combined engineering and same-package native progress for both additions are recorded in the [acceptance record](docs/testing/records/2026-11-06-monitor-knowledge-categories.md).
 
 [Text-format preservation](docs/product/REMOTE_TEXT_FORMAT.md) retains one leading UTF-8 BOM and the original uniform LF/CRLF policy; mixed or CR-only drafts stay verbatim. Review and complete target readback compare exact bytes without forcing a final newline. Incompatible format changes require a new read and review. The new package has scoped macOS observations of BOM/CRLF cancel and confirmed saving; see the [format record](docs/testing/records/2026-11-06-editor-format.md) for full scope.
+
+[Explicit read encodings](docs/product/REMOTE_TEXT_FORMAT.md) add GBK, GB18030,
+Big5, Shift_JIS and Windows-1252. The choice affects the next open; the current
+document retains its save format. Reads and saves require exact lossless round
+trips, rejecting unmappable characters and silent best-fit substitutions before
+writing. Original byte backups, complete target readback and dirty-draft reread
+approval remain. Engineering, real OpenSSH, independent review and native scopes
+are tracked in the [batch record](docs/testing/records/2026-11-15-legacy-editor-encodings.md).
+
+The remote draft area supports macOS `Cmd+S` / `Cmd+F` and Windows/Linux
+`Ctrl+S` / `Ctrl+F`. Save opens the complete review and still needs separate
+confirmation; Find focuses search within the local draft. Terminal and other
+inputs retain their own shortcuts. UTF-16 save reviews describe final LF/CR
+characters. Engineering, native keys and complete byte readback have separate
+scope in the [batch record](docs/testing/records/2026-11-16-editor-keyboard-native.md).
+
+Reviewed saves completely reread and compare the original backup before replacing
+the target. A failed backup check retains the draft and old baseline and states
+that this target replacement has not started. Failed readback after target
+publication has a separate message; hover the compact status for full details.
+Design, engineering and native boundaries are in the
+[backup verification record](docs/testing/records/2026-11-17-editor-backup-readback.md).
 
 [Reviewed traceroute](docs/product/TRACEROUTE_DIAGNOSTICS.md) exposes explicit UDP/ICMP, IPv4/IPv6 and bounded probe options with complete target and command review. Missing hops and stars remain unknown. The same package's real SSH UI returned one-hop replies for UDP loopback in both IP families. Scoped native coverage, incomplete merge acceptance and the footer-action accessibility issue are tracked in the [native record](docs/testing/records/2026-11-06-editor-traceroute-native.md); engineering evidence is in the [combined record](docs/testing/records/2026-11-06-editor-traceroute-integration.md).
 
@@ -120,7 +156,7 @@ If you use [mise](https://mise.jdx.dev/), run a repository task such as `mise ru
 
 1. Fill in **Quick connect** on the home screen with a host, port and username to start a one-time SSH session. Choose **Save as connection…** when you want to reuse it.
 2. Verify the server fingerprint against a trusted source and authenticate. A changed saved fingerprint blocks the connection until reviewed.
-3. Use the remote terminal and file panel. Linux hosts also provide monitoring; configure an AI provider/model when needed.
+3. Use the remote terminal and file panel. Linux/macOS hosts provide monitoring according to their available capabilities; configure an AI provider/model when needed.
 
 Copy an existing OpenSSH configuration and use **Import SSH config** to review supported exact Host and jump-host entries. Import does not execute commands from the configuration.
 

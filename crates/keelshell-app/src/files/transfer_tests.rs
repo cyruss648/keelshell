@@ -21,6 +21,12 @@ use super::{
 
 #[path = "action_view_tests.rs"]
 mod action_view_tests;
+#[path = "archive_inspection_tests.rs"]
+mod archive_inspection_tests;
+#[path = "archive_tests.rs"]
+mod archive_tests;
+#[path = "archive_validation_tests.rs"]
+mod archive_validation_tests;
 #[path = "batch_tests.rs"]
 mod batch_tests;
 #[path = "browser_tests.rs"]
@@ -29,6 +35,10 @@ mod browser_tests;
 mod conflict_merge_tests;
 #[path = "drop_tests.rs"]
 mod drop_tests;
+#[path = "editor_backup_tests.rs"]
+mod editor_backup_tests;
+#[path = "editor_encoding_tests.rs"]
+mod editor_encoding_tests;
 #[path = "fixture_isolation_tests.rs"]
 mod fixture_isolation_tests;
 #[path = "mirror_independent_tests.rs"]
@@ -55,6 +65,8 @@ mod review_independent_tests;
 mod review_viewport_tests;
 #[path = "review_visibility_tests.rs"]
 mod review_visibility_tests;
+#[path = "server_archive_tests.rs"]
+mod server_archive_tests;
 #[path = "workspace_layout_tests.rs"]
 mod workspace_layout_tests;
 
@@ -212,6 +224,41 @@ impl Harness {
         })
         .await;
     }
+    fn diagnostic(&self, cx: &impl AppContext) -> String {
+        // Failure evidence contains fixed labels and counts only. Neither
+        // operation payloads nor transfer paths may reach a shared CI log.
+        self.panel.read_with(cx, |panel, _| {
+            format!(
+                "busy={} operation_id_present={} pending_kind={} resume_mode={} \
+                 transfer={:?} isolation_present={} close_hold={} \
+                 recovery_loading={} recovery_records={} atomic_writes_started={} status=[{}]",
+                panel.busy,
+                panel.operation_id.is_some(),
+                archive_tests::pending_kind(&panel.pending),
+                panel.resume_mode,
+                panel
+                    .transfer
+                    .as_ref()
+                    .map(|state| (state.phase, state.transferred, state.total)),
+                panel.isolation_target.is_some(),
+                panel.window_close_busy(),
+                panel.recovery_loading,
+                panel.recovery_records.len(),
+                self.server.filesystem.atomic_writes_started(),
+                archive_tests::safe_review_status(&panel.status),
+            )
+        })
+    }
+    fn expect_resume_review(&self, cx: &impl AppContext) {
+        assert!(
+            self.panel.read_with(cx, |panel, _| matches!(
+                panel.pending,
+                Some((_, Operation::ResumeFile(_)))
+            )),
+            "file continuation did not produce an immutable review: {}",
+            self.diagnostic(cx)
+        );
+    }
     fn local_input(&self, cx: &mut TestAppContext, path: &std::path::Path) {
         cx.update_window(self.window, |_, window, cx| {
             self.panel.read(cx).local.clone().update(cx, |input, cx| {
@@ -242,7 +289,17 @@ fn reveal_file_control(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App, id
         | "compare-directories"
         | "use-local-selection"
         | "use-local-folder"
-        | "download-into-local-folder" => Some("toggle-file-transfer-settings"),
+        | "download-into-local-folder"
+        | "archive-name-draft"
+        | "archive-format-zip"
+        | "archive-format-tar-gz"
+        | "review-archive-upload"
+        | "review-archive-extract"
+        | "review-server-archive"
+        | "review-archive-tool-inspection"
+        | "toggle-archive-tool-details"
+        | "review-archive-tool-validation"
+        | "toggle-archive-validation-details" => Some("toggle-file-transfer-settings"),
         _ => None,
     };
     if window
@@ -255,20 +312,37 @@ fn reveal_file_control(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App, id
     }
     // The explicit review/editor replaces this pane instead of adding another
     // offscreen tools card. Its fixed controls need no old tools scroll owner.
-    if ["file-editor-expanded", "file-review-expanded"]
-        .iter()
-        .any(|surface| {
-            window.try_find(*surface).is_some_and(|pane| {
-                window
-                    .try_find(gpui_kit::SharedString::from(id.to_owned()))
-                    .is_some_and(|control| {
-                        control.visible()
-                            && control.bounds().origin.y >= pane.bounds().origin.y
-                            && control.bounds().bottom() <= pane.bounds().bottom()
-                    })
-            })
+    if [
+        "file-editor-expanded",
+        "file-review-expanded",
+        "file-merge-expanded",
+    ]
+    .iter()
+    .any(|surface| {
+        window.try_find(*surface).is_some_and(|pane| {
+            window
+                .try_find(gpui_kit::SharedString::from(id.to_owned()))
+                .is_some_and(|control| {
+                    control.visible()
+                        && control.bounds().origin.y >= pane.bounds().origin.y
+                        && control.bounds().bottom() <= pane.bounds().bottom()
+                })
         })
+    }) {
+        return;
+    }
+    if matches!(
+        id,
+        "merge-previous-conflict"
+            | "merge-next-conflict"
+            | "merge-use-draft"
+            | "merge-use-remote"
+            | "merge-use-manual"
+            | "merge-manual-draft"
+            | "merge-manual-input"
+    ) && window.try_find("text-merge-inline-body").is_some()
     {
+        reveal_inline_merge_body_control(window, cx, id);
         return;
     }
     // Foreground inspection has a fixed footer cancel; a transfer's individual
@@ -290,13 +364,19 @@ fn reveal_file_control(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App, id
                 | "clear-file-selection"
                 | "toggle-file-actions"
                 | "toggle-file-transfer-settings"
+                | "file-read-encoding"
         )
         || (id == "cancel-active-file-operation" && window.try_find("file-transfer-card").is_none())
     {
         return;
     }
+    let scroll_surface = if window.try_find("file-transfer-queue-details").is_some() {
+        "file-transfer-queue-details"
+    } else {
+        "file-tools-scroll"
+    };
     for _ in 0..6 {
-        let outer = window.find("file-tools-scroll").bounds();
+        let outer = window.find(scroll_surface).bounds();
         let queue_control = ["select-transfer-", "cancel-transfer-", "pause-transfer-"]
             .iter()
             .any(|prefix| id.starts_with(prefix));
@@ -355,13 +435,116 @@ fn reveal_file_control(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App, id
         );
         window.render_frame(cx);
     }
-    let viewport = window.find("file-tools-scroll").bounds();
+    let viewport = window.find(scroll_surface).bounds();
     let target = window.find(gpui_kit::SharedString::from(id.to_owned()));
     assert!(
         target.visible()
             && target.bounds().origin.y >= viewport.origin.y
             && target.bounds().bottom() <= viewport.bottom(),
         "{id} must be reachable with platform scrolling: {:?} in {viewport:?}",
+        target.bounds()
+    );
+}
+
+fn reveal_inline_merge_body_control(
+    window: &mut gpui_kit::Window,
+    cx: &mut gpui_kit::App,
+    id: &str,
+) {
+    for _ in 0..8 {
+        let outer = window.find("file-tools-scroll").bounds();
+        let body = window.find("text-merge-inline-body");
+        let target = window.find(gpui_kit::SharedString::from(id.to_owned()));
+        if target.visible()
+            && target.bounds().origin.y >= body.bounds().origin.y
+            && target.bounds().bottom() <= body.bounds().bottom()
+        {
+            return;
+        }
+
+        if !body.visible()
+            || body.bounds().origin.y < outer.origin.y
+            || body.bounds().bottom() < outer.origin.y
+        {
+            // The outer tools viewport is at its tail while the inline body
+            // is above it. Use the outer gutter so the event cannot be
+            // consumed by the nested body or its action controls.
+            let position = point(
+                outer.origin.x + px(2.),
+                outer.origin.y + outer.size.height / 2.,
+            );
+            window.dispatch_event(
+                gpui_kit::MouseMoveEvent {
+                    position,
+                    ..Default::default()
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.dispatch_event(
+                gpui_kit::ScrollEvent {
+                    position,
+                    delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(100_000.))),
+                    ..Default::default()
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.render_frame(cx);
+            continue;
+        }
+
+        // The body has a nested conflict-details viewport at its center.
+        // Target the heading strip so the wheel belongs to the inline body
+        // handle and can reveal the lower conflict controls.
+        let body_bounds = body.bounds();
+        let target_bounds = target.bounds();
+        let delta_y = if target_bounds.bottom() < body_bounds.origin.y {
+            body_bounds.origin.y - target_bounds.origin.y + px(8.)
+        } else if target_bounds.bottom() > body_bounds.bottom() {
+            body_bounds.bottom() - target_bounds.bottom() - px(8.)
+        } else {
+            return;
+        };
+        let position = if target_bounds.bottom() < body_bounds.origin.y {
+            // At the inline body's tail the heading is scrolled away. Use
+            // the scrollbar gutter so the event still targets the body
+            // viewport instead of a lower conflict control.
+            point(
+                body_bounds.right() - px(4.),
+                body_bounds.origin.y + body_bounds.size.height / 2.,
+            )
+        } else {
+            point(body_bounds.origin.x + px(4.), body_bounds.origin.y + px(8.))
+        };
+        window.dispatch_event(
+            gpui_kit::MouseMoveEvent {
+                position,
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.dispatch_event(
+            gpui_kit::ScrollEvent {
+                position,
+                delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), delta_y)),
+                touch_phase: gpui_kit::TouchPhase::Started,
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.render_frame(cx);
+    }
+
+    let body = window.find("text-merge-inline-body").bounds();
+    let target = window.find(gpui_kit::SharedString::from(id.to_owned()));
+    assert!(
+        target.visible()
+            && target.bounds().origin.y >= body.origin.y
+            && target.bounds().bottom() <= body.bottom(),
+        "{id} must be reachable with nested inline-body scrolling: {:?} in {body:?}",
         target.bounds()
     );
 }
@@ -1252,12 +1435,22 @@ async fn explicit_download_continuation_preserves_partial_bytes_until_confirmati
     })
     .checked("review selected download continuation");
     h.idle(cx).await;
+    h.expect_resume_review(cx);
     assert_eq!(
         std::fs::read(&destination).checked("partial local bytes"),
         bytes[..4096]
     );
     h.click(cx, "confirm-file-operation");
     h.idle(cx).await;
+    assert_eq!(
+        h.panel.read_with(cx, |panel, _| panel
+            .transfer
+            .as_ref()
+            .map(|state| state.phase)),
+        Some(TransferPhase::Completed),
+        "confirmed file continuation did not complete: {}",
+        h.diagnostic(cx)
+    );
     assert_eq!(
         std::fs::read(&destination).checked("completed local continuation"),
         bytes
@@ -1443,20 +1636,43 @@ async fn ordinary_folder_transfer_pause_and_cancel_preserve_partial_tree_status(
     std::fs::create_dir(&folder).checked("ordinary source tree");
     let data = vec![0x4e; 768 * 1024];
     std::fs::write(folder.join("data.bin"), &data).checked("ordinary tree source");
-    h.server.filesystem.set_transfer_write_delay(55);
+    // Keep this directory upload incomplete until the real session receives
+    // pause. UI rendering speed must not decide whether pause can be clicked.
+    let hold = h
+        .server
+        .filesystem
+        .hold_transfer_writes_after_first("/ordinary-tree/data.bin")
+        .checked("hold the ordinary tree's second WRITE before mutation and ACK");
     h.local_input(cx, &folder);
     h.click(cx, "upload-directory");
     h.idle(cx).await;
     h.click(cx, "confirm-file-operation");
     cx.wait_for(h.window, Duration::from_secs(8), |_, cx| {
-        h.panel
-            .read(cx)
-            .transfer
-            .as_ref()
-            .is_some_and(|s| s.transferred > 0 && s.phase == TransferPhase::Running)
+        hold.entered() > 0
+            && h.panel
+                .read(cx)
+                .transfer
+                .as_ref()
+                .is_some_and(|s| s.transferred > 0 && s.phase == TransferPhase::Running)
     })
     .await;
+    let pause = h.panel.read_with(cx, |panel, _| {
+        super::test_server::pause_handoff_fixture::PauseHandoff::install(
+            panel
+                .transfer_pause
+                .as_ref()
+                .checked_option("ordinary tree's selected pause channel"),
+            false,
+        )
+    });
     h.click(cx, "pause-file-transfer");
+    cx.wait_for(h.window, Duration::from_secs(5), |_, _| pause.forwarded())
+        .await;
+    assert!(
+        !hold.expired() && !pause.expired(),
+        "ordinary tree pause must reach the real session before releasing its WRITE"
+    );
+    hold.release();
     h.phase(cx, TransferPhase::Paused).await;
     h.click(cx, "cancel-active-file-operation");
     h.idle(cx).await;

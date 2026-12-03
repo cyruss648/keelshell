@@ -1,0 +1,62 @@
+{
+  "status": "PASS",
+  "definition": "Counts are separate evidence categories, not an inflated total of product tests. Receipt reconciliation does not execute product tests again.",
+  "product_tests": {
+    "passed": 20,
+    "failed": 0,
+    "ignored": 0,
+    "suite_invocations": 3,
+    "exact_selected_names_verified": 20
+  },
+  "source_input_verifications": {
+    "unique_inputs": 777,
+    "before_passed": 777,
+    "after_passed": 777,
+    "failed": 0,
+    "byte_count_and_sha256_observations": 1554,
+    "aggregate": "987479836eb2f2a252e681769356d0beaaeb37342c7416013abc1bc3b772c36f"
+  },
+  "scoped_files": {
+    "count": 6,
+    "before_after_identical": true,
+    "helper_matches_base_and_observed_HEAD": true
+  },
+  "binary": {
+    "path": "/Users/hdh/.codex/worktrees/editor-unicode-codec-20261114/keelshell/work/mcp-pinned-target-integration-20261117/review-bin/app-tests-r4",
+    "bytes": 276358864,
+    "sha256": "b3b20e5e4d0374a856ba5cfe9aefbb73507cc1a232028890753f4165f8f54b83",
+    "unchanged_before_after": true,
+    "child_invocations": 5,
+    "digest_observations_in_child_receipts": 10,
+    "snapshot_digest_observations": 2
+  },
+  "inventory": {
+    "invocations": 2,
+    "names_each": 1411,
+    "exact_order_matches_parent_and_each_other": true,
+    "first_proposal_names": 5
+  },
+  "child_processes": {
+    "count": 5,
+    "exit_zero": 5,
+    "reaped": 5,
+    "timed_out": 0,
+    "stderr_bytes_total": 0
+  },
+  "head": {
+    "base": "f51b68c2251e1e27b354de48ba5af27c8d476682",
+    "observed_before": "b44391b0bb47e7c1c2a11f09928263de167df44f",
+    "observed_after": "b44391b0bb47e7c1c2a11f09928263de167df44f",
+    "committed_delta_paths": 11,
+    "committed_non_docs_paths": 0
+  },
+  "preserved_parent_files": {
+    "count": 11,
+    "hash_and_size_matches": 11
+  },
+  "builds": 0,
+  "cargo_commands": 0,
+  "native_ui_actions": 0,
+  "external_network_actions": 0,
+  "loopback_fixture_network": "Executed by the authorized isolated prebuilt tests; no external-network operation."
+}

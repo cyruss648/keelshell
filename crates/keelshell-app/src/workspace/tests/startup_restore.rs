@@ -16,7 +16,7 @@ fn pane(value: u128) -> PaneNodeId {
     PaneNodeId(id(value))
 }
 
-fn scene(active_empty: bool) -> AppState {
+pub(super) fn scene(active_empty: bool) -> AppState {
     let mut profile = Connection::new("Current saved profile", "restore.invalid", "reader");
     profile.id = id(1);
     profile.auth = AuthMethod::Password;
@@ -116,6 +116,7 @@ fn assert_inert(workspace: &Workspace, cx: &App) {
     assert!(workspace.terminal_observers.is_empty());
     assert!(workspace.terminal_focus.is_empty());
     assert!(workspace.tunnel_subscriptions.is_empty());
+    assert!(workspace.tunnel_reload_subscriptions.is_empty());
     assert!(workspace.tunnel_owners.is_empty());
     assert!(workspace.command_histories.is_empty());
     assert!(workspace.command_target.is_none());
