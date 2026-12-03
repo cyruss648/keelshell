@@ -88,6 +88,57 @@ CUA 绑定当前临时包并取得以下观察：
 `UNVERIFIED`。当前源码的 `review_viewport` 和相关文件布局专项仍覆盖 `900×580`，
 但这不能代替物理窗口证据。
 
+## 隔离环境下的真实 SSH/SFTP 编辑闭环
+
+第一次通过 `.app` 路径直接启动的观察没有可传递的 `KEELSHELL_DATA_DIR` 绑定，
+只保留为原始观察，不计入隔离验收。随后从终端以以下方式启动包内 Mach-O，并由
+原生控制器绑定 `app.keelshell.desktop`：
+
+```text
+KEELSHELL_DATA_DIR=/tmp/keelshell-continue-20261203/native-data-ssh-rerun \
+  /tmp/keelshell-continue-20261203/package-macos/KeelShell.app/Contents/MacOS/keelshell-app
+```
+
+使用本机自有临时 OpenSSH 夹具、固定 ed25519 客户端密钥和一次性主机指纹，未连接
+外部或客户主机。隔离数据目录实际生成 `state.json` 和备份文件，应用界面显示
+中文工作区与真实端点 `hdh@127.0.0.1:64982`。
+
+- 公钥认证完成，首次主机指纹显示后明确点击信任并重新连接。
+- 终端输入 `printf isolated-native-command`，真实终端显示同样的输出并返回 shell
+  提示符。
+- SFTP 读取夹具目录中的 `fixture.txt`，编辑器显示原始 `base line` 与
+  `second line`。
+- 在真实编辑器中改为 `base line` 与 `edited native`，滚动到编辑器动作区并通过
+  完整保存审核确认。审核显示 `24 → 24 字节`、UTF-8、LF、权限 `0644`、完整结果和
+  固定确认/取消操作。
+- 应用回报“远程文件已原子保存并完整读回”，并显示原内容备份路径。
+- 独立 SSH 读回确认目标为 24 字节，SHA-256 为
+  `29611efb953740f8b2bcb39976f9826a5091bb8426c43b0ad916f32c4cef2bc4`，正文为
+  `base line\nedited native\n`。
+- 独立 SSH 读回确认第二次保存产生的原内容备份为 24 字节、同一 SHA-256 和同一正文。
+  第一轮运行产生的 22 字节原始备份 SHA-256 为
+  `336ba86b62bfb9f606377f104bde4cd56b4cb520937088f0740c5c592a310bfa`，正文为
+  `base line\nsecond line\n`。
+- OpenSSH 夹具进程和隔离应用均在回执核对后停止，临时私钥和 sshd 配置不进入 Git。
+
+这次闭环覆盖当前 macOS arm64 包上的真实 SSH 公钥认证、主机指纹确认、终端输入、
+SFTP 读取、编辑器动作可达性、保存审核、原子发布和目标/备份完整读回。三方合并、
+迟到新草稿、连续无换行保存、物理 `900×580`、Windows/Linux、IME、VoiceOver/NVDA
+和真实客户主机仍保持开放。
+
+## 同一工作树的真实 OpenSSH 互操作
+
+在应用层补验前后，使用当前工作树的自有 disposable loopback OpenSSH 夹具串行执行：
+
+- 普通 SSH/SFTP/PTY 互操作：`18 passed / 0 failed`，Darwin，48.888 秒。
+- 本地、远端和 SOCKS loopback 转发：`6 passed / 0 failed`，Darwin，2.416 秒。
+- Darwin 资源/进程/端口监控：`15 passed / 0 failed`，Darwin，5.815 秒。
+
+三次回执的 `cleanup.observed_processes_stopped`、`cleanup.owned_processes_stopped` 和
+`cleanup.temporary_directory_removed` 均为 `true`。夹具脚本没有修改用户 SSH 配置，
+临时 host/client key 只在脚本自有目录内使用并在结束时回收。三次结果的边界仍是
+loopback 协议与受控本机 Darwin 夹具，不能扩大为客户主机、Windows/Linux 或发行验收。
+
 ## 边界
 
 本次没有连接真实客户主机，没有执行真实 Provider/OAuth 请求，没有创建业务 Run，没有

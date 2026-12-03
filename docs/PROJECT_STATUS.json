@@ -93,13 +93,13 @@
       "status": "limited_native",
       "stage": "源码修复已整合，当前专项通过，原生编辑闭环待验",
       "summary": "inline 编辑器底部动作和三方合并视口修复已在当前 main 重新编译验证。review_viewport 12/12、conflict_merge 35/35、editor_format 20/20 和严格 Clippy 均通过。",
-      "acceptance": "历史底部动作源码阻断已关闭，当前 macOS 包尚未完成真实 SSH/SFTP 合并采用、确认保存、late-save 和连续零换行保存。",
+      "acceptance": "历史底部动作源码阻断已关闭，隔离环境变量绑定的当前 macOS 包已完成真实 SSH/SFTP 读取、编辑、审核保存、原子发布、目标和原始备份完整读回；三方合并采用、late-save 和连续零换行保存仍开放。",
       "evidence": [
         "docs/adr/0121-inline-merge-review-viewport.md",
         "docs/adr/0122-editor-format-and-late-readback-regressions.md",
         "docs/testing/records/2026-12-03-editor-accessibility-and-macos-window.md"
       ],
-      "next": "使用当前隔离包和自有 SSH/SFTP 夹具完成 macOS 编辑器合并与保存闭环，再进入非作者复核和其他平台验收。"
+      "next": "使用当前隔离包和自有 SSH/SFTP 夹具完成三方合并采用、late-save 和连续无换行保存，再进入非作者复核和其他平台验收。"
     },
     {
       "id": "platform-release",
@@ -126,7 +126,7 @@
     },
     "native": {
       "status": "limited",
-      "details": "当前隔离 macOS arm64 包实际启动，取得 Graphite/Lavender、中文/英文、两窗创建、退出审核和自然退出观察。物理 900×580 未能通过当前控制器完成缩放，真实编辑器闭环、Windows/Linux、IME 和辅助技术仍 HOLD。"
+      "details": "当前隔离 macOS arm64 包在绑定 KEELSHELL_DATA_DIR 的启动方式下实际运行，取得真实 SSH 公钥认证、终端命令、SFTP 编辑器保存和目标/备份完整读回，以及此前的主题、语言和两窗观察。物理 900×580 未能通过当前控制器完成缩放，三方合并、late-save、Windows/Linux、IME 和辅助技术仍 HOLD。"
     },
     "release": {
       "status": "open",

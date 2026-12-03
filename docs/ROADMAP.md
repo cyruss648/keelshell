@@ -11,6 +11,7 @@ SHA-256 为 `43c37301daf54260c50baead08b71ff49140bd4c96a0d45b3f82aa7b453d82d8`�
 ## 2026-12-03 当前批次
 
 - 当前主线重新编译后的编辑器专项已通过：`review_viewport` `12/12`、`conflict_merge` `35/35`、`editor_format` `20/20`，严格 Clippy 和应用构建通过。隔离 macOS arm64 包完成三主题中的 Graphite/Lavender 观察、中英文切换、两窗创建、退出审核和自然退出；物理 `900×580`、真实 SSH/SFTP 编辑闭环、Windows/Linux 桌面和发行安装仍开放，见[补验记录](testing/records/2026-12-03-editor-accessibility-and-macos-window.md)。
+- 隔离环境变量绑定的当前包已完成真实本机 OpenSSH 公钥认证、终端命令、SFTP 读取、编辑器底部动作、完整保存审核、原子发布、目标和原内容备份完整读回。普通 OpenSSH/SFTP/PTY `18/18`、loopback 转发 `6/6`、Darwin 监控 `15/15` 通过；三方合并、迟到新草稿、连续无换行保存、物理 `900×580`、Windows/Linux 桌面和发行安装仍开放。
 - MCP 文件审核固定目标栏已实现，覆盖固定目标身份、审核状态、规范远端路径、长路径横向检查、长 diff 纵向检查和固定底部操作区。
 - 窗口关闭审核已补齐关闭意图、聚合范围、稳定窗口序号、主机上下文、会话／文件草稿摘要和未知清理提示。19 项窗口专项与受影响包严格 Clippy 已通过，见[ADR0164](adr/0164-window-close-review-surface.md)和[测试记录](testing/records/2026-12-02-window-close-review.md)。
 - `workspace::tests::mcp::first_proposal` 专项 5/0/0 通过，测试矩阵覆盖三主题、Light/Dark、中文/英文、900×580 和 1440×900。

@@ -5,8 +5,9 @@
 当前 `main` `49f46b7e` 重新编译后的 `review_viewport` 为 `12 passed / 0 failed`，
 `conflict_merge` 为 `35 passed / 0 failed`，覆盖合并采用、完整保存审核、迟到新草稿、
 固定动作区、内联滚动和最小支持尺寸的 GPUI 路径。历史 inline 底部动作源码阻断已
-关闭。当前包上的真实 SSH/SFTP 合并采用与确认保存仍待原生补验，不能由这些 headless
-结果代替。见[补验记录](../testing/records/2026-12-03-editor-accessibility-and-macos-window.md)。
+关闭。隔离环境变量绑定的当前包已完成真实 SSH/SFTP 编辑、完整保存审核、原子发布和
+目标/备份完整读回。三方合并采用、迟到新草稿和连续无换行保存的原生回归仍待补验，
+不能由 headless 结果代替。见[补验记录](../testing/records/2026-12-03-editor-accessibility-and-macos-window.md)。
 
 文件编辑使用当前已认证 SSH 的 SFTP 通道。打开文件时读取完整字节，并检查父目录、
 叶类型、打开句柄、大小、权限和修改时间；只接受明确的常规 UTF-8 文件，拒绝 NUL、
