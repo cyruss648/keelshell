@@ -4,15 +4,15 @@
     "name": "KeelShell",
     "repository": "https://github.com/cyruss648/keelshell",
     "branch": "main",
-    "revision": "cfdee966c144a1da77aae1a15e5e863b0ccfe80c",
-    "revision_short": "cfdee96",
-    "updated_at": "2026-12-03T16:20:00+08:00",
+    "revision": "8c1749e1315d3de3c5d2f35f7c97c2f899cd607a",
+    "revision_short": "8c1749e",
+    "updated_at": "2026-12-03T18:28:13+08:00",
     "timezone": "Asia/Shanghai"
   },
   "session": {
-    "state": "handoff_ready",
-    "headline": "main 已整合并完成最终门禁与资源清理，可以交接",
-    "detail": "main 已完成窗口生命周期与视觉整合，AI 审核命令片段保存、一次性审核绑定、保存回调上下文校验、会话标签生命周期投影、TransportGate、磁盘监控选择器回归修复、审核绑定回收和 Windows CDB 离线诊断脚本均已进入 main。Rust/Cargo 实测为 1.100.1，最终 scripts/check.py 已返回 0，workspace 为 3505 passed / 0 failed / 68 ignored，应用为 1428 passed / 0 failed / 2 ignored，Python 工具测试为 542 tests / 3 skipped。基础仓库已切换到 main，本地和远端只保留 main，专属 worktree、target、work 和临时文件已清理。",
+    "state": "in_progress",
+    "headline": "编辑器动作可达性与 macOS 多窗口补验已记录，产品验收继续进行",
+    "detail": "当前 main 已重新编译并通过编辑器 review_viewport 12/12、conflict_merge 35/35、editor_format 20/20 以及严格 Clippy。隔离 macOS arm64 包已完成主题、语言、两窗创建、退出审核和自然退出观察。物理 900×580、真实 SSH/SFTP 编辑闭环、Windows/Linux 桌面、辅助技术和发行安装仍开放。",
     "started_at": "2026-11-07T14:05:09+08:00",
     "owner": "Codex local session",
     "next": "新主机或新 AI 会话读取交接文档后，从第一个未完成的产品验收阶段继续推进。"
@@ -20,10 +20,10 @@
   "summary": {
     "headline": "main 已完成当前批次整合，产品目标仍在进行中",
     "facts": [
-      "当前功能源码基线为 f0e43e241c576aecc49d9323a998d9e25f55f2bc，最终仓库 HEAD、local、tracking 和 remote SHA 均为 cfdee966c144a1da77aae1a15e5e863b0ccfe80c。",
+      "当前功能源码基线为 49f46b7ee36b21efe6bfaa7d0400da84a603d48c，当前补验在该源码上重新编译并绑定到隔离 macOS arm64 包。",
       "本机实际使用 Rust/Cargo 1.100.1，workspace 集中声明最低 Rust 版本 1.100，仓库不固定精确 Rust 工具链，直接 registry 依赖继续集中在 workspace.dependencies 并使用 x.y 声明。",
       "当前续接专项为命令审核目标 1 项、片段编辑器 11 项、AI 片段保存 10 项、审核绑定 3 项、session tabs 9 项、tooltip i18n 5 项、生命周期回归 4 项、审核绑定回收 1 项、SSH bridge 15 项、ZModem 关闭控制 1 项和 worker 启动错误显示 1 项通过，相关源码已整合到 main。",
-      "当前 main 的完整 scripts/check.py 已返回 0，workspace 为 3505 passed / 0 failed / 68 ignored，其中 keelshell-app 为 1428 passed / 0 failed / 2 ignored，Python 工具测试为 542 tests / 3 skipped，格式、严格 Clippy、依赖策略和三个 controller 阶段均通过。Windows CDB 脚本专项为 85 tests / 83 passed / 2 skipped。三平台真实桌面、真实 SSH/Podman 长流程和发行验收仍开放。"
+      "当前 main 的完整 scripts/check.py 历史结果为 3505 passed / 0 failed / 68 ignored，其中 keelshell-app 为 1428 passed / 0 failed / 2 ignored，Python 工具测试为 542 tests / 3 skipped。当前补验的编辑器专项为 12/12、35/35、20/20，严格 Clippy 和应用构建通过。三平台真实桌面、真实 SSH/Podman 长流程和发行验收仍开放。"
     ]
   },
   "workstreams": [
@@ -78,25 +78,28 @@
       "status": "limited_native",
       "stage": "源码已整合到 main，独立复核与原生矩阵开放",
       "summary": "空白新窗、独立会话/草稿/审核、安全关闭、worker 回收与共享 StateStore 协调已进入 main。",
-      "acceptance": "工程实现已进入 main，独立非作者复核、macOS 多窗口和 Windows/Linux 原生矩阵仍开放。",
+      "acceptance": "隔离 macOS arm64 包已观察两窗创建、工作区计数、退出审核摘要和自然退出；独立非作者复核、Windows/Linux 和有会话/草稿的完整关闭矩阵仍开放。",
       "evidence": [
         "docs/HANDOFF.md",
-        "docs/ROADMAP.md"
+        "docs/ROADMAP.md",
+        "docs/testing/records/2026-12-03-editor-accessibility-and-macos-window.md"
       ],
-      "next": "完成最终独立复核和三平台多窗口原生验收。"
+      "next": "继续完成当前包的有会话/草稿关闭路径、非作者复核和 Windows/Linux 多窗口原生验收。"
     },
     {
       "id": "editor-accessibility",
       "title": "编辑器动作可达性",
       "priority": "P1",
-      "status": "blocked",
-      "stage": "修复与复核待完成",
-      "summary": "原生观察发现 inline 编辑器底部动作难以触达，当前仍需专项修复、独立复核和原生回归。",
-      "acceptance": "合并采用/保存、late-save 和连续零换行保存仍为 NOT_RUN。",
+      "status": "limited_native",
+      "stage": "源码修复已整合，当前专项通过，原生编辑闭环待验",
+      "summary": "inline 编辑器底部动作和三方合并视口修复已在当前 main 重新编译验证。review_viewport 12/12、conflict_merge 35/35、editor_format 20/20 和严格 Clippy 均通过。",
+      "acceptance": "历史底部动作源码阻断已关闭，当前 macOS 包尚未完成真实 SSH/SFTP 合并采用、确认保存、late-save 和连续零换行保存。",
       "evidence": [
-        "docs/testing/records/2026-11-06-editor-traceroute-native.md"
+        "docs/adr/0121-inline-merge-review-viewport.md",
+        "docs/adr/0122-editor-format-and-late-readback-regressions.md",
+        "docs/testing/records/2026-12-03-editor-accessibility-and-macos-window.md"
       ],
-      "next": "完成专项修复并取得独立复核，再决定是否导入本批。"
+      "next": "使用当前隔离包和自有 SSH/SFTP 夹具完成 macOS 编辑器合并与保存闭环，再进入非作者复核和其他平台验收。"
     },
     {
       "id": "platform-release",
@@ -123,11 +126,11 @@
     },
     "native": {
       "status": "limited",
-      "details": "runtime-r3 外层 exit 0 / reaped；38 组 AX/JPEG 和原件证据获限定批准，完整原生继续 HOLD。"
+      "details": "当前隔离 macOS arm64 包实际启动，取得 Graphite/Lavender、中文/英文、两窗创建、退出审核和自然退出观察。物理 900×580 未能通过当前控制器完成缩放，真实编辑器闭环、Windows/Linux、IME 和辅助技术仍 HOLD。"
     },
     "release": {
       "status": "open",
-      "details": "main 已在 f0e43e2 完成本地整合和最终源码门禁，最终文档提交前 local、tracking 和 remote SHA 均为 94b1b55c3aed5a8f544e260854401a2374f7fc5b。本地与远端只保留 main，专属 worktree、target、work 和临时文件已清理。三平台原生桌面、签名安装和发行验收继续开放。"
+      "details": "当前临时 macOS arm64 包已完成未安装的结构核对和隔离原生启动观察，未签名、未公证、未安装。Windows/Linux 包、签名安装、升级回滚和完整发行验收继续开放。"
     }
   },
   "blockers": [
@@ -152,6 +155,12 @@
     "secret_policy": "不写入凭据、主密码、私钥、nonce 或带访问权的 URL。"
   },
   "recent_commits": [
+    {
+      "sha": "8c1749e1315d3de3c5d2f35f7c97c2f899cd607a",
+      "short_sha": "8c1749e",
+      "date": "2026-12-03T18:28:13+08:00",
+      "title": "docs: record editor and macos native follow-up"
+    },
     {
       "sha": "cfdee966c144a1da77aae1a15e5e863b0ccfe80c",
       "short_sha": "cfdee96",

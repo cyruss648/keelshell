@@ -19,10 +19,17 @@ SHA-256 分别为 `a8287b43bd112ffa569bae6fe0dc1021e0341819e15b45425d5061048bbab
 
 ## 2026-12-03 最新接续
 
-当前 `main` 的本次功能提交基线为 `f0e43e2`。`46103c5` 已将已验证候选整合到
+当前 `main` 的历史功能提交基线为 `f0e43e2`。`46103c5` 已将已验证候选整合到
 `main`，`98b4aea` 修复整合后发现的磁盘监控选择器布局回归，`e62aea9` 修正
 Windows CDB 网络符号参数边界，`f0e43e2` 增加固定词汇诊断解析回执。当前工作区
 在文档更新前无未提交源码改动。
+本次接续在当前 `main` `49f46b7e` 上重新编译并验证了编辑器动作可达性与 macOS
+多窗口。`review_viewport` 为 `12/12`，`conflict_merge` 为 `35/35`，
+`editor_format` 为 `20/20`，严格 Clippy 和应用构建通过。隔离 macOS arm64 包
+实际观察到 Graphite/Lavender、中文/英文、两窗创建、退出审核摘要和自然退出。
+物理 `900×580` 缩放没有通过当前控制器完成，真实 SSH/SFTP 编辑合并闭环、
+Windows/Linux 桌面、IME、辅助技术和发行安装仍开放。精确摘要见
+[编辑器动作可达性与 macOS 多窗口原生补验](testing/records/2026-12-03-editor-accessibility-and-macos-window.md)。
 `8013011` 是本批状态文档的前一个基线。Rust/Cargo 实测为 `1.100.1`，workspace
 现在集中声明最低 Rust 版本 `1.100`，六个成员 crate 通过 workspace 继承。项目没有
 `rust-toolchain.toml` 或其它精确 toolchain pin，因此 Cargo 继续使用当前开发环境或

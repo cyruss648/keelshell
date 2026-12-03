@@ -1,5 +1,13 @@
 # 远程文本编码、BOM 与换行保持
 
+## 2026-12-03 当前主线验证
+
+当前 `main` `49f46b7e` 重新编译后的 `editor_format` 专项为 `20 passed / 0 failed`，
+并通过严格 Clippy。`independent_editor_format_no_newline_keeps_lf_policy_across_empty_and_plain_saves`
+和迟到保存相关回归均在当前测试二进制中通过。当前隔离 macOS 包尚未完成真实
+SSH/SFTP 编辑器闭环，物理 `900×580`、Windows/Linux、IME 和辅助技术仍开放。
+精确包摘要与原生观察见[补验记录](../testing/records/2026-12-03-editor-accessibility-and-macos-window.md)。
+
 ## 保存审核的末尾字符 — 2026-11-16
 
 审核中的「末尾 LF / CR」表示按保存格式编码并无损回解后的最后一个字符。
