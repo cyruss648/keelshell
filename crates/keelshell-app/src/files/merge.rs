@@ -10,6 +10,16 @@ enum MergeVersion {
     Remote,
     Result,
 }
+
+/// One complete merge result retains the format used to decode its inputs.
+pub(super) struct MergeObservation {
+    pub(super) snapshot: RegularFileSnapshot,
+    pub(super) plan: TextMergePlan,
+    pub(super) base: Vec<u8>,
+    pub(super) draft: String,
+    pub(super) format: TextFormat,
+}
+
 pub(super) struct MergeReview {
     /// Binds every rendered merge action to the observation that produced it.
     ///
@@ -18,6 +28,7 @@ pub(super) struct MergeReview {
     /// replaced this review.
     pub(super) review_id: Uuid,
     snapshot: RegularFileSnapshot,
+    format: TextFormat,
     pub(super) plan: TextMergePlan,
     draft: String,
     base: String,
@@ -65,16 +76,21 @@ impl FilesPanel {
 
     pub(super) fn receive_merge(
         &mut self,
-        snapshot: RegularFileSnapshot,
-        plan: TextMergePlan,
-        base: Vec<u8>,
-        draft: String,
+        observation: MergeObservation,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let MergeObservation {
+            snapshot,
+            plan,
+            base,
+            draft,
+            format,
+        } = observation;
         if self.editing.as_ref().is_none_or(|(path, current_base)| {
             path != &snapshot.entry.path || current_base != &base
-        }) || !self.draft_matches_bytes(&self.editor.read(cx).value(), draft.as_bytes())
+        }) || self.editor_format != Some(format)
+            || !self.draft_matches_text(&self.editor.read(cx).value(), &draft)
         {
             self.status = Message::new(
                 "读取期间草稿、文件或基线已变化，保留当前草稿；请重新读取并合并。",
@@ -97,11 +113,24 @@ impl FilesPanel {
         self.text_review_scroll.set_offset(point(px(0.), px(0.)));
         // Display exactly the base used by this worker's plan. A mutable editor
         // baseline must never substitute a different version into that review.
-        let base = String::from_utf8_lossy(&base).into_owned();
+        let base = match self.editor_format {
+            Some(format) => match format.decode_body(&base) {
+                Ok(body) => body,
+                Err(error) => {
+                    self.status = FileFailure::TextDocument(error).message();
+                    return;
+                }
+            },
+            None => {
+                self.status = FileFailure::InvalidEditor.message();
+                return;
+            }
+        };
         let expanded = self.editor_surface.take().is_some();
         self.merge_review = Some(MergeReview {
             review_id: Uuid::new_v4(),
             snapshot,
+            format,
             base,
             overview: None,
             choices: vec![None; plan.conflicts().len()],
@@ -136,11 +165,16 @@ impl FilesPanel {
             return;
         }
         if let Some((path, base)) = &self.editing {
+            let Some(format) = self.editor_format else {
+                self.status = FileFailure::InvalidEditor.message();
+                cx.notify();
+                return;
+            };
             let draft = match self.prepare_editor_bytes(&self.editor.read(cx).value()) {
-                Ok(bytes) => match String::from_utf8(bytes) {
-                    Ok(text) => text,
-                    Err(_) => {
-                        self.status = FileFailure::InvalidEditor.message();
+                Ok(bytes) => match format.decode_body(&bytes) {
+                    Ok(body) => body,
+                    Err(error) => {
+                        self.status = FileFailure::TextDocument(error).message();
                         cx.notify();
                         return;
                     }
@@ -154,6 +188,7 @@ impl FilesPanel {
             let operation = Operation::ReadMerge {
                 path: path.clone(),
                 base: base.clone(),
+                format,
                 draft,
             };
             // A fresh observation supersedes every choice from the old review;
@@ -225,7 +260,7 @@ impl FilesPanel {
         else {
             return;
         };
-        if !self.draft_matches_bytes(&self.editor.read(cx).value(), review.draft.as_bytes()) {
+        if !self.draft_matches_text(&self.editor.read(cx).value(), &review.draft) {
             self.status = Message::new(
                 "冲突审核后草稿已变化，请重新读取并合并；当前草稿已保留。",
                 "Draft changed after conflict review. Read and merge again; current draft retained.",
@@ -246,34 +281,18 @@ impl FilesPanel {
         match review.plan.resolve(&review.choices) {
             Ok(text) => {
                 let snapshot = review.snapshot.clone();
-                let document = match Utf8TextDocument::decode(text.as_bytes()) {
-                    Ok(document) => document,
-                    Err(error) => {
-                        self.status = FileFailure::TextDocument(error).message();
-                        cx.notify();
-                        return;
-                    }
-                };
-                let original = match Utf8TextDocument::decode(&snapshot.content) {
-                    Ok(document) => document,
-                    Err(error) => {
-                        self.status = FileFailure::TextDocument(error).message();
-                        cx.notify();
-                        return;
-                    }
-                };
-                let format = original
-                    .format()
-                    .retain_insertion_policy(self.editor_format.unwrap_or(original.format()));
-                // Remove a signature only when the owning remote envelope has one.
-                // A new leading FEFF on a no-BOM baseline remains draft data.
-                let body = if format.has_bom() {
-                    document.body().to_owned()
-                } else {
-                    text
-                };
+                let original =
+                    match editor_encoding::decode_observation(&snapshot.content, review.format) {
+                        Ok(document) => document,
+                        Err(error) => {
+                            self.status = FileFailure::TextDocument(error).message();
+                            cx.notify();
+                            return;
+                        }
+                    };
+                let format = original.format().retain_insertion_policy(review.format);
                 self.editor
-                    .update(cx, |input, cx| input.set_value(body, window, cx));
+                    .update(cx, |input, cx| input.set_value(text, window, cx));
                 self.editing = Some((snapshot.entry.path.clone(), snapshot.content.clone()));
                 self.editor_format = Some(format);
                 self.editor_snapshot = Some(snapshot);
@@ -328,6 +347,11 @@ impl FilesPanel {
             cx.notify();
             return;
         }
+        let Some(format) = self.editor_format else {
+            self.status = FileFailure::InvalidEditor.message();
+            cx.notify();
+            return;
+        };
         let content = match self.prepare_editor_bytes(&self.editor.read(cx).value()) {
             Ok(bytes) => bytes,
             Err(error) => {
@@ -336,16 +360,19 @@ impl FilesPanel {
                 return;
             }
         };
-        let document = match Utf8TextDocument::decode(&content) {
-            Ok(document) => document,
+        let text = match format.decode_body(&content) {
+            Ok(body) => body,
             Err(error) => {
                 self.status = FileFailure::TextDocument(error).message();
                 cx.notify();
                 return;
             }
         };
-        let description = text_format_description(document.format());
-        let text = String::from_utf8_lossy(&content);
+        let description = text_format_description(format);
+        // The review describes characters. UTF-16 code-unit bytes can either
+        // hide a real LF/CR or resemble one at the end of another character.
+        let final_lf = text.ends_with('\n');
+        let final_cr = text.ends_with('\r');
         let mode = snapshot
             .entry
             .permissions
@@ -358,16 +385,8 @@ impl FilesPanel {
             snapshot.content.len(),
             content.len(),
             description.0,
-            if content.ends_with(b"\n") {
-                "有"
-            } else {
-                "无"
-            },
-            if content.ends_with(b"\r") {
-                "有"
-            } else {
-                "无"
-            },
+            if final_lf { "有" } else { "无" },
+            if final_cr { "有" } else { "无" },
         );
         let details_en = format!(
             "{}\n{} → {} bytes\n{}; mode: {mode}; modified (UTC): {modified}; final LF: {}; final CR: {}\n",
@@ -375,18 +394,10 @@ impl FilesPanel {
             snapshot.content.len(),
             content.len(),
             description.1,
-            if content.ends_with(b"\n") {
-                "yes"
-            } else {
-                "no"
-            },
-            if content.ends_with(b"\r") {
-                "yes"
-            } else {
-                "no"
-            },
+            if final_lf { "yes" } else { "no" },
+            if final_cr { "yes" } else { "no" },
         );
-        self.confirm(Message::new(format!("审核最终全文并保存？\n{details_zh}先复核原文件内容与元数据，发布前再复核；原子替换后完整读回。仅保留普通 rwx 权限，不保留所有者、ACL 或特殊模式。SFTP 不提供远端比较交换锁；不自动重试。\n── 最终全文 ──\n{text}"),format!("Review the complete result and save?\n{details_en}Recheck original content/metadata before staging and publication; read back all published bytes. Only ordinary rwx permissions are preserved, excluding ownership, ACLs and special modes. SFTP has no remote compare-and-swap lock; no automatic retry.\n── Complete result ──\n{text}")),Operation::Save{path:snapshot.entry.path.clone(),reviewed:snapshot,content},cx);
+        self.confirm(Message::new(format!("审核最终全文并保存？\n{details_zh}先复核原文件内容与元数据，发布前再复核；原子替换后完整读回。仅保留普通 rwx 权限，不保留所有者、ACL 或特殊模式。SFTP 不提供远端比较交换锁；不自动重试。\n── 最终全文 ──\n{text}"),format!("Review the complete result and save?\n{details_en}Recheck original content/metadata before staging and publication; read back all published bytes. Only ordinary rwx permissions are preserved, excluding ownership, ACLs and special modes. SFTP has no remote compare-and-swap lock; no automatic retry.\n── Complete result ──\n{text}")),Operation::Save{path:snapshot.entry.path.clone(),reviewed:snapshot,format,content},cx);
     }
     pub(super) fn request_patch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.pending.is_some() || self.suspended {
@@ -578,7 +589,10 @@ impl FilesPanel {
                 ),
                 MergeVersion::Remote => (
                     t(cx, "已校验当前远端全文", "Checked current remote contents"),
-                    String::from_utf8_lossy(&review.snapshot.content).into_owned(),
+                    review
+                        .format
+                        .decode_body(&review.snapshot.content)
+                        .unwrap_or_else(|error| error.to_string()),
                 ),
                 MergeVersion::Result => (
                     t(

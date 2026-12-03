@@ -1,0 +1,22 @@
+{
+  "at_utc": "2026-11-17T10:13:42.299940+00:00",
+  "binary": "/Users/hdh/.codex/worktrees/editor-unicode-codec-20261114/keelshell/work/recovery-batch-integration-20261115/target/debug/build/keelshell-app/4bca9816c52f9a50/out/keelshell_app-4bca9816c52f9a50",
+  "binary_bytes": 276358864,
+  "sha256": "b3b20e5e4d0374a856ba5cfe9aefbb73507cc1a232028890753f4165f8f54b83",
+  "digest_unchanged": true,
+  "exit_code": 0,
+  "reaped": true,
+  "duration_seconds": 0.28277412499301136,
+  "inventory_count": 1411,
+  "selected_names": [
+    "workspace::tests::mcp::first_proposal::first_pending_file_with_full_grant_scrolls_to_clickable_review",
+    "workspace::tests::mcp::first_proposal::first_short_proposal_with_selection_and_directory_has_reachable_review",
+    "workspace::tests::mcp::first_proposal::long_pending_file_target_stays_pinned_while_complete_diff_scrolls",
+    "workspace::tests::mcp::first_proposal::multiple_pending_files_scroll_to_first_and_last_clickable_reviews",
+    "workspace::tests::mcp::first_proposal::saturated_pending_files_scroll_to_middle_and_last_clickable_reviews"
+  ],
+  "review_copy": "/Users/hdh/.codex/worktrees/editor-unicode-codec-20261114/keelshell/work/mcp-pinned-target-integration-20261117/review-bin/app-tests-r4",
+  "source_freeze": "inputs-r4.json",
+  "aggregate_sha256": "987479836eb2f2a252e681769356d0beaaeb37342c7416013abc1bc3b772c36f",
+  "list_stdout_sha256": "541991fc58b0d35668f324f757c8c345ec3978c2ea89d8e40f42df4326346710"
+}

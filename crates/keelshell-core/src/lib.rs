@@ -12,6 +12,7 @@ mod ai_knowledge;
 mod ai_messages;
 mod ai_profiles;
 mod ai_sampling;
+mod archive;
 mod batch_audit;
 mod batch_parameters;
 mod batch_template;
@@ -34,6 +35,7 @@ mod proxy;
 mod reconnect;
 mod routes;
 mod scheduled_workflow;
+pub mod server_archive;
 mod snippet_template;
 mod snippets;
 mod store;
@@ -41,11 +43,14 @@ mod text_document;
 mod text_merge;
 mod text_patch;
 mod theme;
+mod transfer_recovery;
 mod tunnel_rules;
+mod tunnel_runtime;
 mod updates;
 mod vault;
 mod workflow_audit;
 mod workspace_layout;
+pub mod zmodem;
 
 pub use ai_backends::{AiBackend, AiLocalAgent, AiLocalAgentLimits, AiLocalAgentWorkingDirectory};
 pub use ai_knowledge::{
@@ -65,6 +70,11 @@ pub use ai_profiles::{
     AiProxy, AiReasoningCapability, AiReasoningSelection, AiSecretRef, NamedAiProfile,
 };
 pub use ai_sampling::{AiModelSampling, AiSamplingValue};
+pub use archive::{
+    ArchiveBundle, ArchiveEntryKind, ArchiveError, ArchiveFormat, ArchiveMember, MAX_ARCHIVE_BYTES,
+    MAX_ARCHIVE_DEPTH, MAX_ARCHIVE_ENTRIES, MAX_ARCHIVE_EXPANDED_BYTES, MAX_ARCHIVE_MANIFEST_BYTES,
+    MAX_ARCHIVE_PATH_BYTES,
+};
 pub use batch_audit::{
     BatchAuditRecord, BatchAuditSummary, MAX_BATCH_AUDIT_TARGETS, MAX_BATCH_AUDITS, command_sha256,
 };
@@ -128,7 +138,7 @@ pub use pane_layout::{
     PaneNode, PaneNodeId, SplitAxis,
 };
 pub use proxy::{ConnectionProxy, ProxyAuthentication, ProxyKind};
-pub use reconnect::ReconnectPolicy;
+pub use reconnect::{ReconnectPolicy, ReconnectSessionId};
 pub use routes::{ConnectionRoute, HostKeyScope, MAX_JUMP_HOSTS, RouteEndpoint, RouteIdentity};
 pub use scheduled_workflow::{
     MAX_WORKFLOW_SCHEDULE_COUNT, MAX_WORKFLOW_SCHEDULE_GRACE_SECONDS,
@@ -138,6 +148,10 @@ pub use scheduled_workflow::{
     WorkflowScheduleLedger, WorkflowScheduleOutcome, WorkflowScheduleSlot,
     WorkflowScheduleSlotStatus, WorkflowScheduleSpec, WorkflowScheduleStatus, format_fixed_offset,
     format_fixed_offset_datetime, parse_fixed_offset, parse_fixed_offset_datetime,
+};
+pub use server_archive::{
+    MAX_SERVER_ARCHIVE_INPUT_BYTES, MAX_SERVER_ARCHIVE_RESPONSE_BYTES, ServerArchiveError,
+    ServerArchiveManifest, ServerArchiveMember, ServerArchiveReceipt, ServerArchiveRequest,
 };
 pub use snippet_template::{
     MAX_SNIPPET_TEMPLATE_BYTES, MAX_SNIPPET_VALUE_BYTES, MAX_SNIPPET_VARIABLES, SnippetTemplate,
@@ -153,6 +167,12 @@ pub use tunnel_rules::{
     TunnelRuleKind, TunnelRuleReviewError, TunnelRuleReviewToken, TunnelRuleType,
     ValidatedTunnelRulePlan,
 };
+pub use tunnel_runtime::{
+    ConfirmedTunnelRecovery, MAX_TUNNEL_RUNTIME_SNAPSHOTS, TUNNEL_RUNTIME_SNAPSHOT_VERSION,
+    TunnelAuthKind, TunnelConnectionBinding, TunnelRecoveryError, TunnelRecoveryReviewToken,
+    TunnelRuntimeOwner, TunnelRuntimeReviewToken, TunnelRuntimeSnapshot, TunnelRuntimeStatus,
+    ValidatedTunnelRecoveryPlan,
+};
 pub use updates::{UpdateCheckFrequency, UpdatePreferences};
 pub use vault::{CredentialKind, CredentialMetadata, CredentialVault, VaultStore};
 
@@ -167,12 +187,20 @@ pub use workflow_audit::{
     WorkflowTaskAudit,
 };
 
-pub use text_document::{TextDocumentError, TextLineEnding, Utf8TextDocument, Utf8TextFormat};
+pub use text_document::{
+    TextDocument, TextDocumentError, TextEncoding, TextFormat, TextLineEnding,
+};
 pub use text_merge::{
     MAX_TEXT_EDIT_BYTES, MAX_TEXT_EDIT_LINES, TextEditError, TextMergeChoice, TextMergeConflict,
     TextMergePlan, merge_text,
 };
 pub use text_patch::apply_text_patch;
+pub use transfer_recovery::{
+    MAX_TRANSFER_RECOVERY_DOCUMENT_BYTES, MAX_TRANSFER_RECOVERY_PATH_BYTES,
+    MAX_TRANSFER_RECOVERY_RECORDS, TRANSFER_RECOVERY_SCHEMA_VERSION, TransferRecoveryClaim,
+    TransferRecoveryDirection, TransferRecoveryRecord, TransferRecoveryState,
+    TransferRecoveryStore,
+};
 pub use workspace_layout::{
     LayoutPane, LayoutTab, LayoutTabAvailability, LayoutWindow, MAX_LAYOUT_TABS,
     MAX_LAYOUT_TABS_PER_PANE, MAX_LAYOUT_WINDOWS, WORKSPACE_LAYOUT_VERSION, WorkspaceLayout,

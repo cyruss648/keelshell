@@ -2,21 +2,15 @@
 
 日期：2026-11-13（Asia/Shanghai）
 基线：`e1d410d2d61753f2e90296981199ed2b4b3d3703`
-最终源码提交：`43ae21ebc079dddd66245e36dd084d2c83c67c1a`
-范围：`keelshell-app` 工作区响应式 chrome、连接库、快速连接、主机监控 rail、GPUI 几何和辅助技术语义
-状态：**focused 与完整工程门禁通过；原生桌面验收未执行**
+范围：`keelshell-app` 工作区响应式 chrome、导航 rail/header、GPUI 几何和辅助技术语义
+状态：**focused 源码验证通过；原生桌面验收未执行**
 
 ## 实现范围
 
 源码和测试只涉及：
 
 - `crates/keelshell-app/src/workspace/view.rs`
-- `crates/keelshell-app/src/workspace/library_view.rs`
-- `crates/keelshell-app/src/monitor_disk.rs`
 - `crates/keelshell-app/src/workspace/tests/workbench_layout.rs`
-- `crates/keelshell-app/src/workspace/tests/independent_disk_monitor.rs`
-- `crates/keelshell-app/src/workspace/tests/library.rs`
-- `crates/keelshell-app/src/workspace/tests.rs`
 
 本片使用现有 `Palette`、`ChromeTokens`、组件 token 和 registry 主题定义。没有
 修改 `assistant.rs`、`files/**`、`snippet/**`、`session/core`，没有新增依赖，
@@ -31,19 +25,6 @@
 - 关键动作保留完整双语 AccessKit label 和 tooltip；
 - 导航 rail 使用 `Role::Group` 和 `Workspace navigation` 语义；
 - 连接导航和主机监控使用 token 高度的双语 header。
-
-## 门禁回归修复
-
-完整工程门禁在 2026-11-13 首轮发现三项与本片响应式布局直接相关的回归：
-
-- `900×580` 主机监控中，磁盘设备列表最后一行在固定高度内无法完整显露；
-- `480px` 工作区打开 AI 后，连接库卡片因英文工具栏文字撑高而越出窗口；
-- 首次启动测试把语言按钮的完整 AccessKit 名称误当成可见短标签。
-
-修复后，磁盘设备选择器调整为 `160px` 的嵌套滚动视口，并在右侧保留窄手势
-区域；极窄连接库将新建、导入、加密同步和导出动作收敛为图标并保留完整双语
-AccessKit label/tooltip；快速连接卡片在固定的 `300px` 区域内允许纵向滚动。语言
-回归改为核对按钮的完整辅助技术名称。
 
 ## 新增 focused 回归
 
@@ -71,15 +52,9 @@ AccessKit label/tooltip；快速连接卡片在固定的 `300px` 区域内允许
 | --- | --- |
 | `cargo fmt --all` | 通过 |
 | `cargo fmt --all -- --check` | 通过 |
-| `cargo test -p keelshell-app --locked --offline workbench_layout -- --test-threads=1` | `10 passed / 0 failed / 1119 filtered out` |
-| `cargo test -p keelshell-app --bin keelshell-app disk_monitor_minimum_workspace_languages_themes_scroll_and_selection_are_stable -- --test-threads=1` | `1 passed / 0 failed / 1128 filtered out` |
-| `cargo test -p keelshell-app --bin keelshell-app independent_disk_samples_survive_production_theme_buttons_and_focused_input -- --test-threads=1` | `1 passed / 0 failed / 1128 filtered out` |
-| `cargo test -p keelshell-app --bin keelshell-app compact_library_keeps_identity_and_actions_visible_with_assistant_open -- --test-threads=1` | `1 passed / 0 failed / 1128 filtered out` |
-| `cargo test -p keelshell-app --bin keelshell-app first_launch_is_chinese_without_a_local_or_remote_terminal -- --test-threads=1` | `1 passed / 0 failed / 1128 filtered out` |
-| `cargo test -p keelshell-app --bin keelshell-app design::tests -- --test-threads=1` | `4 passed / 0 failed / 1125 filtered out` |
+| `cargo test -p keelshell-app --locked --offline workbench_layout -- --test-threads=1` | `10 passed / 0 failed / 1113 filtered out` |
 | `cargo clippy -p keelshell-app --locked --offline --all-targets -- -D warnings` | 通过 |
 | `git diff --check` | 通过 |
-| `python3 scripts/check.py`（提交前最终源码内容，命令会话 `99566`） | 退出 `0`；`keelshell-app` `1127 passed / 0 failed / 2 ignored`，其余 workspace Rust 测试、14 项 doctest、严格 Clippy、依赖策略和三组 AI controller 通过 |
 
 测试进程输出了既有 macOS 链接器 warning：`__eh_frame section too large`。它没有
 转化为编译或测试失败。
@@ -96,7 +71,6 @@ AccessKit label/tooltip；快速连接卡片在固定的 `300px` 区域内允许
 
 ## 交付边界
 
-本片已由提交
-`43ae21ebc079dddd66245e36dd084d2c83c67c1a` 固定。记录只证明源码范围内的受控
-GPUI 几何和可访问性回归；不把 headless 结果扩大为
+提交前再次执行 focused fmt/check/test/clippy，并以单个 feature commit 固定本片。
+本记录只证明源码范围内的受控 GPUI 几何和可访问性回归；不把 headless 结果扩大为
 原生桌面或完整产品验收。

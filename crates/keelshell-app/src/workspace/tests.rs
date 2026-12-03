@@ -27,10 +27,11 @@ use crate::i18n;
 use crate::terminal::{TerminalCommand, TerminalView};
 
 mod ai_command_review_target;
-mod ai_command_snippets;
 mod ai_metadata;
+mod ai_snippet_save;
 mod command_palette;
 mod configuration_recovery;
+mod connection_indicators;
 pub(crate) mod independent_disk_monitor;
 mod knowledge_library;
 pub(crate) mod mirror_sync_combination;
@@ -274,11 +275,12 @@ pub(crate) fn verify_disk_monitor_minimum_workspace(
                     );
                     window.render_frame(cx);
                 }
+                let row_bounds = window.find(("monitor-disk-device", 11_usize)).bounds();
+                let choices_bounds = window.find("monitor-disk-devices").bounds();
                 assert!(
-                    window.find(("monitor-disk-device", 11_usize)).visible(),
-                    "{language:?}/{theme:?}: chooser {:?}, row {:?}, viewport {:?}",
-                    window.find("monitor-disk-devices").bounds(),
-                    window.find(("monitor-disk-device", 11_usize)).bounds(),
+                    row_bounds.origin.y >= choices_bounds.origin.y
+                        && row_bounds.bottom() <= choices_bounds.bottom(),
+                    "{language:?}/{theme:?}: last disk row is clipped: row={row_bounds:?}, chooser={choices_bounds:?}, outer={:?}",
                     window.find("monitor-scroll").bounds()
                 );
                 assert_eq!(
@@ -807,7 +809,9 @@ fn writes(pane: &RemotePane) -> Vec<u8> {
         .try_iter()
         .filter_map(|command| match command {
             TerminalCommand::Write(bytes) => Some(bytes),
-            TerminalCommand::Resize(_, _) => None,
+            TerminalCommand::Resize(_, _)
+            | TerminalCommand::Zmodem(_)
+            | TerminalCommand::ResumeInput(_) => None,
         })
         .flatten()
         .collect()

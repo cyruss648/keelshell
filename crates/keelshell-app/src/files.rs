@@ -1,4 +1,4 @@
-//! SFTP browser and bounded UTF-8 editor. Mutations are explicit reviewed actions.
+//! SFTP browser and bounded Unicode editor. Mutations are explicit reviewed actions.
 use crate::i18n::{Message, t};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
@@ -11,8 +11,9 @@ use gpui_kit::{
 };
 use keelshell_core::{
     DirectoryCompareReport, DirectoryEntryKind, DirectoryEntrySnapshot, DirectoryEntryStatus,
-    DirectorySyncDeletePolicy, DirectorySyncDirection, DirectorySyncPlan, TextLineEnding,
-    Utf8TextDocument, Utf8TextFormat, diff_utf8,
+    DirectorySyncDeletePolicy, DirectorySyncDirection, DirectorySyncPlan, TextDocument,
+    TextEncoding, TextFormat, TextLineEnding, TransferRecoveryClaim, TransferRecoveryDirection,
+    TransferRecoveryRecord, TransferRecoveryState, TransferRecoveryStore,
 };
 use keelshell_session::{
     SessionError, SshSession,
@@ -23,18 +24,29 @@ use keelshell_session::{
     },
 };
 use std::{
+    collections::{HashSet, VecDeque},
     path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 mod action_view;
+mod archive;
+mod archive_inspection;
+mod archive_validation;
 mod batch;
 mod browser;
+mod browser_keyboard;
+#[cfg(test)]
+mod browser_keyboard_tests;
+mod editor_encoding;
+mod editor_keyboard;
+#[cfg(test)]
+mod editor_keyboard_tests;
 mod editor_language;
 mod editor_search;
 #[cfg(test)]
@@ -49,6 +61,7 @@ mod navigation_view;
 mod parallel;
 mod review;
 mod selection;
+mod server_archive;
 mod sync;
 mod transfer;
 mod view;
@@ -62,6 +75,13 @@ enum IsolationTarget {
     Remote(String),
     Local(PathBuf),
 }
+
+#[derive(Clone)]
+struct RecoveryDiscardCandidate {
+    id: uuid::Uuid,
+    record: TransferRecoveryRecord,
+}
+
 #[derive(Clone)]
 enum Operation {
     InspectFileQuarantine(IsolationTarget),
@@ -69,9 +89,11 @@ enum Operation {
     AcknowledgeQuarantine(TransferQuarantineReview),
     List(String),
     Read(RemoteEntry),
+    ReadEncoded(RemoteEntry, TextEncoding),
     ReadMerge {
         path: String,
         base: Vec<u8>,
+        format: TextFormat,
         draft: String,
     },
     ApplyPatchToDraft {
@@ -88,11 +110,24 @@ enum Operation {
     PlanDirectory(TransferSpec),
     PlanBatch(batch::BatchRequest),
     TransferBatch(Box<batch::BatchPlan>),
+    PlanArchive(archive::ArchiveRequest),
+    TransferArchive(Box<archive::ArchivePlan>),
+    InspectArchiveTools(archive_inspection::Probe),
+    PlanServerArchive(server_archive::Request),
+    PackServerArchive(Box<server_archive::Plan>),
     TransferFile(FileTransferPlan),
     TransferDirectory(DirectoryTransferPlan),
     PlanResume(TransferSpec, bool),
+    PlanPersistedRecovery {
+        id: uuid::Uuid,
+        spec: TransferSpec,
+        directory: bool,
+    },
+    DiscardPersistedRecoveryBatch(Vec<RecoveryDiscardCandidate>),
     ResumeFile(FileResumePlan),
     ResumeDirectory(DirectoryResumePlan),
+    ResumePersistedFile(uuid::Uuid, FileResumePlan),
+    ResumePersistedDirectory(uuid::Uuid, DirectoryResumePlan),
     Compare(PathBuf, String),
     PlanDirectorySync(
         PathBuf,
@@ -104,30 +139,40 @@ enum Operation {
     Save {
         path: String,
         reviewed: RegularFileSnapshot,
+        format: TextFormat,
         content: Vec<u8>,
     },
 }
 enum Outcome {
     QuarantineInspected(TransferQuarantineReview),
     Listed(String, Vec<RemoteEntry>),
-    Read(RegularFileSnapshot, Utf8TextDocument),
+    Read(RegularFileSnapshot, TextDocument),
     Saved {
         snapshot: RegularFileSnapshot,
         backup: String,
-        document: Utf8TextDocument,
+        format: TextFormat,
+        body: String,
     },
-    MergeLoaded {
-        snapshot: RegularFileSnapshot,
-        plan: keelshell_core::TextMergePlan,
-        base: Vec<u8>,
-        draft: String,
-    },
+    MergeLoaded(merge::MergeObservation),
     PatchApplied(String, String, String),
     Done(Message),
     PlannedDirectory(DirectoryTransferPlan),
     PlannedBatch(Box<batch::BatchPlan>),
+    PlannedArchive(Box<archive::ArchivePlan>),
+    PlannedServerArchive(Box<server_archive::Plan>),
+    ArchiveTools(archive_inspection::Probe, archive_inspection::Reply),
     PlannedFileResume(FileResumePlan),
     PlannedDirectoryResume(DirectoryResumePlan),
+    PlannedPersistedFileResume {
+        id: uuid::Uuid,
+        plan: FileResumePlan,
+        recovery_claim: TransferRecoveryClaim,
+    },
+    PlannedPersistedDirectoryResume {
+        id: uuid::Uuid,
+        plan: DirectoryResumePlan,
+        recovery_claim: TransferRecoveryClaim,
+    },
     Compared(DirectoryComparison),
     DirectorySyncPlanned(DirectorySyncComparison),
 }
@@ -135,13 +180,16 @@ enum Outcome {
 enum WorkerMessage {
     Progress(Message),
     Transfer(TransferUpdate),
-    Result(Box<Result<Outcome, FileFailure>>),
+    Result {
+        result: Box<Result<Outcome, FileFailure>>,
+        recovery_warning: Option<Message>,
+    },
 }
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct CloseDraft {
     text: SharedString,
-    format: Option<Utf8TextFormat>,
+    format: Option<TextFormat>,
     original: Option<(String, Vec<u8>)>,
     reload_required: bool,
     session: uuid::Uuid,
@@ -157,23 +205,48 @@ pub struct FilesPanel {
     session_token: uuid::Uuid,
     suspended: bool,
     host: String,
+    connection_id: Option<uuid::Uuid>,
     runtime: Arc<tokio::runtime::Runtime>,
+    recovery_store: Arc<TransferRecoveryStore>,
+    recovery_records: Vec<TransferRecoveryRecord>,
+    recovery_loading: bool,
+    recovery_load_generation: u64,
+    recovery_mutation_generation: u64,
+    recovery_load_error: Option<String>,
+    recovery_writes: HashSet<uuid::Uuid>,
+    recovery_claim_requests: HashSet<uuid::Uuid>,
+    recovery_claim: Option<TransferRecoveryClaim>,
+    /// User-visible selection for the persisted recovery list.
+    recovery_selection: selection::Selection<uuid::Uuid>,
+    /// IDs waiting for explicit, one-at-a-time recovery review. The queue is
+    /// session-bound and never authorizes a transfer by itself.
+    recovery_review_queue: VecDeque<uuid::Uuid>,
+    recovery_review_session: Option<uuid::Uuid>,
+    recovery_review_active: Option<uuid::Uuid>,
+    recovery_review_revision: u64,
     // The input is a navigation draft; mutations use only this canonical directory.
     directory: Option<String>,
     path: Entity<InputState>,
     name: Entity<InputState>,
     mode: Entity<InputState>,
     local: Entity<InputState>,
+    archive_name: Entity<InputState>,
+    archive_format: keelshell_core::ArchiveFormat,
+    archive_inspection: archive_inspection::State,
     local_browser: local_browser::LocalBrowser,
     remote_sort: browser::BrowserSort,
     remote_selection: selection::Selection<String>,
     remote_show_hidden: bool,
+    browser_keyboard_focus: [FocusHandle; 2],
+    browser_scroll: [ScrollHandle; 2],
+    browser_rename_intent: Option<browser_keyboard::RenameIntent>,
     _browser_subscriptions: Vec<Subscription>,
     browser_review_revision: uuid::Uuid,
     editor: Entity<EditorState>,
     editor_find: Entity<InputState>,
     editor_replace: Entity<InputState>,
     editor_match: Option<usize>,
+    editor_keyboard_focus: FocusHandle,
     confirmation_scroll: ScrollHandle,
     confirmation_expanded: bool,
     review_focus: FocusHandle,
@@ -188,7 +261,12 @@ pub struct FilesPanel {
     selected: Option<RemoteEntry>,
     editing: Option<(String, Vec<u8>)>,
     editor_snapshot: Option<RegularFileSnapshot>,
-    editor_format: Option<Utf8TextFormat>,
+    editor_format: Option<TextFormat>,
+    // A choice for the next explicit read never changes an open document's envelope.
+    editor_read_encoding: Option<TextEncoding>,
+    editor_read_revision: uuid::Uuid,
+    editor_encoding_open: bool,
+    editor_read_review: Option<editor_encoding::ReadContext>,
     // Once an incompatible remote format was observed, only an explicit
     // successful reopen may establish a new save/merge baseline.
     editor_reload_required: bool,
@@ -206,6 +284,7 @@ pub struct FilesPanel {
     operation_id: Option<uuid::Uuid>,
     transfer_pause: Option<tokio::sync::watch::Sender<bool>>,
     transfer: Option<TransferStatus>,
+    active_recovery_id: Option<uuid::Uuid>,
     recovery: Option<RecoveryCandidate>,
     isolation_target: Option<IsolationTarget>,
     resume_mode: bool,
@@ -216,6 +295,8 @@ pub struct FilesPanel {
     selected_transfer: Option<uuid::Uuid>,
     transfer_queue: Arc<tokio::sync::OnceCell<Arc<keelshell_session::sftp::TransferQueue>>>,
     queue_parallelism: Arc<std::sync::atomic::AtomicUsize>,
+    #[cfg(test)]
+    reject_next_queued_worker_start: bool,
     // Tests retain setup admission in the actual entity, after queue ownership.
     #[cfg(test)]
     fixture_group: Option<Arc<fixture_group::FixtureGroup>>,
@@ -240,9 +321,117 @@ struct DirectorySyncComparison {
 /// replay. The token binds the proposal to the live authenticated session that
 /// produced the partial output.
 struct RecoveryCandidate {
+    persisted_id: Option<uuid::Uuid>,
     session_token: uuid::Uuid,
     spec: TransferSpec,
     directory: bool,
+}
+
+fn recovery_record_for(
+    id: uuid::Uuid,
+    connection_id: Option<uuid::Uuid>,
+    spec: &TransferSpec,
+    directory: bool,
+    existing_bytes: u64,
+) -> Result<TransferRecoveryRecord, String> {
+    let direction = match spec.direction {
+        TransferDirection::Upload => TransferRecoveryDirection::Upload,
+        TransferDirection::Download => TransferRecoveryDirection::Download,
+    };
+    let timestamp = current_unix_timestamp();
+    TransferRecoveryRecord::new_with_connection_id(
+        id,
+        connection_id,
+        direction,
+        spec.local.clone(),
+        spec.remote.clone(),
+        directory,
+        TransferRecoveryState::Unfinished,
+        existing_bytes,
+        None,
+        existing_bytes,
+        timestamp,
+        timestamp,
+    )
+    .map_err(|error| error.to_string())
+}
+
+fn recovery_connection_matches(
+    record: &TransferRecoveryRecord,
+    current_connection_id: Option<uuid::Uuid>,
+) -> bool {
+    record.connection_id.is_none() || record.connection_id == current_connection_id
+}
+
+fn persisted_recovery_progress(operation: &Operation) -> Option<(u64, u64)> {
+    match operation {
+        Operation::ResumePersistedFile(_, plan) => Some((plan.existing_bytes(), plan.bytes())),
+        Operation::ResumePersistedDirectory(_, plan) => Some((plan.existing_bytes(), plan.bytes())),
+        _ => None,
+    }
+}
+
+fn update_persisted_recovery_progress(
+    record: &mut TransferRecoveryRecord,
+    existing_bytes: u64,
+    total_bytes: u64,
+) -> Result<(), String> {
+    if existing_bytes > total_bytes {
+        return Err("verified bytes exceed the source total".to_owned());
+    }
+    record.reviewed_existing_bytes = existing_bytes;
+    record.total_bytes = Some(total_bytes);
+    record.transferred_bytes = record
+        .transferred_bytes
+        .max(existing_bytes)
+        .min(total_bytes);
+    record.validate().map_err(|error| error.to_string())
+}
+
+fn persisted_recovery_is_bound(records: &[TransferRecoveryRecord], id: uuid::Uuid) -> Option<bool> {
+    records
+        .iter()
+        .find(|record| record.id == id)
+        .map(|record| record.connection_id.is_some())
+}
+
+fn recovery_load_is_current(
+    expected_session: uuid::Uuid,
+    current_session: uuid::Uuid,
+    expected_generation: u64,
+    current_generation: u64,
+    expected_mutation_generation: u64,
+    current_mutation_generation: u64,
+) -> bool {
+    expected_session == current_session
+        && expected_generation == current_generation
+        && expected_mutation_generation == current_mutation_generation
+}
+
+fn remember_persisted_recovery_progress(
+    records: &mut [TransferRecoveryRecord],
+    id: uuid::Uuid,
+    existing_bytes: u64,
+    total_bytes: u64,
+) -> Result<(), String> {
+    let record = records
+        .iter_mut()
+        .find(|record| record.id == id)
+        .ok_or_else(|| "the recovery record disappeared".to_owned())?;
+    update_persisted_recovery_progress(record, existing_bytes, total_bytes)?;
+    record.updated_at = current_unix_timestamp().max(record.created_at);
+    Ok(())
+}
+
+fn transfer_spec_from_recovery(record: &TransferRecoveryRecord) -> TransferSpec {
+    TransferSpec {
+        direction: match record.direction {
+            TransferRecoveryDirection::Upload => TransferDirection::Upload,
+            TransferRecoveryDirection::Download => TransferDirection::Download,
+        },
+        local: record.local_path.clone(),
+        remote: record.remote_path.clone(),
+    }
 }
 
 fn recovery_is_available(
@@ -275,6 +464,179 @@ fn recovery_request_is_allowed(
     session_available
         && recovery_is_available(candidate, session_token, suspended, busy, pending, phase)
 }
+
+const TRANSFER_RECOVERY_CHECKPOINT_BYTES: u64 = 64 * 1024;
+
+fn current_unix_timestamp() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs())
+}
+
+struct TransferRecoveryWriter {
+    store: Arc<TransferRecoveryStore>,
+    record: TransferRecoveryRecord,
+    claim: Option<TransferRecoveryClaim>,
+    last_persisted_bytes: u64,
+    last_error: Option<String>,
+    finished: bool,
+}
+
+impl TransferRecoveryWriter {
+    fn new(
+        store: Arc<TransferRecoveryStore>,
+        record: TransferRecoveryRecord,
+        claim: Option<TransferRecoveryClaim>,
+    ) -> Self {
+        Self {
+            last_persisted_bytes: record.transferred_bytes,
+            store,
+            record,
+            claim,
+            last_error: None,
+            finished: false,
+        }
+    }
+
+    fn start(&mut self) -> Result<(), FileFailure> {
+        let mut record = self.record.clone();
+        record.state = TransferRecoveryState::Unfinished;
+        record.updated_at = current_unix_timestamp().max(record.created_at);
+        if self.claim.is_none() {
+            self.claim = Some(
+                self.store
+                    .upsert_and_claim(record.clone())
+                    .map_err(|error| FileFailure::RecoveryUnavailable(error.to_string()))?,
+            );
+        } else {
+            self.persist(record.clone())
+                .map_err(|error| FileFailure::RecoveryUnavailable(error.to_string()))?;
+        }
+        self.record = record;
+        self.last_persisted_bytes = self.record.transferred_bytes;
+        self.last_error = None;
+        Ok(())
+    }
+
+    fn persist(&self, record: TransferRecoveryRecord) -> Result<(), keelshell_core::Error> {
+        match self.claim.as_ref() {
+            Some(claim) => self.store.upsert_with_claim(claim, record),
+            None => self.store.upsert(record),
+        }
+    }
+
+    fn checkpoint(&mut self, transferred_bytes: u64, total_bytes: Option<u64>) {
+        if transferred_bytes
+            < self
+                .last_persisted_bytes
+                .saturating_add(TRANSFER_RECOVERY_CHECKPOINT_BYTES)
+            && total_bytes.is_none()
+        {
+            return;
+        }
+        let mut record = self.record.clone();
+        record.transferred_bytes = transferred_bytes;
+        record.total_bytes = total_bytes.or(record.total_bytes);
+        record.updated_at = current_unix_timestamp().max(record.created_at);
+        match self.persist(record.clone()) {
+            Ok(()) => {
+                self.record = record;
+                self.last_persisted_bytes = transferred_bytes;
+                self.last_error = None;
+            }
+            Err(error) => {
+                self.last_error = Some(error.to_string());
+            }
+        }
+    }
+
+    fn finish(
+        &mut self,
+        outcome: &Result<Outcome, FileFailure>,
+        transferred_bytes: u64,
+        total_bytes: Option<u64>,
+    ) {
+        if self.finished {
+            return;
+        }
+        self.finished = true;
+        let transferred_bytes = transferred_bytes.max(self.record.reviewed_existing_bytes);
+        self.checkpoint(transferred_bytes, total_bytes);
+        let mut terminal_error = self.last_error.take();
+        if outcome.is_ok() {
+            let result = self.claim.as_ref().map_or_else(
+                || self.store.remove(self.record.id),
+                |claim| self.store.remove_with_claim(claim),
+            );
+            if let Err(error) = result {
+                terminal_error = Some(combine_recovery_errors(terminal_error, error.to_string()));
+            }
+            self.last_error = terminal_error;
+            return;
+        }
+        let mut record = self.record.clone();
+        record.transferred_bytes = transferred_bytes;
+        record.total_bytes = total_bytes.or(record.total_bytes);
+        record.state = match outcome {
+            Err(error) if error.is_outcome_unknown() => TransferRecoveryState::OutcomeUnknown,
+            Err(error) if error.is_cancelled() => TransferRecoveryState::Cancelled,
+            _ => TransferRecoveryState::Failed,
+        };
+        record.updated_at = current_unix_timestamp().max(record.created_at);
+        match self.persist(record.clone()) {
+            Ok(()) => {
+                self.record = record;
+                self.last_persisted_bytes = transferred_bytes;
+                self.last_error = terminal_error;
+            }
+            Err(error) => {
+                self.last_error = Some(combine_recovery_errors(terminal_error, error.to_string()));
+            }
+        }
+    }
+
+    fn take_error(&mut self) -> Option<String> {
+        self.last_error.take()
+    }
+}
+
+fn combine_recovery_errors(previous: Option<String>, next: String) -> String {
+    previous.map_or(next.clone(), |previous| {
+        format!("{previous}; terminal update: {next}")
+    })
+}
+
+fn append_recovery_warning(message: Message, warning: Option<&Message>) -> Message {
+    let Some(warning) = warning else {
+        return message;
+    };
+    let (message_zh, message_en) = message.translations();
+    let (warning_zh, warning_en) = warning.translations();
+    Message::new(
+        format!("{message_zh}\n{warning_zh}"),
+        format!("{message_en}\n{warning_en}"),
+    )
+}
+
+fn recovery_finish_warning(detail: impl Into<String>) -> Message {
+    Message::detail(
+        "传输结束，但恢复记录未能更新",
+        "Transfer ended, but recovery metadata was not updated",
+        detail.into(),
+    )
+}
+
+fn persisted_recovery_host_confirmation(host: &str) -> Message {
+    Message::new(
+        format!(
+            "当前 SSH 会话：{host}。这条重启后传输记录没有保存连接身份。请确认当前 SSH 主机就是原目标主机；确认后才会执行只读检查，尚未写入远端。"
+        ),
+        format!(
+            "Current SSH session: {host}. This post-restart transfer record has no saved connection identity. Confirm that the current SSH host is the original target; only then will the read-only inspection start. Nothing has been written remotely."
+        ),
+    )
+}
+
 impl Drop for FilesPanel {
     fn drop(&mut self) {
         self.local_browser.cancel_read();
@@ -341,6 +703,7 @@ fn parse_permissions_mode(value: &str) -> Result<u32, &'static str> {
 #[derive(Debug)]
 enum FileFailure {
     Transport(String),
+    RecoveryUnavailable(String),
     IsolationBusy,
     IsolationUnknown,
     Cancelled,
@@ -351,6 +714,7 @@ enum FileFailure {
     TextDocument(keelshell_core::TextDocumentError),
     EditorFormatChanged,
     TextEdit(keelshell_core::TextEditError),
+    BackupReadback,
     SavedReadback(String),
     Symlink,
     Cleanup,
@@ -390,6 +754,7 @@ impl From<SessionError> for FileFailure {
             SessionError::MutationBusy => Self::IsolationBusy,
             SessionError::MutationQuarantined => Self::IsolationUnknown,
             SessionError::MutationUncertain => Self::OutcomeUncertain(error.to_string()),
+            SessionError::EditorBackupUnverified => Self::BackupReadback,
             _ => Self::Transport(error.to_string()),
         }
     }
@@ -400,6 +765,9 @@ impl std::fmt::Display for FileFailure {
             Self::IsolationBusy=>f.write_str("file target is owned by an active application mutation"),
             Self::IsolationUnknown=>f.write_str("file target is isolated by an unknown mutation; exact risk acknowledgement required"),
             Self::Transport(detail) => f.write_str(detail),
+            Self::RecoveryUnavailable(detail) => {
+                write!(f, "transfer recovery metadata is unavailable: {detail}")
+            }
             Self::Cancelled => {
                 f.write_str("File operation cancelled; remote outcome may be unknown")
             }
@@ -410,10 +778,13 @@ impl std::fmt::Display for FileFailure {
             Self::CancelledBeforeStart => {
                 f.write_str("File operation cancelled before SFTP initialization")
             }
-            Self::InvalidEditor => f.write_str("Editor accepts UTF-8 files up to 1 MiB"),
+            Self::InvalidEditor => f.write_str("Editor accepts supported Unicode text files up to 1 MiB"),
             Self::TextDocument(error) => write!(f, "{error}"),
-            Self::EditorFormatChanged => f.write_str("Remote BOM or line-ending format changed; read and review again"),
+            Self::EditorFormatChanged => {
+                f.write_str("Remote encoding, BOM or line-ending format changed; read and review again")
+            }
             Self::TextEdit(error) => write!(f,"{error}"),
+            Self::BackupReadback => f.write_str("original backup could not be fully verified; this target replacement was not started"),
             Self::SavedReadback(error) => write!(f,"publication acknowledged but content readback failed: {error}"),
             Self::Symlink => f.write_str("Permission changes on symbolic links are disabled"),
             Self::Cleanup => f.write_str("Operation completed but SFTP cleanup failed"),
@@ -435,6 +806,14 @@ impl FileFailure {
         }
     }
 
+    fn is_outcome_unknown(&self) -> bool {
+        match self {
+            Self::OutcomeUncertain(_) | Self::CancellationUnconfirmed | Self::WorkerStopped => true,
+            Self::DirectoryTransfer { error, .. } => error.is_outcome_unknown(),
+            _ => false,
+        }
+    }
+
     fn message(&self) -> Message {
         match self {
             Self::IsolationBusy => Message::new(
@@ -444,6 +823,11 @@ impl FileFailure {
             Self::IsolationUnknown => Message::new(
                 "目标存在未知写入结果，已隔离。普通保存或 MCP 提案确认不会解除隔离；请只读检查并显式审核风险。",
                 "This target is isolated by an unknown mutation. Ordinary save or MCP approval cannot release it; inspect read-only and explicitly review its risk.",
+            ),
+            Self::RecoveryUnavailable(detail) => Message::detail(
+                "传输恢复记录无法安全保存，传输尚未开始",
+                "Transfer recovery metadata could not be saved safely; the transfer did not start",
+                detail,
             ),
             Self::MirrorConflicts(conflicts) => Message::new(
                 format!(
@@ -479,22 +863,26 @@ impl FileFailure {
                 "Operation cancelled before opening SFTP",
             ),
             Self::InvalidEditor => Message::new(
-                "编辑器仅支持不超过 1 MiB 的 UTF-8 文件",
-                "The editor accepts UTF-8 files up to 1 MiB",
+                "编辑器仅支持不超过 1 MiB 的严格解码文本；旧编码需要显式选择",
+                "The editor accepts strictly decoded text up to 1 MiB; select legacy encodings explicitly",
             ),
             Self::TextDocument(error) => Message::detail(
-                "UTF-8 格式准备未通过，保留原文件和草稿",
-                "UTF-8 format preparation failed; original and draft retained",
+                "文本格式准备未通过，保留原文件和草稿",
+                "Text format preparation failed; original and draft retained",
                 error,
             ),
             Self::EditorFormatChanged => Message::new(
-                "远端 BOM 或换行格式已变化；当前草稿保留。请保留所需草稿，再显式重新打开文件并审核；未写入。",
-                "Remote BOM or line-ending format changed; draft retained. Preserve the draft you need, then explicitly reopen and review the file; no write occurred.",
+                "远端编码、BOM 或换行格式已变化；当前草稿保留。请保留所需草稿，再显式重新打开文件并审核；未写入。",
+                "Remote encoding, BOM or line-ending format changed; draft retained. Preserve the draft you need, then explicitly reopen and review the file; no write occurred.",
             ),
             Self::TextEdit(error) => Message::detail(
                 "文本审核未完成，草稿已保留",
                 "Text review incomplete; draft retained",
                 error,
+            ),
+            Self::BackupReadback => Message::new(
+                "原内容备份的完整读回未通过，本次目标替换尚未发起。草稿和旧基线已保留；请检查备份与远端文件，再重新审核，不自动重试。",
+                "Full readback of the original backup failed; this target replacement was not started. Draft and old baseline retained. Inspect the backup and remote file, then review again; no automatic retry.",
             ),
             Self::SavedReadback(error) => Message::detail(
                 "已收到原子发布确认，但完整读回未通过；保留旧基线和草稿，请读取远端确认，不自动重试",
@@ -609,6 +997,7 @@ impl FilesPanel {
             }
     }
 
+    #[cfg(test)]
     pub fn new(
         session: SshSession,
         host: String,
@@ -616,6 +1005,27 @@ impl FilesPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::new_with_recovery_store_and_connection(
+            session,
+            host,
+            None,
+            runtime,
+            Arc::new(TransferRecoveryStore::disabled()),
+            window,
+            cx,
+        )
+    }
+
+    pub fn new_with_recovery_store_and_connection(
+        session: SshSession,
+        host: String,
+        connection_id: Option<uuid::Uuid>,
+        runtime: Arc<tokio::runtime::Runtime>,
+        recovery_store: Arc<TransferRecoveryStore>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        editor_keyboard::bind_keys(cx);
         #[cfg(test)]
         let fixture_group = fixture_group::for_app(cx);
         let mut panel = Self {
@@ -623,7 +1033,22 @@ impl FilesPanel {
             session_token: uuid::Uuid::new_v4(),
             suspended: false,
             host,
+            connection_id,
             runtime,
+            recovery_store,
+            recovery_records: Vec::new(),
+            recovery_loading: true,
+            recovery_load_generation: 0,
+            recovery_mutation_generation: 0,
+            recovery_load_error: None,
+            recovery_writes: HashSet::new(),
+            recovery_claim_requests: HashSet::new(),
+            recovery_claim: None,
+            recovery_selection: selection::Selection::default(),
+            recovery_review_queue: VecDeque::new(),
+            recovery_review_session: None,
+            recovery_review_active: None,
+            recovery_review_revision: 0,
             directory: None,
             path: field(t(cx, "远程目录", "Remote directory"), ".", window, cx),
             name: field(
@@ -639,10 +1064,24 @@ impl FilesPanel {
                 cx,
             ),
             local: field(t(cx, "本地传输路径", "Local transfer path"), "", window, cx),
+            archive_name: field(
+                t(cx, "远端新归档名称", "New remote archive name"),
+                "",
+                window,
+                cx,
+            ),
+            archive_format: keelshell_core::ArchiveFormat::Zip,
+            archive_inspection: archive_inspection::State::default(),
             local_browser: local_browser::LocalBrowser::new(window, cx),
             remote_sort: browser::BrowserSort::default(),
             remote_selection: selection::Selection::default(),
             remote_show_hidden: false,
+            browser_keyboard_focus: [
+                cx.focus_handle().tab_stop(true),
+                cx.focus_handle().tab_stop(true),
+            ],
+            browser_scroll: [ScrollHandle::new(), ScrollHandle::new()],
+            browser_rename_intent: None,
             _browser_subscriptions: Vec::new(),
             browser_review_revision: uuid::Uuid::new_v4(),
             editor: cx.new(|cx| {
@@ -659,6 +1098,7 @@ impl FilesPanel {
             editor_find: field(t(cx, "查找", "Find"), "", window, cx),
             editor_replace: field(t(cx, "替换为", "Replace with"), "", window, cx),
             editor_match: None,
+            editor_keyboard_focus: cx.focus_handle().tab_stop(false),
             confirmation_scroll: ScrollHandle::new(),
             confirmation_expanded: false,
             review_focus: cx.focus_handle(),
@@ -674,6 +1114,10 @@ impl FilesPanel {
             editing: None,
             editor_snapshot: None,
             editor_format: None,
+            editor_read_encoding: None,
+            editor_read_revision: uuid::Uuid::new_v4(),
+            editor_encoding_open: false,
+            editor_read_review: None,
             editor_reload_required: false,
             merge_review: None,
             patch: cx.new(|cx| TextareaState::new(window, cx)),
@@ -689,6 +1133,7 @@ impl FilesPanel {
             operation_id: None,
             transfer_pause: None,
             transfer: None,
+            active_recovery_id: None,
             recovery: None,
             isolation_target: None,
             resume_mode: false,
@@ -700,12 +1145,143 @@ impl FilesPanel {
             transfer_queue: Arc::new(tokio::sync::OnceCell::new()),
             queue_parallelism: Arc::new(std::sync::atomic::AtomicUsize::new(2)),
             #[cfg(test)]
+            reject_next_queued_worker_start: false,
+            #[cfg(test)]
             fixture_group,
         };
         panel.install_browser_subscriptions(window, cx);
         panel.run(Operation::List(".".into()), window, cx);
+        panel.load_recovery_records(window, cx);
         panel
     }
+
+    fn load_recovery_records(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let store = self.recovery_store.clone();
+        let runtime = self.runtime.clone();
+        let executor = cx.background_executor().clone();
+        let expected_session = self.session_token;
+        let expected_mutation_generation = self.recovery_mutation_generation;
+        self.recovery_load_generation = self.recovery_load_generation.wrapping_add(1);
+        let expected_generation = self.recovery_load_generation;
+        self.recovery_loading = true;
+        let task = crate::runtime_bridge::spawn(&runtime, executor, async move {
+            tokio::task::spawn_blocking(move || store.load())
+                .await
+                .map_err(|error| format!("transfer recovery worker stopped: {error}"))?
+                .map_err(|error| error.to_string())
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = match task.await {
+                Ok(result) => result,
+                Err(_) => Err("transfer recovery worker did not return".to_owned()),
+            };
+            let _ = this.update_in(cx, |view, _, cx| {
+                view.apply_recovery_load(
+                    expected_session,
+                    expected_generation,
+                    expected_mutation_generation,
+                    result,
+                    cx,
+                );
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn apply_recovery_load(
+        &mut self,
+        expected_session: uuid::Uuid,
+        expected_generation: u64,
+        expected_mutation_generation: u64,
+        result: Result<Vec<TransferRecoveryRecord>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if !recovery_load_is_current(
+            expected_session,
+            self.session_token,
+            expected_generation,
+            self.recovery_load_generation,
+            expected_mutation_generation,
+            self.recovery_mutation_generation,
+        ) {
+            return;
+        }
+        self.recovery_loading = false;
+        match result {
+            Ok(records) => {
+                self.recovery_records = records;
+                self.recovery_load_error = None;
+            }
+            Err(error) => {
+                self.recovery_records.clear();
+                self.recovery_load_error = Some(error);
+            }
+        }
+        let visible_ids: Vec<_> = self
+            .recovery_records
+            .iter()
+            .map(|record| record.id)
+            .collect();
+        self.recovery_selection.retain_visible(&visible_ids);
+        let queue_lost_record = (!self.recovery_review_queue.is_empty()
+            || self.recovery_review_session.is_some())
+            && !self.recovery_review_queue_is_current();
+        let active_lost_record = self
+            .active_recovery_id
+            .is_some_and(|id| !self.recovery_records.iter().any(|record| record.id == id));
+        if queue_lost_record || active_lost_record {
+            let pending_recovery = self
+                .pending
+                .as_ref()
+                .and_then(|(_, operation)| operation.persisted_recovery_id());
+            self.revoke_recovery_review();
+            if pending_recovery.is_some() || active_lost_record {
+                self.pending = None;
+                self.confirmation_expanded = false;
+                self.recovery = None;
+            }
+            self.status = Message::new(
+                "恢复记录已消失或待审核队列已失效；已清空待审核状态，未执行传输。",
+                "A recovery record disappeared or the review queue became stale; pending review state was cleared and no transfer ran.",
+            );
+        }
+        cx.notify();
+    }
+
+    fn advance_recovery_mutation_generation(&mut self) {
+        self.recovery_mutation_generation = self.recovery_mutation_generation.wrapping_add(1);
+        // The mutation has already updated the authoritative in-memory
+        // snapshot. Any load captured before it is stale and must not leave
+        // the panel permanently marked as loading when its callback returns.
+        self.recovery_loading = false;
+    }
+
+    pub(super) fn apply_persisted_recovery_progress(
+        &mut self,
+        id: uuid::Uuid,
+        existing_bytes: u64,
+        total_bytes: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let result = remember_persisted_recovery_progress(
+            &mut self.recovery_records,
+            id,
+            existing_bytes,
+            total_bytes,
+        );
+        if result.is_ok() {
+            self.advance_recovery_mutation_generation();
+            // The in-memory record is updated immediately for the review
+            // surface, but another record may have completed or been
+            // discarded while the old load was in flight. Re-read the
+            // authoritative store after every successful mutation so a
+            // stale callback cannot leave unrelated records in the panel.
+            self.load_recovery_records(window, cx);
+        }
+        result
+    }
+
     /// Preserve local drafts and completed records while retiring remote capabilities.
     pub fn suspend(&mut self, cx: &mut Context<Self>) {
         if self.suspended {
@@ -714,10 +1290,14 @@ impl FilesPanel {
         self.suspended = true;
         self.session = None;
         self.session_token = uuid::Uuid::new_v4();
+        self.archive_inspection = archive_inspection::State::default();
         self.recovery = None;
+        self.revoke_recovery_review();
+        self.recovery_claim_requests.clear();
         self.pending = None;
         self.confirmation_expanded = false;
         self.local_browser.retire_navigation();
+        self.browser_rename_intent = None;
         self.remote_selection.clear();
         self.selected = None;
         self.cancel_transfers();
@@ -747,6 +1327,19 @@ impl FilesPanel {
             || draft.as_bytes() == raw,
             |format| format.matches_bytes(draft, raw),
         )
+    }
+
+    /// Compare the editor's canonical Unicode body with a worker snapshot.
+    ///
+    /// The worker carries decoded text for merge planning, while the editor
+    /// may currently contain LF insertions that are normalized by its saved
+    /// format. Encoding the current draft and decoding it again keeps this
+    /// check byte-format aware without comparing UTF-16 bytes as UTF-8.
+    pub(super) fn draft_matches_text(&self, draft: &str, expected: &str) -> bool {
+        self.prepare_editor_bytes(draft)
+            .ok()
+            .and_then(|bytes| self.editor_format?.decode_body(&bytes).ok())
+            .is_some_and(|body| body == expected)
     }
 
     fn prepare_editor_bytes(&self, draft: &str) -> Result<Vec<u8>, FileFailure> {
@@ -801,7 +1394,7 @@ impl FilesPanel {
 
     #[cfg(test)]
     pub(crate) fn set_window_close_format_for_test(&mut self, raw: &[u8]) {
-        self.editor_format = Utf8TextDocument::decode(raw)
+        self.editor_format = TextDocument::decode(raw)
             .ok()
             .map(|document| document.format());
     }
@@ -816,7 +1409,7 @@ impl FilesPanel {
         cx: &mut Context<Self>,
     ) {
         self.editing = Some((path.to_owned(), original.as_bytes().to_vec()));
-        self.editor_format = Utf8TextDocument::decode(original.as_bytes())
+        self.editor_format = TextDocument::decode(original.as_bytes())
             .ok()
             .map(|document| document.format());
         self.editor_reload_required = false;
@@ -834,6 +1427,11 @@ impl FilesPanel {
             (&self.mode, "权限（八进制）", "Permissions (octal)"),
             (&self.local, "本地传输路径", "Local transfer path"),
             (
+                &self.archive_name,
+                "远端新归档名称",
+                "New remote archive name",
+            ),
+            (
                 &self.local_browser.path,
                 "本地绝对目录",
                 "Absolute local folder",
@@ -847,10 +1445,24 @@ impl FilesPanel {
         cx.notify();
     }
     fn run(&mut self, operation: Operation, window: &mut Window, cx: &mut Context<Self>) {
+        let persisted_recovery_id = operation.persisted_recovery_id();
+        let recovery_context = if matches!(&operation, Operation::PlanPersistedRecovery { .. }) {
+            self.recovery_claim
+                .take()
+                .map(|claim| (self.recovery_store.clone(), claim))
+        } else {
+            None
+        };
         let Some(session) = self.session.clone().filter(|_| !self.suspended) else {
+            if persisted_recovery_id.is_some() {
+                self.revoke_recovery_review();
+            }
             return;
         };
         if self.operation_id.is_some() || (self.busy && !operation.can_run_beside_transfers()) {
+            if persisted_recovery_id.is_some() {
+                self.revoke_recovery_review();
+            }
             self.status = Message::new(
                 "请等待或取消当前文件操作",
                 "Wait for or cancel the active file operation",
@@ -862,10 +1474,56 @@ impl FilesPanel {
             self.run_batch(*plan, window, cx);
             return;
         }
+        self.editor_encoding_open = false;
+        if let Operation::TransferArchive(plan) = &operation
+            && !self.archive_plan_is_current(plan, cx)
+        {
+            self.status = archive::expired_message();
+            cx.notify();
+            return;
+        }
+        let server_archive_current = match &operation {
+            Operation::PlanServerArchive(request) => {
+                self.server_archive_request_is_current(request, cx)
+            }
+            Operation::PackServerArchive(plan) => self.server_archive_plan_is_current(plan, cx),
+            _ => true,
+        };
+        if !server_archive_current {
+            self.status = archive::expired_message();
+            cx.notify();
+            return;
+        }
+        let archive_probe = if let Operation::InspectArchiveTools(probe) = &operation {
+            if !self.archive_probe_is_current(probe) {
+                self.status = Message::new(
+                    "检测所审核的 SSH 会话已变化，请重新审核。",
+                    "The reviewed inspection session changed. Review a new inspection.",
+                );
+                cx.notify();
+                return;
+            }
+            Some(probe.clone())
+        } else {
+            None
+        };
+        let editor_read_binding = matches!(
+            &operation,
+            Operation::Read(_) | Operation::ReadEncoded(..) | Operation::ReadMerge { .. }
+        )
+        .then(|| editor_encoding::ReadContext::capture(self, cx))
+        .flatten();
         if operation.transfer_status().is_some() {
             self.run_queued_transfer(operation, window, cx);
             return;
         }
+        // An archive owns only its newly installed close hold. A verified
+        // completion must restore any older unresolved target, not erase it.
+        let archive_previous_isolation = matches!(
+            &operation,
+            Operation::TransferArchive(_) | Operation::PackServerArchive(_)
+        )
+        .then(|| self.isolation_target.clone());
         if let Some(target) = operation.isolation_target() {
             self.isolation_target = Some(target);
         }
@@ -873,13 +1531,30 @@ impl FilesPanel {
         let is_transfer = recovery_spec.is_some();
         if let Some((spec, directory)) = recovery_spec {
             self.recovery = Some(RecoveryCandidate {
+                persisted_id: operation.persisted_recovery_id(),
                 session_token: self.session_token,
                 spec,
                 directory,
             });
+        } else if let Operation::PlanPersistedRecovery {
+            id,
+            spec,
+            directory,
+        } = &operation
+        {
+            self.active_recovery_id = Some(*id);
+            self.recovery = Some(RecoveryCandidate {
+                persisted_id: Some(*id),
+                session_token: self.session_token,
+                spec: spec.clone(),
+                directory: *directory,
+            });
         } else if !matches!(
             &operation,
             Operation::PlanResume(..)
+                | Operation::PlanPersistedRecovery { .. }
+                | Operation::InspectArchiveTools(_)
+                | Operation::PlanServerArchive(_)
                 | Operation::InspectFileQuarantine(_)
                 | Operation::InspectQuarantine(_)
                 | Operation::AcknowledgeQuarantine(_)
@@ -890,7 +1565,10 @@ impl FilesPanel {
         }
         if !matches!(
             &operation,
-            Operation::Compare(..) | Operation::PlanDirectorySync(..)
+            Operation::Compare(..)
+                | Operation::PlanDirectorySync(..)
+                | Operation::InspectArchiveTools(_)
+                | Operation::PlanServerArchive(_)
         ) {
             self.comparison = None;
         }
@@ -919,7 +1597,11 @@ impl FilesPanel {
             // do not change the current browser selection.
             self.remote_selection.clear();
             self.selected = None;
+            self.browser_rename_intent = None;
             self.withdraw_browser_review();
+        }
+        if let Some(probe) = &archive_probe {
+            self.begin_archive_probe(probe);
         }
         self.busy = true;
         self.pending = None;
@@ -931,6 +1613,9 @@ impl FilesPanel {
         } else if !matches!(
             &operation,
             Operation::PlanResume(..)
+                | Operation::PlanPersistedRecovery { .. }
+                | Operation::InspectArchiveTools(_)
+                | Operation::PlanServerArchive(_)
                 | Operation::InspectFileQuarantine(_)
                 | Operation::InspectQuarantine(_)
                 | Operation::AcknowledgeQuarantine(_)
@@ -944,6 +1629,30 @@ impl FilesPanel {
                 "正在扫描目录，完成后需确认…",
                 "Scanning directory; confirmation is required before transfer…",
             ),
+            Operation::PlanArchive(_) => Message::new(
+                "正在只读准备归档和完整条目清单，完成后需审核…",
+                "Preparing the archive and complete manifest read-only; review is required…",
+            ),
+            Operation::TransferArchive(_) => Message::new(
+                "正在重新校验归档源并发布新目标…",
+                "Revalidating archive sources and publishing the new destination…",
+            ),
+            Operation::InspectArchiveTools(probe) if probe.validates_tools() => Message::new(
+                "正在核验工具版本与固定内存归档样本…",
+                "Checking tool versions and fixed in-memory archive samples…",
+            ),
+            Operation::InspectArchiveTools(_) => Message::new(
+                "正在只读检测当前 SSH 会话的工具 PATH…",
+                "Inspecting tool resolution in the current SSH session PATH…",
+            ),
+            Operation::PlanServerArchive(_) => Message::new(
+                "正在服务器只读扫描完整归档源，完成后需再次审核…",
+                "Inspecting all archive sources on the server read-only; another review is required…",
+            ),
+            Operation::PackServerArchive(_) => Message::new(
+                "正在服务器重新核验、打包并完整读回新归档…",
+                "Revalidating, packing and fully reading back the new server archive…",
+            ),
             Operation::TransferDirectory(_) => Message::new(
                 "正在复核已审核的目录…",
                 "Rechecking the reviewed directory…",
@@ -952,10 +1661,20 @@ impl FilesPanel {
                 "正在只读校验源与已有部分内容，完成后需审核确认…",
                 "Verifying the source and existing content without writing; review is required…",
             ),
+            Operation::PlanPersistedRecovery { .. } => Message::new(
+                "正在检查重启后传输记录，完成后需重新审核确认…",
+                "Inspecting a post-restart transfer record; review is required again…",
+            ),
             Operation::ResumeFile(_) | Operation::ResumeDirectory(_) => Message::new(
                 "正在复核已审核的续传内容…",
                 "Rechecking the reviewed continuation…",
             ),
+            Operation::ResumePersistedFile(..) | Operation::ResumePersistedDirectory(..) => {
+                Message::new(
+                    "正在复核重启后传输记录对应的续传…",
+                    "Rechecking the continuation from the post-restart record…",
+                )
+            }
             Operation::Compare(_, _) => Message::new(
                 "正在读取两侧目录快照（只读）…",
                 "Reading both directory snapshots (read-only)…",
@@ -976,12 +1695,16 @@ impl FilesPanel {
             Operation::InspectFileQuarantine(_)
                 | Operation::InspectQuarantine(_)
                 | Operation::PlanResume(..)
+                | Operation::PlanPersistedRecovery { .. }
                 | Operation::PlanDirectory(_)
                 | Operation::PlanBatch(_)
+                | Operation::PlanArchive(_)
+                | Operation::PlanServerArchive(_)
                 | Operation::PlanDirectorySync(..)
         );
         let navigation_before = self.path.read(cx).value().to_string();
         let browser_review_revision = self.browser_review_revision;
+        let recovery_review_revision = self.recovery_review_revision;
         let runtime = self.runtime.clone();
         let stop = Arc::new(AtomicBool::new(false));
         self.operation_stop = Some(stop.clone());
@@ -1004,9 +1727,13 @@ impl FilesPanel {
                     worker_stop,
                     pause_receiver,
                     &sender,
+                    recovery_context,
                 ));
                 let completion = result.as_ref().map(|_| ()).map_err(ToString::to_string);
-                let _ = sender.send(WorkerMessage::Result(Box::new(result)));
+                let _ = sender.send(WorkerMessage::Result {
+                    result: Box::new(result),
+                    recovery_warning: None,
+                });
                 completion
             },
         ) {
@@ -1015,11 +1742,20 @@ impl FilesPanel {
             self.operation_stop = None;
             self.operation_id = None;
             self.transfer_pause = None;
+            if let Some(probe) = &archive_probe {
+                self.fail_archive_probe(probe);
+            }
+            if let Some(previous) = archive_previous_isolation {
+                self.isolation_target = previous;
+            }
             if is_transfer {
                 self.recovery = None;
             }
             if is_transfer && let Some(transfer) = &mut self.transfer {
                 transfer.phase = TransferPhase::Failed;
+            }
+            if persisted_recovery_id.is_some() {
+                self.revoke_recovery_review();
             }
             self.status =
                 Message::detail("无法启动文件工作线程", "Unable to start file worker", error);
@@ -1028,9 +1764,12 @@ impl FilesPanel {
         }
         let executor = cx.background_executor().clone();
         cx.spawn_in(window,async move |this,cx| {
-            let result = loop {
+            let (result, recovery_warning) = loop {
                 match receiver.try_recv() {
-                    Ok(WorkerMessage::Result(result)) => break *result,
+                    Ok(WorkerMessage::Result {
+                        result,
+                        recovery_warning,
+                    }) => break (*result, recovery_warning),
                     Ok(WorkerMessage::Progress(message)) => {
                         if this
                             .update_in(cx, |view, _, cx| {
@@ -1062,7 +1801,7 @@ impl FilesPanel {
                         }).is_err() { return; }
                     }
                     Err(mpsc::TryRecvError::Disconnected) => {
-                        break Err(FileFailure::WorkerStopped)
+                        break (Err(FileFailure::WorkerStopped), None)
                     }
                     Err(mpsc::TryRecvError::Empty) => {},
                 }
@@ -1075,32 +1814,70 @@ impl FilesPanel {
                 view.operation_stop = None;
                 view.operation_id = None;
                 view.transfer_pause = None;
+                if let Some(probe) = &archive_probe {
+                    view.finish_archive_probe(probe, result.is_err());
+                }
+                if let Some(previous) = archive_previous_isolation
+                    && !archive::retains_close_hold(&result)
+                {
+                    view.isolation_target = previous;
+                }
                 if let Some(phase) = terminal_transfer_phase(is_transfer, &result)
                     && let Some(transfer) = &mut view.transfer
                 {
                     transfer.phase = phase;
                 }
                 if view.suspended {
+                    if persisted_recovery_id.is_some() {
+                        view.revoke_recovery_review();
+                    }
                     // A late worker may acknowledge a write, but may not replace the
                     // archived editor, its original baseline, or an approved plan.
-                    view.status = match &result {
+                    let message = match &result {
                         Ok(_) => Message::new("旧会话任务已完成；保留归档内容。", "Previous session task completed; archived contents retained."),
                         Err(error) => Message::detail("旧会话任务结束", "Previous session task ended", error),
                     };
+                    view.status = append_recovery_warning(message, recovery_warning.as_ref());
                     cx.notify();
                     return;
                 }
                 if let Err(FileFailure::MirrorConflicts(conflicts)) = &result { view.mirror_conflicts = conflicts.clone(); }
-                if review_only && result.is_ok() && view.browser_review_revision != browser_review_revision {
+                if review_only && result.is_ok()
+                    && (view.browser_review_revision != browser_review_revision
+                        || (persisted_recovery_id.is_some()
+                            && view.recovery_review_revision != recovery_review_revision)) {
                     // A read-only plan may finish after a local or remote draft
                     // changes. Retire its original result owner above, but do
                     // not recreate a proposal that navigation withdrew. Writes
                     // never enter this branch and retain their actual outcome.
+                    if persisted_recovery_id.is_some() {
+                        view.revoke_recovery_review();
+                    }
                     view.status = Message::new("只读审核准备已完成，但路径或选择已变化；未采用旧计划，请重新准备。", "Read-only review preparation completed, but the path or selection changed; the old plan was not adopted. Prepare it again.");
                     cx.notify();
                     return;
                 }
                 let succeeded = result.is_ok();
+                if let Some(binding) = &editor_read_binding
+                    && !binding.is_current(view, cx)
+                {
+                    view.status = Message::new(
+                        "读取时文档、草稿或基线已变化，或编码选择及 SSH 连接已变化；保留当前草稿，请重新读取。",
+                        "The document, draft, baseline, read encoding or SSH connection changed; draft retained. Read the file again.",
+                    );
+                    cx.notify();
+                    return;
+                }
+                let keeps_recovery_claim = matches!(
+                    &result,
+                    Ok(
+                        Outcome::PlannedPersistedFileResume { .. }
+                            | Outcome::PlannedPersistedDirectoryResume { .. }
+                    )
+                );
+                if persisted_recovery_id.is_some() && !keeps_recovery_claim {
+                    view.revoke_recovery_review();
+                }
                 match result {
                     Ok(Outcome::Listed(path,entries)) => {
                         if view.path.read(cx).value().as_ref() == navigation_before.as_str() {
@@ -1109,6 +1886,8 @@ impl FilesPanel {
                         view.directory = Some(path);
                         view.status = Message::new(format!("共 {} 项",entries.len()),format!("{} entries",entries.len()));
                         view.entries = entries;
+                        view.browser_scroll_handle(browser_keyboard::BrowserSide::Remote)
+                            .set_offset(point(px(0.), px(0.)));
                         view.selected = None;
                         view.remote_selection.clear();
                     }
@@ -1139,15 +1918,20 @@ impl FilesPanel {
                             view.status = Message::new("加载期间检测到新编辑，已保留当前内容；请在准备好后重新打开文件。", "Your edits changed while loading; preserved the editor. Open the file again when ready.");
                         }
                     }
-                    Ok(Outcome::Saved { snapshot, backup, document }) => {
+                    Ok(Outcome::Saved {
+                        snapshot,
+                        backup,
+                        format,
+                        body,
+                    }) => {
                         let path = snapshot.entry.path.clone();
                         let content = snapshot.content.clone();
                         if view.editing.as_ref().is_some_and(|(current,_)| current == &path) {
                             let current = view.editor.read(cx).value();
                             let dirty = !view.draft_matches_bytes(&current, &content);
-                            let previous_format = view.editor_format.unwrap_or(document.format());
-                            if !dirty && current.as_ref() != document.body() {
-                                view.editor.update(cx, |input, cx| input.set_value(document.body().to_owned(), window, cx));
+                            let previous_format = view.editor_format.unwrap_or(format);
+                            if !dirty && current.as_ref() != body {
+                                view.editor.update(cx, |input, cx| input.set_value(body, window, cx));
                             }
                             view.editing = Some((path,content));
                             // Retained newer text still owns its original envelope.
@@ -1155,26 +1939,26 @@ impl FilesPanel {
                             view.editor_format = Some(if dirty {
                                 previous_format
                             } else {
-                                document.format().retain_insertion_policy(previous_format)
+                                format.retain_insertion_policy(previous_format)
                             });
                             view.editor_snapshot = Some(snapshot);
                             view.merge_review = None;
                             view.diff_preview = None;
                             view.status = if dirty {
                                 Message::new(
-                                    format!("已保存审核版本；后续编辑尚未保存。原内容备份：{backup}"),
-                                    format!("Saved the reviewed version; newer edits remain unsaved. Original backup: {backup}"),
+                                    format!("已保存审核版本；后续编辑尚未保存。已完整核验的原内容备份：{backup}"),
+                                    format!("Saved the reviewed version; newer edits remain unsaved. Fully verified original backup: {backup}"),
                                 )
                             } else {
                                 Message::new(
-                                    format!("远程文件已原子保存并完整读回。原内容备份：{backup}"),
-                                    format!("Remote file atomically saved and fully read back. Original backup: {backup}"),
+                                    format!("远程文件已原子保存并完整读回。已完整核验的原内容备份：{backup}"),
+                                    format!("Remote file atomically saved and fully read back. Fully verified original backup: {backup}"),
                                 )
                             };
                         }
                     }
-                    Ok(Outcome::MergeLoaded {snapshot, plan, base, draft}) => {
-                        view.receive_merge(snapshot, plan, base, draft, window, cx);
+                    Ok(Outcome::MergeLoaded(observation)) => {
+                        view.receive_merge(observation, window, cx);
                     }
                     Ok(Outcome::PatchApplied(path, original, result)) => {
                         if view.editing.as_ref().is_some_and(|(current,_)| current == &path)
@@ -1185,7 +1969,9 @@ impl FilesPanel {
                             view.status = Message::new("差异已精确应用到草稿；远端未写入，请审核最终全文。", "Patch applied exactly to the draft; remote unchanged. Review the complete result.");
                         } else { view.status = Message::new("解析期间草稿已变化，保留当前草稿；请重新预览差异。", "Draft changed during patch parsing; preserved it. Preview the patch again."); }
                     }
-                    Ok(Outcome::Done(message)) => view.status = message,
+                    Ok(Outcome::Done(message)) => {
+                        view.status = append_recovery_warning(message, recovery_warning.as_ref())
+                    }
                     Ok(Outcome::QuarantineInspected(review)) => {
                         view.status = Message::new("只读检查完成；请审核解除隔离的未知风险", "Read-only inspection complete; review the risk before releasing isolation");
                         view.replace_pending_review(parallel::quarantine_review_message(&review), Operation::AcknowledgeQuarantine(review));
@@ -1193,6 +1979,25 @@ impl FilesPanel {
                     Ok(Outcome::PlannedBatch(plan)) => {
                         view.status = Message::new("批量只读准备完成，请审核每个目标。", "Read-only batch preparation completed; review every target.");
                         view.confirm(plan.review_message(), Operation::TransferBatch(plan), cx);
+                    }
+                    Ok(Outcome::PlannedArchive(plan)) => {
+                        if view.archive_plan_is_current(&plan, cx) {
+                            view.status = Message::new("归档准备完成，请审核完整清单及新目标。", "Archive prepared; review the complete manifest and new destination.");
+                            view.confirm(plan.review_message(), Operation::TransferArchive(plan), cx);
+                        } else {
+                            view.status = archive::expired_message();
+                        }
+                    }
+                    Ok(Outcome::PlannedServerArchive(plan)) => {
+                        if view.server_archive_plan_is_current(&plan, cx) {
+                            view.status = Message::new("服务器归档只读扫描完成，请审核完整清单、命令与标准输入。", "Read-only server inspection completed; review the complete manifest, command and standard input.");
+                            view.confirm(plan.review_message(), Operation::PackServerArchive(plan), cx);
+                        } else {
+                            view.status = archive::expired_message();
+                        }
+                    }
+                    Ok(Outcome::ArchiveTools(probe, report)) => {
+                        view.receive_archive_tools(probe, report, cx);
                     }
                     Ok(Outcome::PlannedDirectory(plan)) => {
                         view.status = Message::new("扫描完成，请审核目录传输", "Scan complete; review the directory transfer");
@@ -1205,6 +2010,108 @@ impl FilesPanel {
                     Ok(Outcome::PlannedDirectoryResume(plan)) => {
                         view.status = Message::new("部分目录校验通过，请审核续传", "Existing tree verified; review continuation");
                         view.replace_pending_review(resume_review_message(plan.direction(), plan.local_path(), plan.remote_path(), plan.bytes(), plan.existing_bytes(), Some((plan.files(),plan.directories()))), Operation::ResumeDirectory(plan));
+                    }
+                    Ok(Outcome::PlannedPersistedFileResume {
+                        id,
+                        plan,
+                        recovery_claim,
+                    }) => {
+                        let Some(connection_bound) =
+                            persisted_recovery_is_bound(&view.recovery_records, id)
+                        else {
+                            view.revoke_recovery_review();
+                            view.status = Message::new(
+                                "恢复记录已消失，已拒绝继续；请重新加载文件面板。",
+                                "The recovery record disappeared; continuation was refused. Reload the file panel.",
+                            );
+                            cx.notify();
+                            return;
+                        };
+                        if let Err(error) = view.apply_persisted_recovery_progress(
+                            id,
+                            plan.existing_bytes(),
+                            plan.bytes(),
+                            window,
+                            cx,
+                        ) {
+                            view.revoke_recovery_review();
+                            view.status = Message::new(
+                                format!("恢复计划进度无法保留：{error}"),
+                                format!("The recovery plan progress could not be retained: {error}"),
+                            );
+                            cx.notify();
+                            return;
+                        }
+                        view.recovery_claim = Some(recovery_claim);
+                        view.status = Message::new(
+                            "重启后记录校验通过，请重新审核续传",
+                            "Post-restart record verified; review the continuation again",
+                        );
+                        view.active_recovery_id = Some(id);
+                        view.replace_pending_review(
+                            persisted_resume_review_message(
+                                plan.direction(),
+                                plan.local_path(),
+                                plan.remote_path(),
+                                plan.bytes(),
+                                plan.existing_bytes(),
+                                None,
+                                &view.host,
+                                connection_bound,
+                            ),
+                            Operation::ResumePersistedFile(id, plan),
+                        );
+                    }
+                    Ok(Outcome::PlannedPersistedDirectoryResume {
+                        id,
+                        plan,
+                        recovery_claim,
+                    }) => {
+                        let Some(connection_bound) =
+                            persisted_recovery_is_bound(&view.recovery_records, id)
+                        else {
+                            view.revoke_recovery_review();
+                            view.status = Message::new(
+                                "恢复记录已消失，已拒绝继续；请重新加载文件面板。",
+                                "The recovery record disappeared; continuation was refused. Reload the file panel.",
+                            );
+                            cx.notify();
+                            return;
+                        };
+                        if let Err(error) = view.apply_persisted_recovery_progress(
+                            id,
+                            plan.existing_bytes(),
+                            plan.bytes(),
+                            window,
+                            cx,
+                        ) {
+                            view.revoke_recovery_review();
+                            view.status = Message::new(
+                                format!("恢复计划进度无法保留：{error}"),
+                                format!("The recovery plan progress could not be retained: {error}"),
+                            );
+                            cx.notify();
+                            return;
+                        }
+                        view.recovery_claim = Some(recovery_claim);
+                        view.status = Message::new(
+                            "重启后目录记录校验通过，请重新审核续传",
+                            "Post-restart directory record verified; review the continuation again",
+                        );
+                        view.active_recovery_id = Some(id);
+                        view.replace_pending_review(
+                            persisted_resume_review_message(
+                                plan.direction(),
+                                plan.local_path(),
+                                plan.remote_path(),
+                                plan.bytes(),
+                                plan.existing_bytes(),
+                                Some((plan.files(), plan.directories())),
+                                &view.host,
+                                connection_bound,
+                            ),
+                            Operation::ResumePersistedDirectory(id, plan),
+                        );
                     }
                     Ok(Outcome::Compared(comparison)) => {
                         let review_count = comparison.report.review_count();
@@ -1241,9 +2148,18 @@ impl FilesPanel {
                         view.merge_review = None;
                         view.status = FileFailure::EditorFormatChanged.message();
                     }
-                    Err(error) => view.status = if review_only {
-                        Message::detail("审核未完成，尚未开始传输", "Review incomplete; transfer not started", error)
-                    } else { error.message() },
+                    Err(error) => {
+                        let message = if review_only {
+                            Message::detail(
+                                "审核未完成，尚未开始传输",
+                                "Review incomplete; transfer not started",
+                                error,
+                            )
+                        } else {
+                            error.message()
+                        };
+                        view.status = append_recovery_warning(message, recovery_warning.as_ref());
+                    }
                 }
                 if is_transfer && succeeded {
                     // A completed transfer has no recovery action. Failed or
@@ -1270,20 +2186,37 @@ impl FilesPanel {
         self.remote_child(&name)
     }
     fn request_read(&mut self, entry: RemoteEntry, window: &mut Window, cx: &mut Context<Self>) {
+        let operation = self.editor_read_encoding.map_or_else(
+            || Operation::Read(entry.clone()),
+            |encoding| Operation::ReadEncoded(entry.clone(), encoding),
+        );
         let dirty = self.editing.as_ref().is_some_and(|(_, original)| {
             !self.draft_matches_bytes(&self.editor.read(cx).value(), original)
         });
         if dirty {
+            let previous_review = self.pending_review_id;
+            let encoding = editor_encoding::choice_name(self.editor_read_encoding, cx);
             self.confirm(
                 Message::new(
-                    format!("放弃未保存的编辑并打开 {}？", entry.path),
-                    format!("Discard unsaved edits and open {}?", entry.path),
+                    format!("放弃未保存的编辑，以 {encoding} 重新读取 {}？", entry.path),
+                    format!(
+                        "Discard unsaved edits and reread {} using {encoding}?",
+                        entry.path
+                    ),
                 ),
-                Operation::Read(entry),
+                operation,
                 cx,
             );
+            if self.pending_review_id != previous_review
+                && matches!(
+                    &self.pending,
+                    Some((_, Operation::Read(_) | Operation::ReadEncoded(..)))
+                )
+            {
+                self.editor_read_review = editor_encoding::ReadContext::capture(self, cx);
+            }
         } else {
-            self.run(Operation::Read(entry), window, cx);
+            self.run(operation, window, cx);
         }
     }
     fn confirm(&mut self, message: Message, operation: Operation, cx: &mut Context<Self>) {
@@ -1303,7 +2236,16 @@ impl FilesPanel {
     fn replace_pending_review(&mut self, message: Message, operation: Operation) {
         // Each proposal needs fresh approval, even when two non-batch actions
         // have identical text or replace one another before the next frame.
+        let keep_recovery_claim = operation
+            .persisted_recovery_id()
+            .zip(self.active_recovery_id)
+            .is_some_and(|(operation_id, active_id)| operation_id == active_id);
+        if !keep_recovery_claim {
+            self.revoke_recovery_review();
+        }
         self.pending_review_id = uuid::Uuid::new_v4();
+        self.editor_read_review = None;
+        self.editor_encoding_open = false;
         self.confirmation_scroll.set_offset(point(px(0.), px(0.)));
         self.confirmation_expanded = false;
         self.editor_surface = None;
@@ -1334,8 +2276,32 @@ impl FilesPanel {
             cx.notify();
             return;
         }
+        if matches!(
+            &self.pending,
+            Some((_, Operation::Read(_) | Operation::ReadEncoded(..)))
+        ) && self
+            .editor_read_review
+            .as_ref()
+            .is_some_and(|review| !review.is_current(self, cx))
+        {
+            self.pending = None;
+            self.editor_read_review = None;
+            self.confirmation_expanded = false;
+            self.status = Message::new(
+                "重新读取审核的文档、草稿或连接已变化；内容已保留，请重新审核。",
+                "The document, draft or connection changed after reread review; contents retained. Review again.",
+            );
+            cx.notify();
+            return;
+        }
         if let Some((_, operation)) = self.pending.take() {
-            self.run(operation, window, cx);
+            self.editor_read_review = None;
+            self.confirmation_expanded = false;
+            if let Operation::DiscardPersistedRecoveryBatch(candidates) = operation {
+                self.start_batch_discard(candidates, window, cx);
+            } else {
+                self.run(operation, window, cx);
+            }
         }
     }
 
@@ -1398,10 +2364,31 @@ impl FilesPanel {
             }
         };
         self.diff_preview_scroll.set_offset(point(px(0.), px(0.)));
-        match diff_utf8(original, &draft) {
+        let Some(format) = self.editor_format else {
+            self.status = FileFailure::InvalidEditor.message();
+            cx.notify();
+            return;
+        };
+        let original = match format.decode_body(original) {
+            Ok(body) => body,
+            Err(error) => {
+                self.status = FileFailure::TextDocument(error).message();
+                cx.notify();
+                return;
+            }
+        };
+        let draft = match format.decode_body(&draft) {
+            Ok(body) => body,
+            Err(error) => {
+                self.status = FileFailure::TextDocument(error).message();
+                cx.notify();
+                return;
+            }
+        };
+        match keelshell_core::diff_text(&original, &draft) {
             Ok(diff) => {
                 match diff.render(&format!("{path} (remote)"), &format!("{path} (draft)")) {
-                    Ok(rendered) if rendered.is_empty() && original == &draft => {
+                    Ok(rendered) if rendered.is_empty() && original == draft => {
                         self.diff_preview = Some("（当前草稿与读取的基线字节相同）\n(The draft is byte-identical to the captured baseline.)".into());
                         self.status = Message::new(
                             "当前草稿与读取的基线字节相同",
@@ -1449,14 +2436,20 @@ impl FilesPanel {
     /// Start a fresh, read-only continuation plan after explicit user action.
     /// This never reuses a stale resume plan and cannot cross a session token.
     pub(super) fn can_offer_recovery(&self) -> bool {
-        recovery_is_available(
-            self.recovery.as_ref(),
-            self.session_token,
-            self.suspended,
-            self.busy,
-            self.pending.is_some(),
-            self.transfer.as_ref().map(|transfer| transfer.phase),
-        )
+        let candidate = self.recovery.as_ref();
+        let record_loaded = candidate
+            .and_then(|candidate| candidate.persisted_id)
+            .is_none_or(|id| self.recovery_records.iter().any(|record| record.id == id));
+        record_loaded
+            && !self.recovery_loading
+            && recovery_is_available(
+                candidate,
+                self.session_token,
+                self.suspended,
+                self.busy,
+                self.pending.is_some(),
+                self.transfer.as_ref().map(|transfer| transfer.phase),
+            )
     }
 
     pub(super) fn request_recovery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1497,6 +2490,18 @@ impl FilesPanel {
                 },
             );
             cx.notify();
+            return;
+        }
+        if let Some(id) = candidate.persisted_id {
+            if !self.recovery_records.iter().any(|record| record.id == id) {
+                self.status = Message::new(
+                    "恢复记录仍在加载，请稍后重试。",
+                    "The recovery record is still loading; try again shortly.",
+                );
+                cx.notify();
+                return;
+            }
+            self.request_persisted_recovery(id, window, cx);
             return;
         }
         let spec = candidate.spec.clone();
@@ -1566,6 +2571,44 @@ fn resume_review_message(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
+fn persisted_resume_review_message(
+    direction: TransferDirection,
+    local: &std::path::Path,
+    remote: &str,
+    total: u64,
+    existing: u64,
+    tree: Option<(usize, usize)>,
+    host: &str,
+    connection_bound: bool,
+) -> Message {
+    let base = resume_review_message(direction, local, remote, total, existing, tree);
+    let (base_zh, base_en) = base.translations();
+    let (host_zh, host_en) = if connection_bound {
+        (
+            format!(
+                "当前 SSH 会话：{host}。记录已绑定当前保存连接；请确认该会话仍对应原目标主机后再确认续传。"
+            ),
+            format!(
+                "Current SSH session: {host}. The record is bound to the current saved connection; confirm that this session still reaches the original target host before continuing."
+            ),
+        )
+    } else {
+        (
+            format!(
+                "当前 SSH 会话：{host}。这条记录没有保存连接身份；请明确确认当前 SSH 主机就是原目标主机。确认前不会写入。"
+            ),
+            format!(
+                "Current SSH session: {host}. This record has no saved connection identity; explicitly confirm that the current SSH host is the original target. Nothing is written before confirmation."
+            ),
+        )
+    };
+    Message::new(
+        format!("{host_zh}\n\n{base_zh}"),
+        format!("{host_en}\n\n{base_en}"),
+    )
+}
+
 impl Operation {
     fn isolation_target(&self) -> Option<IsolationTarget> {
         match self {
@@ -1576,6 +2619,8 @@ impl Operation {
             Self::Delete(entry) | Self::SetPermissions(entry, _) => {
                 Some(IsolationTarget::Remote(entry.path.clone()))
             }
+            Self::TransferArchive(plan) => Some(plan.isolation_target()),
+            Self::PackServerArchive(plan) => Some(plan.isolation_target()),
             Self::ApplyDirectorySync(review, _) => Some(
                 if review.plan.direction() == DirectorySyncDirection::LeftToRight {
                     IsolationTarget::Remote(review.remote.clone())
@@ -1595,16 +2640,32 @@ impl Operation {
                     | Self::AcknowledgeQuarantine(_)
                     | Self::List(_)
                     | Self::Read(_)
+                    | Self::ReadEncoded(..)
                     | Self::ReadMerge { .. }
                     | Self::ApplyPatchToDraft { .. }
                     | Self::PlanDirectory(_)
                     | Self::PlanBatch(_)
+                    | Self::PlanArchive(_)
+                    | Self::PlanServerArchive(_)
+                    | Self::InspectArchiveTools(_)
                     | Self::TransferBatch(_)
                     | Self::PlanResume(..)
+                    | Self::PlanPersistedRecovery { .. }
+                    | Self::DiscardPersistedRecoveryBatch(_)
                     | Self::Compare(..)
                     | Self::PlanDirectorySync(..)
             )
     }
+
+    fn persisted_recovery_id(&self) -> Option<uuid::Uuid> {
+        match self {
+            Self::PlanPersistedRecovery { id, .. }
+            | Self::ResumePersistedFile(id, _)
+            | Self::ResumePersistedDirectory(id, _) => Some(*id),
+            _ => None,
+        }
+    }
+
     /// Derive a fresh continuation request only from an operation that already
     /// performed transfer I/O. Review-only plans intentionally return `None`.
     fn recovery_spec(&self) -> Option<(TransferSpec, bool)> {
@@ -1643,11 +2704,28 @@ impl Operation {
                 },
                 true,
             )),
+            Self::ResumePersistedFile(_, plan) => Some((
+                TransferSpec {
+                    local: plan.local_path().to_owned(),
+                    remote: plan.remote_path().to_owned(),
+                    direction: plan.direction(),
+                },
+                false,
+            )),
+            Self::ResumePersistedDirectory(_, plan) => Some((
+                TransferSpec {
+                    local: plan.local_path().to_owned(),
+                    remote: plan.remote_path().to_owned(),
+                    direction: plan.direction(),
+                },
+                true,
+            )),
             Self::InspectFileQuarantine(_)
             | Self::InspectQuarantine(_)
             | Self::AcknowledgeQuarantine(_)
             | Self::List(_)
             | Self::Read(_)
+            | Self::ReadEncoded(..)
             | Self::ReadMerge { .. }
             | Self::ApplyPatchToDraft { .. }
             | Self::Mkdir(_)
@@ -1657,7 +2735,14 @@ impl Operation {
             | Self::PlanDirectory(_)
             | Self::PlanBatch(_)
             | Self::TransferBatch(_)
+            | Self::PlanArchive(_)
+            | Self::TransferArchive(_)
+            | Self::InspectArchiveTools(_)
+            | Self::PlanServerArchive(_)
+            | Self::PackServerArchive(_)
             | Self::PlanResume(..)
+            | Self::PlanPersistedRecovery { .. }
+            | Self::DiscardPersistedRecoveryBatch(_)
             | Self::Compare(..)
             | Self::ApplyDirectorySync(..)
             | Self::PlanDirectorySync(..)
@@ -1705,19 +2790,39 @@ impl Operation {
                 true,
                 true,
             ),
+            Self::ResumePersistedFile(_, plan) => (
+                TransferSpec {
+                    local: plan.local_path().to_owned(),
+                    remote: plan.remote_path().to_owned(),
+                    direction: plan.direction(),
+                },
+                false,
+                true,
+            ),
+            Self::ResumePersistedDirectory(_, plan) => (
+                TransferSpec {
+                    local: plan.local_path().to_owned(),
+                    remote: plan.remote_path().to_owned(),
+                    direction: plan.direction(),
+                },
+                true,
+                true,
+            ),
             _ => return None,
         };
         let mut status = TransferStatus::new(spec, directory, continuation);
         status.reviewed_existing = match self {
-            Self::ResumeFile(plan) => plan.existing_bytes(),
-            Self::ResumeDirectory(plan) => plan.existing_bytes(),
+            Self::ResumeFile(plan) | Self::ResumePersistedFile(_, plan) => plan.existing_bytes(),
+            Self::ResumeDirectory(plan) | Self::ResumePersistedDirectory(_, plan) => {
+                plan.existing_bytes()
+            }
             _ => 0,
         };
         Some(status)
     }
 }
 
-fn text_format_description(format: Utf8TextFormat) -> (String, String) {
+fn text_format_description(format: TextFormat) -> (String, String) {
     let (zh, en) = match format.line_ending() {
         TextLineEnding::None => ("无换行；新增使用 LF", "no line breaks; new breaks use LF"),
         TextLineEnding::Lf => ("LF", "LF"),
@@ -1727,11 +2832,13 @@ fn text_format_description(format: Utf8TextFormat) -> (String, String) {
     };
     (
         format!(
-            "UTF-8；BOM：{}；换行：{zh}",
+            "{}；BOM：{}；换行：{zh}",
+            format.encoding().name(),
             if format.has_bom() { "有" } else { "无" }
         ),
         format!(
-            "UTF-8; BOM: {}; line endings: {en}",
+            "{}; BOM: {}; line endings: {en}",
+            format.encoding().name(),
             if format.has_bom() { "yes" } else { "no" }
         ),
     )
@@ -1854,13 +2961,23 @@ fn confirmation_bar(
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::expect_used, clippy::unwrap_used)]
+
     use super::{
         FileFailure, Operation, Outcome, RecoveryCandidate, TransferDirection, TransferPhase,
-        child_path, modified_label, parse_permissions_mode, permissions_label,
-        recovery_is_available, recovery_request_is_allowed, size_label, terminal_transfer_phase,
-        transfer_progress_message,
+        TransferRecoveryWriter, child_path, modified_label, parse_permissions_mode,
+        permissions_label, persisted_recovery_is_bound, persisted_resume_review_message,
+        recovery_connection_matches, recovery_is_available, recovery_load_is_current,
+        recovery_record_for, recovery_request_is_allowed, size_label, terminal_transfer_phase,
+        transfer_progress_message, update_persisted_recovery_progress,
+    };
+    use keelshell_core::{
+        TransferRecoveryDirection, TransferRecoveryRecord, TransferRecoveryState,
+        TransferRecoveryStore,
     };
     use keelshell_session::sftp::RemoteEntry;
+    use std::sync::Arc;
+    use tempfile::TempDir;
 
     #[test]
     fn mutation_requires_a_loaded_absolute_directory() {
@@ -1916,6 +3033,22 @@ mod tests {
     }
 
     #[test]
+    fn stale_recovery_load_cannot_replace_a_newer_session_or_generation() {
+        let session = uuid::Uuid::new_v4();
+        assert!(recovery_load_is_current(session, session, 7, 7, 3, 3));
+        assert!(!recovery_load_is_current(session, session, 6, 7, 3, 3));
+        assert!(!recovery_load_is_current(session, session, 7, 7, 2, 3));
+        assert!(!recovery_load_is_current(
+            session,
+            uuid::Uuid::new_v4(),
+            7,
+            7,
+            3,
+            3,
+        ));
+    }
+
+    #[test]
     fn permission_input_is_strict_octal_without_symbolic_or_shell_syntax() {
         assert_eq!(parse_permissions_mode("0640"), Ok(0o640));
         assert_eq!(parse_permissions_mode("640"), Ok(0o640));
@@ -1937,13 +3070,325 @@ mod tests {
         assert!(!directory);
 
         assert!(Operation::PlanResume(spec, false).recovery_spec().is_none());
+        let recovery_store = Arc::new(TransferRecoveryStore::disabled());
+        let recovery_record = recovery_record_for(uuid::Uuid::new_v4(), None, &recovery, false, 0)
+            .expect("valid recovery record");
+        let recovery_claim = recovery_store
+            .upsert_and_claim(recovery_record.clone())
+            .expect("claim recovery record");
+        drop(recovery_store);
+        let persisted = Operation::PlanPersistedRecovery {
+            id: recovery_record.id,
+            spec: recovery.clone(),
+            directory: false,
+        };
+        drop(recovery_claim);
+        assert!(persisted.recovery_spec().is_none());
+        assert!(persisted.transfer_status().is_none());
+        assert!(persisted.can_run_beside_transfers());
         assert!(Operation::List("/srv".into()).recovery_spec().is_none());
+    }
+
+    #[test]
+    fn persisted_recovery_record_captures_direction_paths_progress_and_connection_binding() {
+        let connection_id = uuid::Uuid::new_v4();
+        let spec =
+            keelshell_session::sftp::TransferSpec::upload("/tmp/source.txt", "/srv/source.txt");
+        let record =
+            recovery_record_for(uuid::Uuid::new_v4(), Some(connection_id), &spec, false, 128)
+                .expect("valid recovery record");
+        assert_eq!(record.connection_id, Some(connection_id));
+        assert_eq!(record.direction, TransferRecoveryDirection::Upload);
+        assert_eq!(
+            record.local_path,
+            std::path::PathBuf::from("/tmp/source.txt")
+        );
+        assert_eq!(record.remote_path, "/srv/source.txt");
+        assert_eq!(record.transferred_bytes, 128);
+        assert_eq!(record.reviewed_existing_bytes, 128);
+        assert_eq!(record.state, TransferRecoveryState::Unfinished);
+    }
+
+    #[test]
+    fn persisted_recovery_connection_binding_is_optional_but_mismatch_fails_closed() {
+        let bound = TransferRecoveryRecord::new_with_connection_id(
+            uuid::Uuid::new_v4(),
+            Some(uuid::Uuid::from_u128(7)),
+            TransferRecoveryDirection::Download,
+            "/tmp/source.txt",
+            "/srv/source.txt",
+            false,
+            TransferRecoveryState::Failed,
+            0,
+            None,
+            0,
+            10,
+            10,
+        )
+        .expect("valid bound record");
+        assert!(recovery_connection_matches(
+            &bound,
+            Some(uuid::Uuid::from_u128(7))
+        ));
+        assert!(!recovery_connection_matches(
+            &bound,
+            Some(uuid::Uuid::from_u128(8))
+        ));
+        assert!(!recovery_connection_matches(&bound, None));
+
+        let unbound = TransferRecoveryRecord::new(
+            uuid::Uuid::new_v4(),
+            TransferRecoveryDirection::Download,
+            "/tmp/source.txt",
+            "/srv/source.txt",
+            false,
+            TransferRecoveryState::Failed,
+            0,
+            None,
+            0,
+            10,
+            10,
+        )
+        .expect("valid legacy record");
+        assert!(recovery_connection_matches(&unbound, None));
+        assert!(recovery_connection_matches(
+            &unbound,
+            Some(uuid::Uuid::from_u128(9))
+        ));
+    }
+
+    #[test]
+    fn persisted_recovery_review_uses_the_record_binding_and_fresh_plan_progress() {
+        let id = uuid::Uuid::new_v4();
+        let mut record = TransferRecoveryRecord::new(
+            id,
+            TransferRecoveryDirection::Upload,
+            "/tmp/source.txt",
+            "/srv/source.txt",
+            false,
+            TransferRecoveryState::Failed,
+            20,
+            Some(100),
+            8,
+            10,
+            10,
+        )
+        .expect("valid unbound recovery record");
+        assert_eq!(
+            persisted_recovery_is_bound(&[record.clone()], id),
+            Some(false)
+        );
+
+        update_persisted_recovery_progress(&mut record, 40, 80)
+            .expect("fresh read-only plan progress");
+        assert_eq!(record.reviewed_existing_bytes, 40);
+        assert_eq!(record.total_bytes, Some(80));
+        assert_eq!(
+            record.transferred_bytes, 40,
+            "reviewed existing bytes cannot be lost when the old checkpoint is stale"
+        );
+        let connection_bound =
+            persisted_recovery_is_bound(std::slice::from_ref(&record), id).expect("record binding");
+
+        let message = persisted_resume_review_message(
+            TransferDirection::Upload,
+            &record.local_path,
+            &record.remote_path,
+            record.total_bytes.expect("total bytes"),
+            record.reviewed_existing_bytes,
+            None,
+            "fixture SSH",
+            connection_bound,
+        );
+        let (zh, en) = message.translations();
+        assert!(zh.contains("没有保存连接身份"));
+        assert!(en.contains("no saved connection identity"));
+    }
+
+    #[test]
+    fn persisted_recovery_progress_rejects_an_impossible_plan() {
+        let mut record = TransferRecoveryRecord::new(
+            uuid::Uuid::new_v4(),
+            TransferRecoveryDirection::Download,
+            "/tmp/target.txt",
+            "/srv/source.txt",
+            false,
+            TransferRecoveryState::OutcomeUnknown,
+            4,
+            Some(8),
+            4,
+            10,
+            10,
+        )
+        .expect("valid recovery record");
+        assert!(update_persisted_recovery_progress(&mut record, 9, 8).is_err());
+        assert_eq!(record.reviewed_existing_bytes, 4);
+        assert_eq!(record.total_bytes, Some(8));
+        assert_eq!(record.transferred_bytes, 4);
+    }
+
+    #[test]
+    fn recovery_writer_marks_resume_active_and_classifies_terminal_results() {
+        let directory = TempDir::new().expect("temporary directory");
+        let store = Arc::new(TransferRecoveryStore::new(
+            directory.path().join("transfer-recovery.json"),
+        ));
+        let id = uuid::Uuid::new_v4();
+        let record = TransferRecoveryRecord::new(
+            id,
+            TransferRecoveryDirection::Upload,
+            "/tmp/source.txt",
+            "/srv/source.txt",
+            false,
+            TransferRecoveryState::Failed,
+            4,
+            Some(8),
+            4,
+            10,
+            10,
+        )
+        .expect("valid terminal record");
+        let mut writer = TransferRecoveryWriter::new(store.clone(), record.clone(), None);
+        writer.start().expect("resume start is durably recorded");
+        assert_eq!(
+            store.load().expect("load active record")[0].state,
+            TransferRecoveryState::Unfinished
+        );
+
+        let unknown: Result<Outcome, FileFailure> =
+            Err(FileFailure::OutcomeUncertain("late reply".into()));
+        writer.finish(&unknown, 6, Some(8));
+        let retained = store.load().expect("load unknown result");
+        assert_eq!(retained[0].state, TransferRecoveryState::OutcomeUnknown);
+        assert_eq!(retained[0].transferred_bytes, 6);
+        let success: Result<Outcome, FileFailure> =
+            Ok(Outcome::Done(crate::i18n::Message::empty()));
+        writer.finish(&success, 8, Some(8));
+        let retained_after_duplicate_finish = store.load().expect("load after duplicate finish");
+        assert_eq!(
+            retained_after_duplicate_finish[0].state,
+            TransferRecoveryState::OutcomeUnknown
+        );
+        assert_eq!(
+            retained_after_duplicate_finish[0].transferred_bytes, 6,
+            "a late duplicate terminal event cannot rewrite the retained outcome"
+        );
+        drop(writer);
+
+        let mut completed = TransferRecoveryWriter::new(
+            store.clone(),
+            TransferRecoveryRecord::new(
+                id,
+                TransferRecoveryDirection::Upload,
+                "/tmp/source.txt",
+                "/srv/source.txt",
+                false,
+                TransferRecoveryState::OutcomeUnknown,
+                6,
+                Some(8),
+                4,
+                10,
+                10,
+            )
+            .expect("valid retained record"),
+            None,
+        );
+        completed.start().expect("second recovery start");
+        completed.finish(&success, 8, Some(8));
+        assert!(
+            store
+                .load()
+                .expect("load after successful cleanup")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn new_recovery_writer_claims_the_record_before_transfer_start() {
+        let directory = TempDir::new().expect("temporary directory");
+        let path = directory.path().join("transfer-recovery.json");
+        let store = Arc::new(TransferRecoveryStore::new(&path));
+        let observer = TransferRecoveryStore::new(&path);
+        let record = TransferRecoveryRecord::new(
+            uuid::Uuid::new_v4(),
+            TransferRecoveryDirection::Upload,
+            "/tmp/source.txt",
+            "/srv/source.txt",
+            false,
+            TransferRecoveryState::Failed,
+            0,
+            Some(8),
+            0,
+            10,
+            10,
+        )
+        .expect("valid new transfer record");
+        let mut writer = TransferRecoveryWriter::new(store, record.clone(), None);
+
+        writer.start().expect("new transfer recovery start");
+        assert_eq!(
+            observer.load().expect("load first durable checkpoint")[0].state,
+            TransferRecoveryState::Unfinished
+        );
+        assert!(
+            matches!(observer.claim(record.id), Err(keelshell_core::Error::Busy)),
+            "another process cannot inspect a record while the first worker owns it"
+        );
+
+        let failure: Result<Outcome, FileFailure> =
+            Err(FileFailure::Transport("queue unavailable".into()));
+        writer.finish(&failure, 0, None);
+        drop(writer);
+        let claim = observer
+            .claim(record.id)
+            .expect("claim after the worker releases ownership");
+        drop(claim);
+    }
+
+    #[test]
+    fn claimed_recovery_writer_preserves_reviewed_bytes_when_startup_fails() {
+        let directory = TempDir::new().expect("temporary directory");
+        let store = Arc::new(TransferRecoveryStore::new(
+            directory.path().join("transfer-recovery.json"),
+        ));
+        let id = uuid::Uuid::new_v4();
+        let record = TransferRecoveryRecord::new(
+            id,
+            TransferRecoveryDirection::Upload,
+            "/tmp/source.txt",
+            "/srv/source.txt",
+            false,
+            TransferRecoveryState::OutcomeUnknown,
+            4,
+            Some(8),
+            4,
+            10,
+            10,
+        )
+        .expect("valid recovery record");
+        store
+            .upsert(record.clone())
+            .expect("persist recovery record");
+        let claim = store.claim(id).expect("claim recovery record");
+        let mut writer = TransferRecoveryWriter::new(store.clone(), record, Some(claim));
+        writer.start().expect("start claimed recovery");
+
+        let failure: Result<Outcome, FileFailure> =
+            Err(FileFailure::Transport("queue unavailable".into()));
+        writer.finish(&failure, 0, None);
+        let retained = store.load().expect("load failed claimed recovery");
+        assert_eq!(retained[0].state, TransferRecoveryState::Failed);
+        assert_eq!(
+            retained[0].transferred_bytes, 4,
+            "a queue startup failure cannot erase the reviewed existing prefix"
+        );
     }
 
     #[test]
     fn recovery_candidate_requires_failed_transfer_and_current_session() {
         let token = uuid::Uuid::new_v4();
         let candidate = RecoveryCandidate {
+            persisted_id: None,
             session_token: token,
             spec: keelshell_session::sftp::TransferSpec::download(
                 "/srv/source.txt",
@@ -2014,10 +3459,40 @@ mod tests {
         );
     }
 
+    #[gpui_kit::test]
+    fn persisted_resume_review_requires_current_host_confirmation(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let message = persisted_resume_review_message(
+            TransferDirection::Upload,
+            std::path::Path::new("/tmp/source.txt"),
+            "/srv/source.txt",
+            100,
+            40,
+            None,
+            "ops@example:22",
+            false,
+        );
+        cx.update(|cx| {
+            assert!(
+                message
+                    .render(cx)
+                    .contains("请明确确认当前 SSH 主机就是原目标主机")
+            );
+            crate::i18n::set_language(keelshell_core::Language::En, cx);
+            assert!(
+                message.render(cx).contains(
+                    "explicitly confirm that the current SSH host is the original target"
+                )
+            );
+        });
+    }
+
     #[test]
     fn recovery_click_guard_rejects_changed_state_without_requiring_a_new_candidate() {
         let token = uuid::Uuid::new_v4();
         let candidate = RecoveryCandidate {
+            persisted_id: None,
             session_token: token,
             spec: keelshell_session::sftp::TransferSpec::download(
                 "/srv/source.txt",

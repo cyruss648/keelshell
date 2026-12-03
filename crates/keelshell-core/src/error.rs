@@ -69,9 +69,29 @@ pub enum Error {
     /// The requested named tunnel rule does not exist.
     #[error("tunnel rule was not found")]
     TunnelRuleNotFound,
+    /// The requested persisted named-tunnel runtime snapshot does not exist.
+    #[error("named tunnel runtime snapshot was not found")]
+    TunnelRuntimeSnapshotNotFound,
     /// Atomic replacement succeeded but syncing its directory failed.
     #[error("state was replaced, but directory durability could not be confirmed: {0}")]
     Durability(std::io::Error),
+    /// A transfer-recovery document uses a schema this build cannot interpret.
+    #[error("unsupported transfer recovery schema {found}; expected {expected}")]
+    UnsupportedTransferRecoverySchema {
+        /// Version found in the recovery document.
+        found: u32,
+        /// Version understood by this build.
+        expected: u32,
+    },
+    /// A transfer-recovery record was not found during an explicit removal.
+    #[error("transfer recovery record was not found")]
+    TransferRecoveryNotFound,
+    /// A recovery claim was used with a different journal or record.
+    #[error("transfer recovery claim does not belong to this journal record")]
+    TransferRecoveryClaimMismatch,
+    /// The bounded transfer-recovery journal cannot accept another record.
+    #[error("transfer recovery journal has reached its bounded record limit")]
+    TransferRecoveryLimit,
     /// The chosen configuration backup disappeared or is not owned by this store.
     #[error("configuration backup was not found")]
     ConfigBackupNotFound,

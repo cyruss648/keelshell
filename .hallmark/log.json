@@ -1,5 +1,152 @@
 [
   {
+    "date": "2026-11-17",
+    "scope": "app",
+    "shape": "complete-file review with a fixed target header, independently scrolling diff and fixed footer",
+    "theme": [
+      "frost",
+      "graphite",
+      "lavender"
+    ],
+    "signature": "the exact reviewed SSH target and file remain visible at the last diff line",
+    "material": "actual immutable MCP file proposal, escaped connection label, canonical path and complete diff",
+    "preserve": "registry, Palette, chrome, typography, Kit controls, exact approval and unknown-outcome boundaries",
+    "introduce": [
+      "compact fixed target identity and separate action state",
+      "full escaped accessible labels and target tooltip",
+      "horizontal inspection of the complete long path"
+    ],
+    "sweep": "Exact source, headless geometry/behavior, final engineering gate and independent review results are maintained in docs/testing/records/2026-11-17-mcp-pinned-file-target.md. Web render does not apply to native Rust/GPUI.",
+    "native_evidence": "Normal packages and native observations are separately bound in the test record; the earlier unchanged r1 wheel probe does not sign this new header.",
+    "finish_review": "See the verification record for the fresh independent source/function decision and remaining native/platform holds."
+  },
+  {
+    "date": "2026-11-17",
+    "scope": "app",
+    "shape": "existing external MCP settings and a separate unknown-outcome review",
+    "theme": [
+      "frost",
+      "graphite",
+      "lavender"
+    ],
+    "signature": "client-specific secret-free templates and explicit acknowledgement that preserves the unknown outcome",
+    "material": "verified companion path, real current proposal identities and full immutable command or file diff",
+    "preserve": "registry, Palette, shared Kit controls, fixed grant actions, remote review and mutation quarantine boundaries",
+    "introduce": [
+      "explicit Codex and Claude configuration template clipboard actions",
+      "bulk history clearing limited to known terminal states",
+      "single-action unknown-outcome review with fixed confirm/cancel and retained original state"
+    ],
+    "sweep": "Source and headless checks are in progress; exact checks are recorded in docs/testing/records/2026-11-17-mcp-client-history.md. Web render does not apply to native Rust/GPUI.",
+    "native_evidence": "NOT_RUN: this batch CUA inventory reported a locked Mac; GUI actions and screenshots zero",
+    "finish_review": "PENDING independent source/function review; native desktop and supplier client business acceptance remain open"
+  },
+  {
+    "date": "2026-11-16",
+    "scope": "app",
+    "shape": "existing named tunnel actions and fixed draft or review footer",
+    "theme": [
+      "frost",
+      "graphite",
+      "lavender"
+    ],
+    "signature": "explicit local configuration recovery beside preserved drafts and original tunnel owners",
+    "material": "actual isolated StateStore conflicts, failures and real loopback SSH listeners",
+    "preserve": "theme registry, Palette, Kit controls, original draft snapshot, live SSH and runtime owners",
+    "introduce": [
+      "explicit local configuration reload with complete bilingual AX and tooltip",
+      "wrapping compact actions and a separate feedback line",
+      "exact pending identity, busy propagation and stale-origin rejection"
+    ],
+    "sweep": "Full gate exit0/reaped: 3246 ordinary passed/48 ignored, 14 rustdoc, app1362 passed/2 ignored with1364 unique inventory names and all21 new names; Python293 run/2 skipped plus archive helper30 separately. Independent source and function APPROVE, openP0-P3=0; reviewer directly ran verified parent-built tunnel tests63/63, not independent compilation. Three families x light/dark x bilingual x900/1400 cover24 painted configurations. Normal GUI/MCP build and arm64/minos15 package inspection passed. Web render not applicable to native Rust/GPUI.",
+    "native_evidence": "NOT_RUN: this batch's CUA inventory reports Mac locked; no GUI actions or screenshots",
+    "finish_review": "SCOPED_SOURCE_FUNCTION_AND_ENGINEERING_PASS; native desktop and release acceptance remain open"
+  },
+  {
+    "date": "2026-11-15",
+    "scope": "app",
+    "shape": "existing remote header trigger with a window-bounded Kit popover",
+    "theme": [
+      "frost",
+      "graphite",
+      "lavender"
+    ],
+    "signature": "next-read choice separated from the open document save format",
+    "material": "actual explicitly selected codec and checked file observations",
+    "preserve": "registry, Palette, Kit controls, unchanged draft on selection, fixed review actions and real browsing row",
+    "introduce": [
+      "six explicit read options",
+      "lossless read and save feedback",
+      "review-bound dirty reread and stale-result rejection"
+    ],
+    "sweep": "PASS: final r4 full engineering gate, all 14 new GPUI names, exact byte-bound read/save/merge/stale guards, real OpenSSH 17/17, normal arm64 GUI/MCP builds; independent original app scope 68/68 on verified parent-built binaries without rebuilding. The r4 archive helper delta is tracked separately. Web render does not apply to native Rust/GPUI.",
+    "native_evidence": "NOT_RUN for this batch",
+    "finish_review": "APP_SOURCE_APPROVED; native desktop, keyboard, IME and accessibility finish NOT_RUN"
+  },
+  {
+    "date": "2026-11-15",
+    "scope": "app",
+    "shape": "existing server tools disclosure with separate version and stream checks",
+    "theme": [
+      "frost",
+      "graphite",
+      "lavender"
+    ],
+    "signature": "an explicit complete-command review before real version observations and tiny in-memory samples",
+    "material": "actual current-connection replies; no invented capability or interoperability claims",
+    "preserve": "registry, Palette, Kit controls, fixed confirmation actions, identity binding, existing file and recovery authority",
+    "introduce": [
+      "separate version and stream results",
+      "bounded seven-item details with explicit untested rows",
+      "retired failed refreshes and no approval replay"
+    ],
+    "sweep": "PASS: seven GPUI cases, final full gate, real OpenSSH 16/16, Linux helper/Python and two scoped nonauthor reviews; web render not applicable to native Rust/GPUI",
+    "native_evidence": "NOT_RUN for this batch; full native matrix remains open",
+    "finish_review": "SOURCE_APPROVED; native desktop finish NOT_RUN"
+  },
+  {
+    "date": "2026-11-15",
+    "scope": "app",
+    "shape": "existing native archive actions with separate inspection and server packing reviews",
+    "theme": [
+      "frost",
+      "graphite",
+      "lavender"
+    ],
+    "signature": "complete remote member and digest review alongside exact command and standard input",
+    "material": "owned real source observations and actual helper output only",
+    "preserve": "theme registry, Palette, Kit controls, fixed confirmation actions, exact SSH authority and previous isolation holds",
+    "introduce": [
+      "explicit read-only source inspection before packing review",
+      "separate complete server packing command and stdin review",
+      "verified new-archive completion with a separate download choice"
+    ],
+    "sweep": "Actual GPUI new suite 7/7 covers both reviews, both codecs, three families x light/dark x two languages; final r5 gate exit 0, strict Clippy/policy/fmt and real OpenSSH 15/15; two independent reviews APPROVE, zero open P0-P3; prebuilt focused execution without independent compilation. Web render does not apply to native Rust/GPUI.",
+    "native_evidence": "docs/testing/records/2026-11-15-server-archive-integration.md",
+    "finish_review": "AUTHOR_GATE_PASS / NON_AUTHOR_REVIEW_APPROVED for source and engineering scope. Native/platform matrix remains open."
+  },
+  {
+    "date": "2026-11-15",
+    "scope": "app",
+    "shape": "existing native file archive disclosure with server-tool observations",
+    "theme": [
+      "frost",
+      "graphite",
+      "lavender"
+    ],
+    "signature": "one complete current-host command review followed by ephemeral PATH observations",
+    "material": "actual authenticated SSH replies only; no invented tool or version claims",
+    "preserve": "semantic registry, Palette, Kit controls, bilingual fixed review actions, current connection authority and unknown-result isolation",
+    "introduce": [
+      "explicit review of one fixed read-only command",
+      "distinct found, missing and unverified observations",
+      "bounded optional seven-row detail region"
+    ],
+    "sweep": "focused GPUI 6/6 covers three families x light/dark x two languages; final combined gate exit 0 and independent source reviews APPROVE with zero open P0-P3; reviewers independently executed verified parent-built binaries without rebuilding; web render not applicable to native Rust/GPUI",
+    "native_evidence": "docs/testing/records/2026-11-15-archive-tools-pax-integration.md",
+    "finish_review": "AUTHOR_GATE_PASS / NON_AUTHOR_REVIEW_APPROVED for source and engineering scope; native/platform matrix remains open"
+  },
+  {
     "date": "2026-11-06",
     "scope": "app",
     "shape": "existing native remote text review and protocol diagnostics",

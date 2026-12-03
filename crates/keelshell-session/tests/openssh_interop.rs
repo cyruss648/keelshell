@@ -15,6 +15,345 @@ use russh::keys::{HashAlg, PublicKey};
 
 type TestResult<T = ()> = Result<T, Box<dyn Error + Send + Sync>>;
 
+#[path = "support/openssh_editor_backup.rs"]
+mod editor_backup;
+#[path = "support/openssh_editor_encoding.rs"]
+mod editor_encoding;
+
+#[tokio::test]
+#[ignore = "requires the disposable pinned OpenSSH loopback runner"]
+async fn openssh_archive_tool_validation_checks_streams_without_creating_files() -> TestResult {
+    use keelshell_session::{archive_tools::ArchiveTool, archive_validation::ToolCheckStatus};
+    use std::sync::atomic::AtomicBool;
+
+    tokio::time::timeout(Duration::from_secs(40), async {
+        let fixture = Fixture::connect().await?;
+        let mut before: Vec<_> = fixture
+            .sftp
+            .list(&fixture.directory)
+            .await?
+            .into_iter()
+            .map(|entry| (entry.name, entry.size))
+            .collect();
+        before.sort();
+        let report = fixture
+            .ssh
+            .validate_archive_tools(&AtomicBool::new(false))
+            .await?;
+        assert_eq!(report.tools.len(), ArchiveTool::ALL.len());
+        for (check, tool) in report.tools.iter().zip(ArchiveTool::ALL) {
+            assert_eq!(check.tool, tool);
+            match tool {
+                ArchiveTool::Tar | ArchiveTool::Gzip | ArchiveTool::Python3 => {
+                    assert_eq!(check.version_status, ToolCheckStatus::Passed, "{tool:?}");
+                    assert_eq!(check.stream_check, ToolCheckStatus::Passed, "{tool:?}");
+                    assert!(check.version.as_ref().is_some_and(|text| !text.is_empty()));
+                }
+                _ => assert_eq!(check.stream_check, ToolCheckStatus::NotTested),
+            }
+        }
+        let mut after: Vec<_> = fixture
+            .sftp
+            .list(&fixture.directory)
+            .await?
+            .into_iter()
+            .map(|entry| (entry.name, entry.size))
+            .collect();
+        after.sort();
+        assert_eq!(after, before, "stream probes preserve the owned directory");
+        assert_eq!(
+            fixture.ssh.exec("printf validation-survives").await?.stdout,
+            b"validation-survives",
+        );
+        fixture.close(&[], &[]).await
+    })
+    .await?
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable pinned OpenSSH loopback runner"]
+async fn openssh_server_archive_packs_remote_sources_with_exact_manifest_and_readback() -> TestResult
+{
+    use keelshell_core::{ArchiveBundle, ArchiveFormat, server_archive::ServerArchiveRequest};
+    use std::sync::atomic::AtomicBool;
+
+    tokio::time::timeout(Duration::from_secs(70), async {
+        let fixture = Fixture::connect().await?;
+        let binary_name = "源 '$(printf never).bin";
+        fixture
+            .sftp
+            .write(&fixture.path(binary_name), &[0, 255, 10, 128])
+            .await?;
+        fixture.sftp.mkdir(&fixture.path("tree")).await?;
+        fixture.sftp.mkdir(&fixture.path("tree/empty")).await?;
+        fixture
+            .sftp
+            .write(&fixture.path("tree/text.txt"), "服务器压缩\n".as_bytes())
+            .await?;
+        for (format, name) in [
+            (ArchiveFormat::Zip, "server-packed.zip"),
+            (ArchiveFormat::TarGz, "server-packed.tar.gz"),
+        ] {
+            let request = ServerArchiveRequest::new(
+                vec![fixture.path(binary_name), fixture.path("tree")],
+                fixture.path(name),
+                format,
+            )?;
+            // Production callers review this exact inspection command first,
+            // and separately review the returned command, input and manifest.
+            assert!(request.inspection_command().contains("python3"));
+            let plan = fixture
+                .sftp
+                .plan_server_archive(request, &AtomicBool::new(false))
+                .await?;
+            assert_eq!(plan.manifest().members().len(), 4);
+            assert!(
+                fixture
+                    .sftp
+                    .inspect_entry(&fixture.path(name))
+                    .await?
+                    .is_none()
+            );
+            assert!(
+                fixture
+                    .sftp
+                    .inspect_entry(plan.staging_path())
+                    .await?
+                    .is_none()
+            );
+            let staging = plan.staging_path().to_owned();
+            let manifest = plan.manifest().clone();
+            assert!(
+                fixture
+                    .sftp
+                    .execute_server_archive(plan.clone(), &AtomicBool::new(true))
+                    .await
+                    .is_err()
+            );
+            assert!(
+                fixture
+                    .sftp
+                    .inspect_entry(&fixture.path(name))
+                    .await?
+                    .is_none()
+            );
+            let receipt = fixture
+                .sftp
+                .execute_server_archive(plan, &AtomicBool::new(false))
+                .await?;
+            assert_eq!(receipt.remote, fixture.path(name));
+            assert_eq!(receipt.member_count, 4);
+            let bytes = fixture
+                .sftp
+                .read_regular(&receipt.remote, 64 * 1024 * 1024)
+                .await?;
+            assert_eq!(receipt.archive_bytes, bytes.len() as u64);
+            manifest.verify_archive(&bytes)?;
+            let bundle = ArchiveBundle::decode(format, &bytes)?;
+            assert_eq!(
+                bundle
+                    .members()
+                    .iter()
+                    .find(|member| member.path() == binary_name)
+                    .ok_or("server-packed binary member missing")?
+                    .bytes(),
+                &[0, 255, 10, 128]
+            );
+            assert_eq!(
+                bundle
+                    .members()
+                    .iter()
+                    .find(|member| member.path() == "tree/text.txt")
+                    .ok_or("server-packed text member missing")?
+                    .bytes(),
+                "服务器压缩\n".as_bytes()
+            );
+            assert!(fixture.sftp.inspect_entry(&staging).await?.is_none());
+        }
+        assert_eq!(
+            fixture
+                .ssh
+                .exec("printf server-packing-survives")
+                .await?
+                .stdout,
+            b"server-packing-survives"
+        );
+        fixture
+            .close(
+                &[
+                    binary_name,
+                    "tree/text.txt",
+                    "server-packed.zip",
+                    "server-packed.tar.gz",
+                ],
+                &["tree/empty", "tree"],
+            )
+            .await
+    })
+    .await?
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable pinned OpenSSH loopback runner"]
+async fn openssh_archive_tool_inspection_observes_path_and_preserves_the_connection() -> TestResult
+{
+    use keelshell_session::archive_tools::{ArchiveTool, ArchiveToolAvailability};
+    use std::sync::atomic::AtomicBool;
+
+    tokio::time::timeout(Duration::from_secs(25), async {
+        let fixture = Fixture::connect().await?;
+        let report = fixture
+            .ssh
+            .inspect_archive_tools(&AtomicBool::new(false))
+            .await?;
+        assert_eq!(report.tools.len(), ArchiveTool::ALL.len());
+        for (observation, tool) in report.tools.iter().zip(ArchiveTool::ALL) {
+            assert_eq!(observation.tool, tool);
+            match observation.availability {
+                ArchiveToolAvailability::Found => {
+                    assert!(observation.path.as_deref().is_some_and(|path| {
+                        path.starts_with('/') && !path.chars().any(char::is_control)
+                    }));
+                }
+                ArchiveToolAvailability::Missing => assert!(observation.path.is_none()),
+                ArchiveToolAvailability::Unverified => {}
+            }
+        }
+        // The supported POSIX runner resolves its shell utility. No archive
+        // tool's presence or optional feature is inferred from this receipt.
+        assert!(
+            report.tools.iter().any(|item| {
+                item.tool == ArchiveTool::Tar && item.availability == ArchiveToolAvailability::Found
+            }),
+            "the owned OpenSSH test host must expose its installed tar"
+        );
+        assert!(
+            fixture
+                .ssh
+                .inspect_archive_tools(&AtomicBool::new(true))
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            fixture.ssh.exec("printf inspection-survives").await?.stdout,
+            b"inspection-survives"
+        );
+        assert!(fixture.sftp.list(&fixture.directory).await.is_ok());
+        fixture.close(&[], &[]).await
+    })
+    .await?
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable pinned OpenSSH loopback runner"]
+async fn openssh_reviewed_archives_pack_and_extract_zip_and_tar_gz_exactly() -> TestResult {
+    use keelshell_core::{ArchiveBundle, ArchiveFormat};
+    use keelshell_session::sftp::ArchiveTransferRequest;
+
+    tokio::time::timeout(Duration::from_secs(60), async {
+        let fixture = Fixture::connect().await?;
+        let scratch = tempfile::tempdir()?;
+        let local = scratch.path().canonicalize()?;
+        let binary = local.join("binary.bin");
+        let tree = local.join("tree");
+        std::fs::write(&binary, [0, 255, 128, 10])?;
+        std::fs::create_dir(&tree)?;
+        std::fs::create_dir(tree.join("empty"))?;
+        std::fs::write(tree.join("text.txt"), "完整内容\n".as_bytes())?;
+        for (format, name, destination) in [
+            (ArchiveFormat::Zip, "packed.zip", "zip-result"),
+            (ArchiveFormat::TarGz, "packed.tar.gz", "tar-result"),
+        ] {
+            let remote = fixture.path(name);
+            let plan = fixture
+                .sftp
+                .plan_archive_transfer(
+                    ArchiveTransferRequest::PackUpload {
+                        sources: vec![binary.clone(), tree.clone()],
+                        remote: remote.clone(),
+                        format,
+                    },
+                    &|| true,
+                )
+                .await?;
+            assert_eq!(plan.members().len(), 4);
+            assert!(fixture.sftp.inspect_entry(&remote).await?.is_none());
+            fixture
+                .sftp
+                .execute_archive_transfer(plan, &|| true)
+                .await?;
+            let bytes = fixture.sftp.read(&remote, 64 * 1024 * 1024).await?;
+            let bundle = ArchiveBundle::decode(format, &bytes)?;
+            assert_eq!(bundle.members().len(), 4);
+            let target = local.join(destination);
+            let download = fixture
+                .sftp
+                .plan_archive_transfer(
+                    ArchiveTransferRequest::DownloadExtract {
+                        remote,
+                        local: target.clone(),
+                        format,
+                    },
+                    &|| true,
+                )
+                .await?;
+            assert!(!target.exists());
+            fixture
+                .sftp
+                .execute_archive_transfer(download, &|| true)
+                .await?;
+            assert_eq!(std::fs::read(target.join("binary.bin"))?, [0, 255, 128, 10]);
+            assert_eq!(
+                std::fs::read(target.join("tree/text.txt"))?,
+                "完整内容\n".as_bytes()
+            );
+            assert!(target.join("tree/empty").is_dir());
+        }
+        fixture.close(&["packed.zip", "packed.tar.gz"], &[]).await
+    })
+    .await?
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable pinned OpenSSH loopback runner"]
+async fn openssh_reviewed_archive_preserves_a_concurrently_created_remote_target() -> TestResult {
+    use keelshell_core::ArchiveFormat;
+    use keelshell_session::sftp::ArchiveTransferRequest;
+
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let fixture = Fixture::connect().await?;
+        let scratch = tempfile::tempdir()?;
+        let source = scratch.path().canonicalize()?.join("source.txt");
+        std::fs::write(&source, b"reviewed source")?;
+        let remote = fixture.path("keep.zip");
+        let plan = fixture
+            .sftp
+            .plan_archive_transfer(
+                ArchiveTransferRequest::PackUpload {
+                    sources: vec![source],
+                    remote: remote.clone(),
+                    format: ArchiveFormat::Zip,
+                },
+                &|| true,
+            )
+            .await?;
+        fixture.sftp.write(&remote, b"concurrently created").await?;
+        assert!(
+            fixture
+                .sftp
+                .execute_archive_transfer(plan, &|| true)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            fixture.sftp.read(&remote, 1024).await?,
+            b"concurrently created"
+        );
+        fixture.close(&["keep.zip"], &[]).await
+    })
+    .await?
+}
+
 #[tokio::test]
 #[ignore = "requires the disposable pinned OpenSSH loopback runner"]
 async fn openssh_target_parameter_values_are_exact_literals_on_separate_reviewed_connections()

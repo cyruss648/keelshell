@@ -2,12 +2,18 @@
 
 mod batch;
 mod channel;
+mod connection_info;
+pub use connection_info::{SshConnectionInfo, SshProxyInfo};
 mod lifecycle;
 pub use lifecycle::{ConnectionEnd, ConnectionState, ShellEnd};
 use lifecycle::{ConnectionMonitor, ShellMonitor};
 mod proxy;
 pub use proxy::{ProxyCredentials, ProxyError, ProxyKind, SshProxy};
+#[path = "path_comparison/transport.rs"]
+pub(crate) mod path_comparison_transport;
 mod transport;
+#[cfg(test)]
+mod write_barrier_tests;
 pub(crate) use channel::{ChannelStreamOwner, OwnedRawSftpSession};
 use channel::{open_direct, open_session, open_session_until};
 
@@ -292,6 +298,7 @@ pub struct SshSession {
     transport: Arc<TransportControl>,
     state: ConnectionMonitor,
     pub(crate) transfer_reservations: Arc<crate::sftp::TransferReservations>,
+    connection_info: Arc<SshConnectionInfo>,
 }
 
 struct ConnectionLifecycle {
@@ -331,6 +338,15 @@ pub struct ExecOutput {
     pub stderr: Vec<u8>,
     /// Remote process exit code, if supplied.
     pub exit_status: Option<u32>,
+}
+
+/// One envelope for the reviewed archive helper, including its exact stdin.
+pub(crate) struct ServerArchiveExec<'a> {
+    pub(crate) command: &'a str,
+    pub(crate) input: &'a [u8],
+    pub(crate) until: Instant,
+    pub(crate) cancelled: &'a std::sync::atomic::AtomicBool,
+    pub(crate) pending: Option<&'a std::sync::atomic::AtomicBool>,
 }
 
 impl SshSession {
@@ -422,7 +438,13 @@ impl SshSession {
             let stream =
                 proxy::negotiate(stream, options.proxy.as_ref(), &options.host, options.port)
                     .await?;
-            Self::authenticate_stream(options, stream, transport).await
+            Self::authenticate_stream(
+                options,
+                stream,
+                transport,
+                Some(jump.connection_info.clone()),
+            )
+            .await
         })
         .await
         .map_err(|_| SessionError::Timeout("SSH jump connect/authenticate"))?
@@ -443,7 +465,7 @@ impl SshSession {
             let stream =
                 proxy::negotiate(stream, options.proxy.as_ref(), &options.host, options.port)
                     .await?;
-            Self::authenticate_stream(options, stream, transport).await
+            Self::authenticate_stream(options, stream, transport, None).await
         })
         .await
     }
@@ -452,6 +474,7 @@ impl SshSession {
         options: &SshOptions,
         stream: R,
         transport: Arc<TransportControl>,
+        jump: Option<Arc<SshConnectionInfo>>,
     ) -> Result<Self>
     where
         R: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -549,6 +572,19 @@ impl SshSession {
         if !accepted {
             return Err(SessionError::Authentication);
         }
+        // The callback rejects missing or changed pins before any authentication.
+        // Snapshot only here: options/profile data alone cannot create an identity.
+        let verified_host_key = options
+            .expected_host_key
+            .clone()
+            .ok_or(SessionError::Invalid(
+                "authenticated SSH host key is missing",
+            ))?;
+        let connection_info = Arc::new(SshConnectionInfo::authenticated(
+            options,
+            verified_host_key,
+            jump,
+        ));
         let handle = Arc::new(handle);
         let lifecycle = Arc::new(ConnectionLifecycle {
             state: state.clone(),
@@ -566,6 +602,7 @@ impl SshSession {
             transport,
             state,
             transfer_reservations: Arc::new(crate::sftp::TransferReservations::new(options)),
+            connection_info,
         })
     }
 
@@ -672,7 +709,30 @@ impl SshSession {
 
     /// Execute with an explicit combined stdout/stderr memory limit.
     pub async fn exec_limited(&self, command: &str, max_bytes: usize) -> Result<ExecOutput> {
+        self.exec_limited_guarded(command, max_bytes, || true)
+            .await?
+            .ok_or(SessionError::Closed)
+    }
+
+    /// Revalidate admission after channel open and immediately before exec.
+    ///
+    /// `None` means the guard revoked this unsent command. A command already
+    /// sent retains its actual outcome; closing its channel is not proof of
+    /// remote process termination.
+    pub(crate) async fn exec_limited_guarded<F>(
+        &self,
+        command: &str,
+        max_bytes: usize,
+        before_dispatch: F,
+    ) -> Result<Option<ExecOutput>>
+    where
+        F: FnOnce() -> bool + Send,
+    {
         let mut pending = deadline(self.timeout, "SSH channel open", open_session(self)).await?;
+        if !before_dispatch() {
+            pending.close().await;
+            return Ok(None);
+        }
         let channel = pending.channel.as_mut().ok_or(SessionError::Closed)?;
         let result = deadline(self.timeout, "SSH exec", async {
             channel.exec(true, command).await?;
@@ -703,7 +763,7 @@ impl SshSession {
         })
         .await;
         pending.close().await;
-        result
+        result.map(Some)
     }
 
     // Completion callers supply one absolute deadline covering every channel and
@@ -781,6 +841,138 @@ impl SshSession {
         }
         pending.close().await;
         Ok(output)
+    }
+
+    /// Execute only the archive helper with bounded concurrent input and output.
+    /// The caller keeps admission alive and revalidates it after channel open.
+    /// Once dispatched, even explicit rejection cannot resolve a possible write.
+    pub(crate) async fn server_archive_exec_until<F, Fut>(
+        &self,
+        request: ServerArchiveExec<'_>,
+        before_dispatch: F,
+    ) -> Result<ExecOutput>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Result<()>>,
+    {
+        use keelshell_core::server_archive::{
+            MAX_SERVER_ARCHIVE_INPUT_BYTES, MAX_SERVER_ARCHIVE_RESPONSE_BYTES,
+        };
+        use std::sync::atomic::Ordering;
+        use tokio::io::AsyncWriteExt;
+
+        if request.input.len() > MAX_SERVER_ARCHIVE_INPUT_BYTES {
+            return Err(SessionError::OutputLimit(MAX_SERVER_ARCHIVE_INPUT_BYTES));
+        }
+        let check = || {
+            if request.cancelled.load(Ordering::Acquire) || self.is_closed() {
+                Err(SessionError::Closed)
+            } else if Instant::now() >= request.until {
+                Err(SessionError::Timeout("server archive exec"))
+            } else {
+                Ok(())
+            }
+        };
+        check()?;
+        let operation = async {
+            let mut owned = open_session_until(self, request.until).await?;
+            // A late OPEN is owned by channel.rs, but never grants a late EXEC.
+            check()?;
+            before_dispatch().await?;
+            check()?;
+            let channel = owned.channel.as_mut().ok_or(SessionError::Closed)?;
+            if let Some(pending) = request.pending {
+                pending.store(true, Ordering::Release);
+            }
+            channel.exec(true, request.command).await?;
+            let mut output = ExecOutput {
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+                exit_status: None,
+            };
+            // Do not feed a manifest into a rejected/unacknowledged command.
+            loop {
+                match channel.wait().await {
+                    Some(ChannelMsg::Success) => break,
+                    Some(ChannelMsg::Data { data })
+                    | Some(ChannelMsg::ExtendedData { data, ext: 0 }) => {
+                        check_output(&output, data.len(), MAX_SERVER_ARCHIVE_RESPONSE_BYTES)?;
+                        output.stdout.extend_from_slice(&data);
+                    }
+                    Some(ChannelMsg::ExtendedData { data, .. }) => {
+                        check_output(&output, data.len(), MAX_SERVER_ARCHIVE_RESPONSE_BYTES)?;
+                        output.stderr.extend_from_slice(&data);
+                    }
+                    Some(ChannelMsg::Failure) => {
+                        return Err(SessionError::Rejected("server archive exec"));
+                    }
+                    Some(ChannelMsg::WindowAdjusted { .. }) => {}
+                    _ => return Err(SessionError::Invalid("archive exec was not acknowledged")),
+                }
+            }
+            let mut writer = channel.make_writer();
+            let input = async {
+                writer.write_all(request.input).await?;
+                // Channel writer shutdown enqueues SSH EOF after every input byte.
+                writer.shutdown().await?;
+                Ok::<_, SessionError>(())
+            };
+            let receive = async {
+                let mut eof = false;
+                loop {
+                    match channel.wait().await {
+                        Some(ChannelMsg::Data { data })
+                        | Some(ChannelMsg::ExtendedData { data, ext: 0 }) => {
+                            if eof {
+                                return Err(SessionError::Invalid("archive output after EOF"));
+                            }
+                            check_output(&output, data.len(), MAX_SERVER_ARCHIVE_RESPONSE_BYTES)?;
+                            output.stdout.extend_from_slice(&data);
+                        }
+                        Some(ChannelMsg::ExtendedData { data, .. }) => {
+                            if eof {
+                                return Err(SessionError::Invalid("archive output after EOF"));
+                            }
+                            check_output(&output, data.len(), MAX_SERVER_ARCHIVE_RESPONSE_BYTES)?;
+                            output.stderr.extend_from_slice(&data);
+                        }
+                        Some(ChannelMsg::ExitStatus { exit_status }) => {
+                            if output.exit_status.replace(exit_status).is_some() {
+                                return Err(SessionError::Invalid("duplicate archive exit status"));
+                            }
+                        }
+                        Some(ChannelMsg::Eof) if !eof => eof = true,
+                        Some(ChannelMsg::Close) if eof && output.exit_status.is_some() => {
+                            return Ok(output);
+                        }
+                        Some(ChannelMsg::WindowAdjusted { .. }) => {}
+                        _ => return Err(SessionError::Invalid("incomplete archive exec result")),
+                    }
+                }
+            };
+            // Drain output during window-limited input. An output flood or early
+            // close must not hide behind a blocked manifest write.
+            let (_, output) = tokio::try_join!(input, receive)?;
+            check()?;
+            owned.close().await;
+            Ok(output)
+        };
+        let revoked = async {
+            let mut interval = tokio::time::interval(Duration::from_millis(10));
+            loop {
+                interval.tick().await;
+                if request.cancelled.load(Ordering::Acquire) || self.is_closed() {
+                    break;
+                }
+            }
+        };
+        tokio::select! {
+            biased;
+            _ = revoked => Err(SessionError::Closed),
+            result = timeout_at(request.until, operation) => {
+                result.map_err(|_| SessionError::Timeout("server archive exec"))?
+            }
+        }
     }
 
     pub(crate) async fn completion_sftp_until(
@@ -875,6 +1067,12 @@ impl SshSession {
     /// Callers can use this when revalidating an ephemeral human review.
     pub fn same_connection(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.handle, &other.handle)
+    }
+
+    /// Immutable endpoint and actual route sealed after verified authentication.
+    /// This performs no network I/O and never reads a mutable saved profile.
+    pub fn connection_info(&self) -> &SshConnectionInfo {
+        &self.connection_info
     }
 
     /// Abnormal channel cleanup cannot abandon an unconfirmed remote resource.
@@ -981,6 +1179,37 @@ impl SshShellWriter {
     pub async fn write(&self, bytes: &[u8]) -> Result<()> {
         deadline(self.timeout, "SSH terminal write", async {
             Ok(self.writer.data(bytes).await?)
+        })
+        .await
+    }
+
+    /// Send bytes and await an authenticated reply ordered after their output.
+    ///
+    /// A channel write alone acknowledges queue admission. The reply to this
+    /// connection's subsequent keepalive request also proves that the transport
+    /// owner sent the preceding channel data. A request denial is a valid reply;
+    /// timeout, disconnect and a dropped reply are failures. This does not prove
+    /// that the remote application consumed the data. A failed or cancelled
+    /// wait may have sent a prefix and must never be replayed.
+    pub async fn write_confirmed(&self, bytes: &[u8]) -> Result<()> {
+        deadline(self.timeout, "SSH terminal write confirmation", async {
+            self.writer.data(bytes).await?;
+            // Client-created channels and this handle share russh's FIFO.
+            // Its owner suspends later messages during rekey or pending data.
+            // ChannelTx::flush and Handle::send_ping do not provide this proof:
+            // the former is a no-op, the latter also succeeds on a dropped reply.
+            match self
+                ._session
+                .handle
+                .send_global_request("keepalive@openssh.com", &[], true)
+                .await
+            {
+                Ok(_) | Err(russh::Error::RequestDenied) if !self._session.is_closed() => Ok(()),
+                Ok(_) | Err(russh::Error::RequestDenied) => Err(SessionError::Invalid(
+                    "SSH connection closed before write confirmation",
+                )),
+                Err(error) => Err(error.into()),
+            }
         })
         .await
     }

@@ -1,0 +1,19 @@
+{
+  "argv": [
+    "cargo",
+    "test",
+    "-p",
+    "keelshell-ai",
+    "--test",
+    "local_agent_process",
+    "--locked",
+    "--",
+    "--controller-small-stack"
+  ],
+  "cwd": "/Users/hdh/.codex/worktrees/editor-unicode-codec-20261114/keelshell",
+  "pid": 49543,
+  "exit_code": 0,
+  "reaped": true,
+  "duration_seconds": 11.704588,
+  "log": "/Users/hdh/.codex/worktrees/editor-unicode-codec-20261114/keelshell/work/mcp-pinned-target-native-20261117/small-stack-r1/command.log"
+}

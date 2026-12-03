@@ -1,6 +1,67 @@
 use super::*;
 use crate::monitor::{Snapshot, tests::SAMPLE};
 
+#[tokio::test]
+async fn invalidation_before_first_poll_still_cancels_the_old_generation() {
+    let cache = CapabilityCache::default();
+    let (generation, _) = cache.begin(Capability::Resources).await;
+    let waiting = cache.wait_invalidated(generation);
+    cache.invalidate_pending();
+    cache.invalidate_pending();
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_secs(1), waiting)
+            .await
+            .is_ok(),
+        "invalidation must remain observable before registration"
+    );
+}
+
+#[tokio::test]
+async fn invalidation_wakes_all_registered_readers_but_not_the_new_generation() {
+    use std::{
+        future::Future as _,
+        task::{Context, Poll, Waker},
+    };
+
+    let cache = CapabilityCache::default();
+    let (generation, _) = cache.begin(Capability::Resources).await;
+    let mut readers: Vec<_> = (0..32)
+        .map(|_| Box::pin(cache.wait_invalidated(generation)))
+        .collect();
+    for reader in &mut readers {
+        assert!(matches!(
+            reader
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop())),
+            Poll::Pending
+        ));
+    }
+    cache.invalidate_pending();
+    for reader in readers {
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_secs(1), reader)
+                .await
+                .is_ok(),
+            "every registered reader must observe revocation"
+        );
+    }
+    let (current, _) = cache.begin(Capability::Resources).await;
+    let mut reader = Box::pin(cache.wait_invalidated(current));
+    assert!(matches!(
+        reader
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop())),
+        Poll::Pending
+    ));
+    cache.invalidate_pending();
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_secs(1), reader)
+            .await
+            .is_ok(),
+        "new generation cancels only on its own revocation"
+    );
+}
+
 fn with_capacity(body: &str, status: &str) -> String {
     let core = SAMPLE
         .split_once("@@KS:df@@")
@@ -184,6 +245,65 @@ async fn reports_require_the_same_cache_generation_and_latest_revision() {
     cache.reset().await;
     assert!(!resumed.is_current_for(&cache));
     assert_eq!(cache.report().await, MonitorCapabilities::default());
+}
+
+#[tokio::test]
+async fn environment_identity_shares_report_authority_and_reset_revokes_late_probes() {
+    use crate::monitor::{MonitorPlatform, MonitorRuntime};
+    let cache = Arc::new(CapabilityCache::default());
+    let (generation, _) = cache.begin(Capability::Resources).await;
+    let before = cache.authenticated_report().await;
+    assert!(
+        cache
+            .record_route(generation, Route::WindowsPowerShell([5, 1, 26100, 1]))
+            .await
+    );
+    assert!(!before.is_current_for(&cache));
+    let report = cache.authenticated_report().await;
+    let environment = report.observations().environment;
+    assert_eq!(
+        environment.map(|env| env.platform),
+        Some(MonitorPlatform::Windows)
+    );
+    assert_eq!(
+        environment.map(|env| env.runtime),
+        Some(MonitorRuntime::WindowsPowerShell {
+            version: [5, 1, 26100, 1]
+        })
+    );
+    cache.invalidate_pending();
+    assert!(!report.is_current_for(&cache));
+    assert_eq!(
+        cache.report().await.environment,
+        environment,
+        "pause preserves completed identity"
+    );
+    assert!(
+        !cache
+            .record_route(generation, Route::Posix(MonitorPlatform::Linux))
+            .await
+    );
+    let (current, _) = cache.begin(Capability::Resources).await;
+    cache.reset().await;
+    assert_eq!(cache.report().await, MonitorCapabilities::default());
+    assert_eq!(cache.route().await, None);
+    assert!(
+        !cache
+            .record_route(current, Route::WindowsPowerShell([5, 1, 26100, 1]))
+            .await
+    );
+    assert_eq!(cache.report().await.environment, None);
+}
+
+#[test]
+fn unconfirmed_environment_and_revoked_work_never_become_a_missing_command() {
+    for error in [
+        MonitorError::EnvironmentUnconfirmed,
+        MonitorError::Cancelled,
+    ] {
+        assert_eq!(error_state(&error), CapabilityState::Unknown);
+        assert_eq!(cached_reason(error_state(&error)), None);
+    }
 }
 
 #[test]

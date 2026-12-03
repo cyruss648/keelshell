@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use super::*;
 use crate::command_suggestions::{self, SuggestionSource};
-use crate::snippet_editor::ReviewedCommandSourceIssue;
+use crate::snippet_editor::{ReviewedCommandSource, ReviewedCommandSourceIssue};
 use keelshell_core::Snippet;
 mod view;
 
@@ -358,7 +358,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_snippet_editor_with_source(snippet, None, window, cx);
+        let _ = self.open_snippet_editor_with_source(snippet, None, window, cx);
     }
 
     pub(super) fn open_ai_snippet_editor(
@@ -366,13 +366,13 @@ impl Workspace {
         source: ReviewedCommandSource,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         if let Some(issue) = self.ai_review_source_issue(&source, cx) {
             self.status = ai_review_source_message(issue, false);
             cx.notify();
-            return;
+            return false;
         }
-        self.open_snippet_editor_with_source(None, Some(source), window, cx);
+        self.open_snippet_editor_with_source(None, Some(source), window, cx)
     }
 
     fn ai_review_source_issue(
@@ -397,6 +397,9 @@ impl Workspace {
         {
             return Some(ReviewedCommandSourceIssue::TargetChanged);
         }
+        if self.assistant.read(cx).response_revision() != source.response_revision {
+            return Some(ReviewedCommandSourceIssue::ResponseChanged);
+        }
         None
     }
 
@@ -406,9 +409,14 @@ impl Workspace {
         source: Option<ReviewedCommandSource>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         if !self.can_manage_snippets() {
-            return;
+            self.status = Message::new(
+                "当前工作区正在处理其他操作，片段审核仍保留；完成后可重试。",
+                "The workspace is handling another operation. The snippet review was retained; retry when it is ready.",
+            );
+            cx.notify();
+            return false;
         }
         self.snippet_editing = snippet.is_some() && source.is_none();
         let panel = cx.new(|cx| match source {
@@ -458,6 +466,8 @@ impl Workspace {
                         candidate,
                         AfterSave::SnippetSaved {
                             panel: panel.entity_id(),
+                            modal_generation: view.pane_input_generation(),
+                            configuration_epoch: view.configuration_epoch,
                         },
                         window,
                         cx,
@@ -468,6 +478,7 @@ impl Workspace {
         self.snippet_editor = Some(panel);
         self.focus_current_surface(window, cx);
         cx.notify();
+        true
     }
 
     fn can_manage_snippets(&self) -> bool {
@@ -575,6 +586,16 @@ fn ai_review_source_message(issue: ReviewedCommandSourceIssue, saving: bool) -> 
         ReviewedCommandSourceIssue::MissingReviewId => Message::new(
             format!("AI 审核票据无效，{action_zh}；请重新审核。"),
             format!("The AI review ticket is invalid; {action_en}. Review it again."),
+        ),
+        ReviewedCommandSourceIssue::ResponseChanged => Message::new(
+            format!("AI 回复已变化，原审核结果已失效，{action_zh}；请重新审核。"),
+            format!(
+                "The AI response changed, so the original review is stale; {action_en}. Review it again."
+            ),
+        ),
+        ReviewedCommandSourceIssue::FutureTimestamp => Message::new(
+            format!("AI 审核时间无效，{action_zh}；请重新审核。"),
+            format!("The AI review timestamp is invalid; {action_en}. Review it again."),
         ),
         ReviewedCommandSourceIssue::Expired => Message::new(
             format!("AI 审核已过期，{action_zh}；请重新审核。"),

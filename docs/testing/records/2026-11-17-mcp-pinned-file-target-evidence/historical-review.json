@@ -1,0 +1,240 @@
+{
+  "review_type": "fresh independent source and prebuilt headless functional review",
+  "phase": "final-r4",
+  "decision": "APPROVE",
+  "decision_scope": "Frozen r4 source and the 20 independently executed headless product tests; native, full-gate, release and installation acceptance are separate.",
+  "finalized_at_utc": "2026-11-17T10:24:09.804469+00:00",
+  "severity_counts": {
+    "P0": 0,
+    "P1": 0,
+    "P2": 0,
+    "P3": 0
+  },
+  "findings": [],
+  "closed_findings": [
+    {
+      "id": "MCP-PIN-01",
+      "severity": "P2",
+      "status": "CLOSED",
+      "title": "Prove horizontal inspection of the long path",
+      "original_report": "/Users/hdh/.codex/worktrees/editor-unicode-codec-20261114/keelshell/work/mcp-pinned-target-review-20261117/report-source-r3.md",
+      "original_finding": "/Users/hdh/.codex/worktrees/editor-unicode-codec-20261114/keelshell/work/mcp-pinned-target-review-20261117/review-source-r3.json",
+      "trigger": "A >1 KiB canonical path places its filename beyond the fixed viewport.",
+      "original_impact": "AX label and fixed-row bounds alone would pass if horizontal scrolling were removed, leaving the complete filename unreachable. This was a behavioral evidence gap, not a reproduced production failure.",
+      "resolution": "Production gives the full sanitized path a measurable nonshrinking child. The supported long fixture now requires overflow, dispatches raw horizontal wheel input, proves leftward movement and right-end containment, then restores exact start geometry while fixed header/footer/body and mutation checks remain.",
+      "source_locations": [
+        {
+          "file": "/Users/hdh/.codex/worktrees/editor-unicode-codec-20261114/keelshell/crates/keelshell-app/src/workspace/mcp/view.rs",
+          "line_start": 137,
+          "line_end": 159
+        },
+        {
+          "file": "/Users/hdh/.codex/worktrees/editor-unicode-codec-20261114/keelshell/crates/keelshell-app/src/workspace/tests/mcp_first_proposal.rs",
+          "line_start": 631,
+          "line_end": 666
+        },
+        {
+          "file": "/Users/hdh/.codex/worktrees/editor-unicode-codec-20261114/keelshell/crates/keelshell-app/src/workspace/tests/mcp_first_proposal.rs",
+          "line_start": 834,
+          "line_end": 848
+        }
+      ],
+      "functional_evidence": "/Users/hdh/.codex/worktrees/editor-unicode-codec-20261114/keelshell/work/mcp-pinned-target-review-20261117/first-proposal-r4/result.json",
+      "source_counterfactual": "With a non-scrolling implementation the initial and final text origins are equal. The new strict at_end.origin.x < path_text.origin.x assertion fails. If content shrinks to fit, the mandatory overflow assertion fails. This is source reasoning, not an executed red-control binary."
+    }
+  ],
+  "source": {
+    "base_head": "f51b68c2251e1e27b354de48ba5af27c8d476682",
+    "observed_head_before": "b44391b0bb47e7c1c2a11f09928263de167df44f",
+    "observed_head_after": "b44391b0bb47e7c1c2a11f09928263de167df44f",
+    "head_advance": "Parent sealed 11 docs-only paths; all r4 inputs and scoped files remained identical. Strict HEAD preflight stop preserved and resolved before product execution.",
+    "head_preflight_receipt": "/Users/hdh/.codex/worktrees/editor-unicode-codec-20261114/keelshell/work/mcp-pinned-target-review-20261117/preflight-head-advance-r4.json",
+    "freeze": "/Users/hdh/.codex/worktrees/editor-unicode-codec-20261114/keelshell/work/mcp-pinned-target-integration-20261117/inputs-r4.json",
+    "preserved_freeze": "/Users/hdh/.codex/worktrees/editor-unicode-codec-20261114/keelshell/work/mcp-pinned-target-review-20261117/parent-evidence/inputs-r4.json",
+    "freeze_file_sha256": "70553cb31c6c75ea0d294ae0d2bca128ee0ddd76f1ee683abf14c23e8d1f3e6c",
+    "aggregate": "987479836eb2f2a252e681769356d0beaaeb37342c7416013abc1bc3b772c36f",
+    "input_count": 777,
+    "matched_before": 777,
+    "matched_after": 777,
+    "scope": [
+      {
+        "path": "/Users/hdh/.codex/worktrees/editor-unicode-codec-20261114/keelshell/crates/keelshell-app/src/workspace/mcp/view.rs",
+        "bytes": 27100,
+        "sha256": "af8faf3e87e2c0f1191804ece77f7dcbb3e3cac2aaf7950e14ef07d68105cd11"
+      },
+      {
+        "path": "/Users/hdh/.codex/worktrees/editor-unicode-codec-20261114/keelshell/crates/keelshell-app/src/workspace/tests/mcp_first_proposal.rs",
+        "bytes": 33329,
+        "sha256": "bec65a6138620c6909dd8c11ebe18d3592da7c82d3e3baa80729da09969b2dd7"
+      },
+      {
+        "path": "/Users/hdh/.codex/worktrees/editor-unicode-codec-20261114/keelshell/crates/keelshell-app/src/workspace/tests/mcp.rs",
+        "bytes": 27816,
+        "sha256": "3cdbaa5188eccd07f25892e89c012e85a1a3c381b4eaea632d0c8935593daba4"
+      },
+      {
+        "path": "/Users/hdh/.codex/worktrees/editor-unicode-codec-20261114/keelshell/.hallmark/preflight.json",
+        "bytes": 6815,
+        "sha256": "0b7ac08f2ebd1b78841ae83c31bd87025d169d95fc39179f240c16689e08f06e"
+      },
+      {
+        "path": "/Users/hdh/.codex/worktrees/editor-unicode-codec-20261114/keelshell/.hallmark/log.json",
+        "bytes": 33563,
+        "sha256": "99fac37abad850b5435f6e9d5be3de5e23f1d501caa4c2332441a7cbc418762c"
+      },
+      {
+        "path": "/Users/hdh/.codex/worktrees/editor-unicode-codec-20261114/keelshell/docs/adr/0163-pinned-mcp-file-target.md",
+        "bytes": 2692,
+        "sha256": "d03e591de6fd64835b9f7bb7c18c12a8bc3c306f653936f013f116ca47b76678"
+      }
+    ],
+    "scope_before_after_identical": true,
+    "helper_matches_base_and_observed_head": true,
+    "snapshot_before": "/Users/hdh/.codex/worktrees/editor-unicode-codec-20261114/keelshell/work/mcp-pinned-target-review-20261117/source-binary-before-r4.json",
+    "snapshot_after": "/Users/hdh/.codex/worktrees/editor-unicode-codec-20261114/keelshell/work/mcp-pinned-target-review-20261117/source-binary-after-r4.json",
+    "diff": "/Users/hdh/.codex/worktrees/editor-unicode-codec-20261114/keelshell/work/mcp-pinned-target-review-20261117/source-diff-r4.patch"
+  },
+  "binary": {
+    "path": "/Users/hdh/.codex/worktrees/editor-unicode-codec-20261114/keelshell/work/mcp-pinned-target-integration-20261117/review-bin/app-tests-r4",
+    "bytes": 276358864,
+    "sha256": "b3b20e5e4d0374a856ba5cfe9aefbb73507cc1a232028890753f4165f8f54b83",
+    "parent_provenance": "/Users/hdh/.codex/worktrees/editor-unicode-codec-20261114/keelshell/work/mcp-pinned-target-review-20261117/parent-evidence/focused-r4-inventory.json",
+    "parent_inventory_sha256": "541991fc58b0d35668f324f757c8c345ec3978c2ea89d8e40f42df4326346710",
+    "verified_before_after_all_five_child_invocations": true,
+    "inventory_before_count": 1411,
+    "inventory_after_count": 1411,
+    "exact_order_matches_parent": true,
+    "first_proposal_inventory_count": 5
+  },
+  "checks": {
+    "independent_product_tests": {
+      "passed": 20,
+      "failed": 0,
+      "ignored": 0,
+      "suite_invocations": 3,
+      "test_seconds": 93.67,
+      "outer_seconds": 94.027536
+    },
+    "suites": [
+      {
+        "label": "first-proposal-r4",
+        "receipt": "/Users/hdh/.codex/worktrees/editor-unicode-codec-20261114/keelshell/work/mcp-pinned-target-review-20261117/first-proposal-r4/result.json",
+        "passed_names": [
+          "workspace::tests::mcp::first_proposal::first_pending_file_with_full_grant_scrolls_to_clickable_review",
+          "workspace::tests::mcp::first_proposal::first_short_proposal_with_selection_and_directory_has_reachable_review",
+          "workspace::tests::mcp::first_proposal::long_pending_file_target_stays_pinned_while_complete_diff_scrolls",
+          "workspace::tests::mcp::first_proposal::multiple_pending_files_scroll_to_first_and_last_clickable_reviews",
+          "workspace::tests::mcp::first_proposal::saturated_pending_files_scroll_to_middle_and_last_clickable_reviews"
+        ],
+        "summary": {
+          "outcome": "ok",
+          "passed": 5,
+          "failed": 0,
+          "ignored": 0,
+          "measured": 0,
+          "filtered_out": 1406,
+          "test_seconds": 87.55
+        },
+        "outer_seconds": 87.670069,
+        "stderr_bytes": 0
+      },
+      {
+        "label": "file-contract-r4",
+        "receipt": "/Users/hdh/.codex/worktrees/editor-unicode-codec-20261114/keelshell/work/mcp-pinned-target-review-20261117/file-contract-r4/result.json",
+        "passed_names": [
+          "workspace::tests::mcp::file_changes::mcp_file_authenticated_stdio_returns_eight_schemas_and_exact_reviewed_state",
+          "workspace::tests::mcp::file_changes::mcp_file_changes_after_review_and_missing_atomic_extension_do_not_overwrite",
+          "workspace::tests::mcp::file_changes::mcp_file_failed_regrant_releases_finished_preparation_and_keeps_old_scope",
+          "workspace::tests::mcp::file_changes::mcp_file_human_approval_writes_exact_bytes_once_and_read_hash_matches",
+          "workspace::tests::mcp::file_changes::mcp_file_preparation_ownership_survives_regrant_revoke_and_closed_reply",
+          "workspace::tests::mcp::file_changes::mcp_file_proposal_requires_separate_grant_and_exact_baseline_without_leaking_content",
+          "workspace::tests::mcp::file_changes::mcp_file_rejection_expiry_revoke_and_cancel_admission_produce_no_write",
+          "workspace::tests::mcp::file_changes::mcp_file_review_compact_languages_themes_has_complete_diff_and_fixed_buttons",
+          "workspace::tests::mcp::file_changes::mcp_file_running_revoke_reports_unknown_preserves_original_and_ignores_late_success",
+          "workspace::tests::mcp::file_changes::mcp_file_same_entity_with_replaced_ssh_handle_invalidates_old_grant"
+        ],
+        "summary": {
+          "outcome": "ok",
+          "passed": 10,
+          "failed": 0,
+          "ignored": 0,
+          "measured": 0,
+          "filtered_out": 1401,
+          "test_seconds": 3.04
+        },
+        "outer_seconds": 3.16261,
+        "stderr_bytes": 0
+      },
+      {
+        "label": "lifecycle-r4",
+        "receipt": "/Users/hdh/.codex/worktrees/editor-unicode-codec-20261114/keelshell/work/mcp-pinned-target-review-20261117/lifecycle-r4/result.json",
+        "passed_names": [
+          "workspace::tests::mcp::file_changes::lifecycle_retirement::mcp_retirement_closed_producer_blocks_paused_write_before_ui_poll",
+          "workspace::tests::mcp::file_changes::lifecycle_retirement::mcp_retirement_raw_end_cancels_file_preparation_before_admission",
+          "workspace::tests::mcp::file_changes::lifecycle_retirement::mcp_retirement_raw_end_cancels_held_read_without_returning_content",
+          "workspace::tests::mcp::file_changes::lifecycle_retirement::mcp_retirement_raw_end_cancels_running_command_without_publishing_output",
+          "workspace::tests::mcp::file_changes::lifecycle_retirement::mcp_retirement_raw_end_or_producer_close_rejects_pending_command_dispatch"
+        ],
+        "summary": {
+          "outcome": "ok",
+          "passed": 5,
+          "failed": 0,
+          "ignored": 0,
+          "measured": 0,
+          "filtered_out": 1406,
+          "test_seconds": 3.08
+        },
+        "outer_seconds": 3.194857,
+        "stderr_bytes": 0
+      }
+    ],
+    "inventory_invocations": 2,
+    "prebuilt_child_invocations": 5,
+    "source_inputs_verified_before": 777,
+    "source_inputs_verified_after": 777,
+    "builds": 0,
+    "cargo_commands": 0,
+    "native_ui_actions": 0,
+    "external_network_actions": 0,
+    "integrity_ledger": "/Users/hdh/.codex/worktrees/editor-unicode-codec-20261114/keelshell/work/mcp-pinned-target-review-20261117/final-integrity-r4.json",
+    "counts_note": "20 product tests, 777 source inputs at each snapshot, two 1411-name inventories, and binary integrity observations are separate categories. Historical r3 785/785 is not an r4 test count."
+  },
+  "source_review": {
+    "production_safety": "No new defect found in captured target/path identity, approval authority, lease/deadline/session/stale guards, one-time consumption, off-UI execution, revocation or conservative Unknown outcome preservation.",
+    "layout": "Fixed bounded header and footer are outside the body scroll/scrollbar overlay. Path has independent horizontal scrolling; body uses the existing vertical handle and visible scrollbar. Modal occlusion, focus and input scope remain intact.",
+    "display": "Target and path use full escaped display text from captured action/proposal, including control and bidi characters; execution bytes remain governed by the unchanged proposal.",
+    "matrix": "Three registered theme families, Light and Dark, Chinese and English, 900x580 and 1440x900 are exercised by the first-proposal matrices. Long scenario checks 1048-byte canonical path with supported 242-byte raw display label.",
+    "compile_repairs": "Qualified i18n::t and TestAppContext read_with fixes reviewed; no issue found.",
+    "grant_helper_delta": "Temporary tests/mcp.rs scroll helper change was reviewed in r3 and completely removed in r4; file matches both original base and observed HEAD.",
+    "hallmark_and_adr": "Hallmark entries point to results rather than freezing future pass counts. ADR 0163 describes bounded identity rows and separately records headless/native acceptance.",
+    "weak_assertions": [
+      "AX label equality alone does not establish glyph visibility. New strict text displacement, endpoint containment and reverse restoration cover long-path horizontal behavior independently.",
+      "assert_ne(disabled(), Some(true)) at first_proposal.rs:624-627 permits None; it is not treated alone as proof of enabled input. Actual opener/close transitions and the file authority tests provide stronger behavior checks.",
+      "Expected target label uses the same sanitizer as production; literal control/bidi escaped suffix checks reduce this shared-oracle limitation. No exhaustive sanitizer revalidation is claimed.",
+      "No red-control binary was built or executed. The scroll-removal/shrink counterfactual is source reasoning."
+    ]
+  },
+  "functional_coverage_rationale": {
+    "first_proposal": "All five requested cases, including fixed header, long target/path, diff end/return, visible scrollbar drag, coordinate hit testing, modal close/pending and no mutation/command assertions.",
+    "file_contract": "Ten cases cover exact-once approval/readback, separate grants/baselines, preparation ownership/regrant, reject/expiry/revoke/cancel no-write, concurrent remote changes/atomic-extension failure, Unknown/late success, replaced SSH handle, review matrix and authenticated stdio state.",
+    "lifecycle": "Five cases cover producer or raw transport loss while file write, file preparation, held read, command execution or command dispatch is pending.",
+    "execution": "Direct hash-verified prebuilt test copy, one test thread, bounded processes, actual isolated loopback SSH/SFTP fixture. cwd, TMPDIR, data and cache redirected under reviewer-owned directory; no shared-target or Cargo writes."
+  },
+  "parent_history_preserved": {
+    "r1": "Exit 101: two test-only compile errors, missing t import and Entity.read(TestAppContext). Corrected to i18n::t and read_with.",
+    "r2": "4 passed / 1 failed: manufactured oversized label hid grant capture before review.",
+    "r3": "4 passed / 1 failed: oversized display_name hit the production 256-byte guard. Temporary helper adjustment was removed; protocol guard unchanged.",
+    "r4": "Parent focused 5 passed / 0 failed / 0 ignored, 97.34 test seconds, 116.820497 outer seconds. Independently rerun above; parent count not added to independent total.",
+    "preserved_files": 11,
+    "manifest": "/Users/hdh/.codex/worktrees/editor-unicode-codec-20261114/keelshell/work/mcp-pinned-target-review-20261117/parent-evidence-manifest.json",
+    "intermediate_r2_freeze_check": "Preserved announced helper drift check; not a product-test failure."
+  },
+  "limits": [
+    "No reviewer compilation, formatting execution, Clippy, dependency-policy check, full gate or fresh release/application build.",
+    "No native desktop or physical input, screenshots, VoiceOver, Windows/Linux native, installation or release acceptance. Headless raw events are not native input evidence.",
+    "Full hover-tooltip contents were not independently exercised; full AX labels and source tooltip builder were reviewed separately.",
+    "Historical old r1 native-wheel evidence is independent and does not sign this header.",
+    "The supplied binary is bound to r4 through parent provenance, exact inventory and stable hashes; this reviewer did not rebuild it."
+  ],
+  "writes_confined_to": "/Users/hdh/.codex/worktrees/editor-unicode-codec-20261114/keelshell/work/mcp-pinned-target-review-20261117"
+}

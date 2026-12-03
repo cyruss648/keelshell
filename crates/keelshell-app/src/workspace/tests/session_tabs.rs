@@ -435,7 +435,7 @@ fn session_tab_close_action_exposes_bilingual_tooltip_semantics(cx: &mut TestApp
     cx.update_window(fixture.window, |_, window, cx| {
         i18n::set_language(Language::En, cx);
         render_and_reveal(window, cx);
-        window.hover(("close-tab-tooltip", 0_usize), cx);
+        window.hover(("close-tab", 0_usize), cx);
     })
     .checked("hover the real session close button");
     cx.run_until_parked();

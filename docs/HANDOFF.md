@@ -1,819 +1,446 @@
-# KeelShell 当前交接 — 2026-11-13
-
-先读[AGENTS](../AGENTS.md)、本页、[路线图](ROADMAP.md)及
-[共享 Cargo 指南](testing/SHARED_TARGET.md)。时间使用 Asia/Shanghai，
-原始回执 UTC 保持。上一阶段完整过程保存在
-[原生收口前交接](history/2026-11-06-handoff-before-editor-native-closeout.md)。
-
-## 2026-11-13 当前片：SSH 会话标签状态提示
-
-当前工作树在响应式工作区提交之后增加了会话标签视觉和辅助技术切片：
-
-- 每个标签显示由终端生命周期计算的状态点；
-- 标签 `aria_description` 复用当前双语终端状态；
-- 关闭按钮增加双语 tooltip；
-- 既有标签身份、焦点、关闭事件、SSH 草稿和传输边界保持不变；
-- 视图只消费 `Palette` 语义 token，不按 Frost、Graphite 或 Lavender 分支。
-
-实现修订已固定在
-`e3b9060d7b7733e0aaea121728f3fa21b7f5186b`，基于上一提交
-`8c35da215a5a9af8d1fa93be74c57b33b6f9be30`。上一轮独立严格只读复核发现的两个
-P2 已在本片修订中关闭：状态投影抽成共享的 `SessionTabStatus`，回归现在驱动真实
-lifecycle source 覆盖 `Starting → Ready/Ended` 和 producer 关闭后的 fail-safe，
-并核对三种 registry 语义颜色、双语状态 description 和关闭动作的双语 tooltip
-语义。当前定向结果为：`session_tabs` `8 passed / 0 failed / 1123 filtered out`、
-`workbench_layout` `10 passed / 0 failed / 1121 filtered out`，严格 app Clippy
-通过。新的独立复核、完整工程门禁和绑定本片修订的 macOS 包仍需继续执行。
-
-设计和测试证据见 [ADR 0126](adr/0126-session-tab-status-affordance.md) 与
-[测试记录](testing/records/2026-11-13-session-tab-status-affordance.md)。
-原生窗口观察仍使用隔离 staging 和数据目录；Windows/Linux 原生窗口、IME、
-VoiceOver/NVDA、真实 SSH/Podman、像素对比度、安装包和签名继续保持未验收边界。
-
-## 2026-11-13 当前片：响应式工作区层级
-
-本片最终源码提交为
-`43ae21ebc079dddd66245e36dd084d2c83c67c1a`，基于源码基线
-`e1d410d2d61753f2e90296981199ed2b4b3d3703`，实现了最小响应式工作区视觉切片：
-
-- `900×580` 紧凑布局保留 AI、新建工作区窗口、凭据库和配置备份/恢复入口；
-- 紧凑入口使用图标或短文案，同时保留完整双语 AccessKit label 和 tooltip；
-- AI 列按窗口宽度的 34% 计算并限制在 `240..=360px`；
-- 连接导航和主机监控仍在同一 rail 中互斥切换，连接页使用 `236px`，监控页使用
-  `260px`，没有改变现有导航状态、按钮路由或 focus handle；
-- `workspace-navigation-rail` 使用 `Role::Group` 和 `Workspace navigation`，
-  header 使用 `ChromeTokens::pane_header_height` 并公开连接/监控双语语义；
-- 视图继续只消费 registry、Palette、组件和 chrome token；没有新增依赖，没有修改
-  `assistant.rs`、`files/**`、`snippet/**`、`session/core`。
-
-新增 `workbench_layout` 回归已经过 focused 编译和运行：
-`10 passed / 0 failed / 1119 filtered out`。覆盖 Frost、Graphite、Lavender，
-明暗模式和中英文，检查关键入口可发现性、容器 bounds、完整 AX label、AI 打开后
-终端预算、导航 rail `Group` role、header label、236/260px rail 宽度和 token 高度。
-focused app Clippy（`--all-targets -- -D warnings`）、fmt 和 `git diff --check`
-均通过。ADR、产品说明和测试记录分别见
-[ADR 0124](adr/0124-responsive-workbench-polish.md)、
-[原生工作区](product/NATIVE_WORKBENCH.md) 和
-[测试记录](testing/records/2026-11-13-responsive-workbench-polish.md)。
-
-随后完整工程门禁暴露了三个由窄布局触发的回归，已在同一片修复：磁盘设备末行
-滚动显露、AI 打开后的极窄连接库卡片高度，以及语言按钮的完整辅助技术名称断言。
-极窄连接库动作现在使用图标加 tooltip，快速连接区域可在固定高度内滚动，监控磁盘
-选择器扩大到 `160px` 并保留右侧滚轮手势区。相关 focused 回归已通过：
-
-- 磁盘监控工作区 `1 passed / 0 failed / 1128 filtered out`；
-- 独立磁盘/主题/命令草稿回归 `1 passed / 0 failed / 1128 filtered out`；
-- AI 打开时紧凑连接库 `1 passed / 0 failed / 1128 filtered out`；
-- 首次启动双语回归 `1 passed / 0 failed / 1128 filtered out`；
-- design `4 passed / 0 failed / 1125 filtered out`；
-- workbench layout `10 passed / 0 failed / 1119 filtered out`。
-
-## 交付边界
-
-提交前的最终 focused 回执已执行并保留：
-
-```text
-cargo fmt --all -- --check
-cargo test -p keelshell-app --locked --offline design::tests -- --test-threads=1
-cargo test -p keelshell-app --locked --offline workbench_layout -- --test-threads=1
-cargo clippy -p keelshell-app --locked --offline --all-targets -- -D warnings
-git diff --check
-```
-
-结果为：fmt check 通过，design `4 passed / 0 failed / 1125 filtered out`，
-workbench `10 passed / 0 failed / 1119 filtered out`，focused all-targets Clippy
-通过，`git diff --check` 通过。这些命令验证源码和受控 GPUI 渲染树。
-macOS/Windows/Linux 原生窗口、IME、
-VoiceOver/NVDA、真实 SSH/Podman、最终安装包、签名、公证、像素对比度和多显示器
-几何仍未由本片覆盖。
-
-提交前的最终源码内容已经执行完整工程门禁
-`python3 scripts/check.py`，命令会话 `99566` 返回 `0`。其中
-`keelshell-app` 为 `1127 passed / 0 failed / 2 ignored`，其余 workspace Rust
-测试、14 项 doctest、严格 Clippy、依赖版本策略以及 readiness、observer、
-small-stack 三组 AI controller 均通过。提交只固化已验证源码和文档，源码内容
-没有在门禁之后改变。
-
-## 2026-11-13 当前片：保存已审核的 AI 命令为可复用片段
-
-AI 命令片段切片的最终实现提交为
-`844917ddad45887e09d9a8be9deb6ef99f4ff949`，基于
-`e1d410d2d61753f2e90296981199ed2b4b3d3703`。普通命令建议和诊断计划步骤提供
-“保存为命令片段”入口；入口重新生成绑定当前命令、目标、会话、review ID 和 120 秒
-单调时效的审核票据，然后打开既有 `SnippetEditor`。用户可以修改名称、说明、标签、
-命令和参数；编辑命令会明确提示原审核只覆盖原始命令，后续使用仍需重新审核。
-
-保存边界重新校验来源、活动会话和目标，空命令、危险控制字符、非法或过期审核、
-stale 会话/目标和重复 ID 都 fail closed。配置恢复、重载、已有写入或 write lease
-被阻止时，当前片段编辑器会收到双语可访问错误并恢复可编辑、可取消、可重试状态；
-StateStore 不发生写入。保存不会填入命令栏、发送终端输入或执行远程命令。来源横幅、
-诊断预览和命令库预览复用 `TypographyTokens::code_font_family`，没有新增主题分支
-或依赖。
-
-最终 focused 证据：AI 片段 GPUI `5 passed / 0 failed / 1122 filtered out`，
-来源纯逻辑 `1 passed / 0 failed / 1126 filtered out`，诊断计划两项回归各
-`1 passed / 0 failed / 1126 filtered out`，AI review target `1 passed / 0 failed /
-1126 filtered out`，精确 SHA 上的 `cargo check`、严格 Clippy、fmt 和差异检查均通过。
-新的独立只读复核固定在 `844917d`，P0/P1/P2/P3 均为 `0`，merge recommendation 为
-`APPROVE`。完整 `scripts/check.py`、workspace 全量测试、真实 AI provider、真实 SSH、
-远程执行、macOS/Windows/Linux 原生窗口、IME、VoiceOver、签名安装发布仍未由本片覆盖。
-
-设计、产品和测试记录分别见 [ADR 0125](adr/0125-reviewed-ai-command-snippet-save.md)、
-[AI 命令片段](product/AI_COMMAND_SNIPPETS.md)、
-[AI 助手审核工作流](product/AI_ASSISTANT_WORKFLOW.md) 和
-[测试记录](testing/records/2026-11-13-ai-command-snippet-save.md)。
-
-## 2026-11-08 当前片：工作区窗口切换器
-
-当前源码候选在既有多窗口生命周期上增加窗口切换器。`AppWindows` 注册表为
-每个窗口保存轻量 `WindowSummary`，`Workspace` 顶部显示窗口数量，展开列表显示
-会话数和当前主机/快速连接空态，点击后激活真实原生窗口。窗口摘要不共享 SSH、
-终端、文件、AI 或远程面板实体；新建窗口仍经过原配置闸门、维护状态检查和八窗口
-上限。窗口序号由进程生命周期内的单调计数分配，关闭前置窗口后保留后续窗口序号。
-
-源码已固定提交为
-`373d4157ae816a29a74aa72cf490f688e3563457`。定向结果已通过：窗口入口 `3/3`、
-全部窗口生命周期 `19/19`、modal/focus `12/12`、工作区布局 `8/8`、
-主题 `9/9`；新增中文/英文与 Frost「霜白」、Graphite「曜石」、Lavender「雾紫」
-组合回归，英文无障碍标签使用英文标点。窗口列表已接入统一 modal scope，增加
-Dialog 语义、全屏输入隔离、focus trap、Escape 关闭和工作区焦点恢复。作者完整工程
-门禁已通过，独立严格只读复核以该源码基线返回 `APPROVE`，P0/P1/P2/P3 均为 `0`。
-设计、产品和测试记录分别见
-[ADR 0123](adr/0123-workspace-window-switcher.md)、
-[工作区窗口切换器](product/WORKSPACE_WINDOW_SWITCHER.md) 和
-[测试记录](testing/records/2026-11-08-workspace-window-switcher.md)。
-
-当前定向结果使用重新编译的 `1,121` 项 app 测试清单。源码提交后的完整
-`python3 scripts/check.py` 已使用命令会话 `63031` 退出 `0`：Python
-`131 run / 1 skipped`，app `1,119 passed / 2 ignored`，workspace 其余 Rust
-测试、14 项 doctest、严格 Clippy、依赖策略和 readiness/observer/small-stack 三组
-AI controller 均通过；`__eh_frame section too large` 仍只是链接器 warning。
-独立复核已完成；下一步重新构建绑定当前源码 SHA 的 macOS 包并执行有限原生多窗口
-观察。旧 `package-r4` 只代签主题/语言短验，不代签本片新增窗口切换器。
-
-## 2026-11-08 当前片：编辑器格式与合并迟到读回组合回归收口
-
-本片在源码基线
-`1d0898025bcd714550de8d702d5c8026242844bf`
-上新增两个真实 GPUI/SFTP 组合回归，生产代码没有修改：
-
-- `independent_editor_format_no_newline_keeps_lf_policy_across_empty_and_plain_saves`
-  验证无换行远端文件首次插入 LF 后，连续保存带换行、空内容、再次无换行和后续
-  带换行内容仍保留 LF 插入策略，不增加 BOM 或 CRLF；
-- `merge_adopt_save_keeps_late_newer_draft_and_rebases_next_save` 验证合并采用、完整
-  保存审核、发布期间较新草稿、成功目标读回、新编辑基线和下一次 CRLF 保存的
-  完整时序。
-
-完整工程门禁第二轮 `python3 scripts/check.py` 已退出 `0`：
-
-- Python：`131 run / 1 skipped`；
-- workspace Rust：`2,437 passed / 23 ignored`；
-- `keelshell-app`：`1,115 passed / 2 ignored`；
-- 14 项 doctest、依赖版本策略、严格 workspace Clippy 和 readiness/observer/
-  small-stack AI controller 全部通过；
-- `cargo fmt --all -- --check` 与 `git diff --check` 均退出 `0`。
-
-第一轮完整门禁已在 Python `131 run / 1 skipped` 后于格式阶段退出 `1`，原因是新增
-断言尚未按 `cargo fmt` 展开；格式化后重新启动完整门禁并通过。失败事实和最终回执
-保存在[组合回归测试记录](testing/records/2026-11-08-editor-format-merge-combinations.md)。
-
-源码实现已固定提交为
-`9134cfaa771057a0f246ead47479be3706248415`。独立严格只读复核已以该 SHA 为基线
-完成两轮检查：首轮发现并由本次文档修订关闭一个 P2 状态文案问题；第二轮已返回
-`APPROVE`，P0/P1/P2/P3 均为 `0`。精确 macOS 包、local/tracking/remote SHA
-回读、Windows/Linux 原生窗口、IME、VoiceOver、真实 SSH/Podman 长流程和外部 AI
-provider 仍未验收；既有旧包不能代签本片新增测试。
-
-## 2026-11-08 本片源码与 macOS 包收口
-
-本片源码提交为 `e5891d1c8101c00944979ec2761718d376ae60d5`，已推送到
-`feature/main-visual-integration-20261106`；local、tracking、remote 三者已读回
-一致。完整工程门禁已在该源码候选上通过：Python `131 run / 1 skipped`，
-workspace Rust `2,435 passed / 23 ignored`，app `1,113 passed / 2 ignored`，
-14 项 doctest、依赖策略、严格 Clippy 和三个 AI controller 均通过。
-
-当前 exact package 为
-`work/native-cua-20261107/package-r11/KeelShell.app`，manifest 的
-`build.commit` 绑定上述源码 SHA，GUI/MCP 为 arm64 Mach-O，实际最低版本为
-macOS `15.0`。manifest、GUI、MCP SHA-256 分别为：
-
-- `54ed0e165a27c760f4672673bbde16d3572efaff815b50b6b7c629927b49f8d6`
-- `c6afd91a3cdb219a3974c92b90f0d2310d70c16a45ce1efc068bffe8e22cc139`
-- `94eaf83f8bbb23ae4db7cc190c9c06332ddbc19b4bf9246dcdf35f43b3645d8f`
-
-已解锁 macOS 桌面短验确认默认工作台、连接库空态、三套主题 Frost「霜白」、
-Graphite「曜石」、Lavender「雾紫」和中英文切换可见；测试使用隔离数据目录，
-没有安装或替换已有应用，进程与隔离数据已回收。
-
-源码提交后的两次独立只读复核尝试均未返回可审计正文：第一次重复轮询旧会话后
-被系统停止，第二次隔离 agent 在中断请求后仍无报告。当前必须记录
-`NON_AUTHOR_REVIEW_UNAVAILABLE`，不能把作者门禁或原生短验写成非作者批准。
-
-## 2026-11-08 内联合并审核视口候选
-
-当前分支 `feature/main-visual-integration-20261106` 的源码基线为
-`ed75c9802509b54f4c57dc38f8573fe0f43aeee1`，本片的四个源码变更文件
-`files/merge.rs`、`files/review_viewport_tests.rs`、`files/transfer_tests.rs` 和
-`files/conflict_merge_tests.rs` 已随源码提交
-`e5891d1c8101c00944979ec2761718d376ae60d5` 收口。它们将内联三方合并审核收口为固定
-`220 px` 卡片；
-正文独立滚动，动作区两行固定，展开按钮移入动作栏。正文滚轮通过 review ID 绑定的
-处理器显式更新并截断 `body_scroll`，旧帧和新审核之间失败关闭；切换冲突、完整版本
-和冲突选择方案会复位正文滚动。
-
-截至本交接片，专项结果为：
-
-- stale replacement frame：`1 passed / 0 failed / 1114 filtered out`；
-- conflict merge：`27 passed / 0 failed / 1088 filtered out`；
-- review viewport：`12 passed / 0 failed / 1103 filtered out`；
-- editor format：`13 passed / 0 failed / 1102 filtered out`；
-- `cargo fmt --all -- --check` 与 `git diff --check`：退出 `0`。
-
-本片随后按[共享 target 指南](testing/SHARED_TARGET.md)失效五个项目包并完成真实
-重编。第一次重编在严格 Clippy 阶段发现并修复了未使用构造器、测试专用清理函数、
-`then_some` 风格和未使用测试参数；最终 `python3 scripts/check.py` 退出 `0`：
-Python `131 run / 1 skipped`，workspace Rust 测试 `2,435 passed / 23 ignored`，
-其中 app 为 `1,113 passed / 2 ignored`，14 项 doctest、严格 Clippy、依赖策略和
-readiness/observer/small-stack controller 全部通过。完整证据保存在[本片测试记录]
-(testing/records/2026-11-08-inline-merge-review-viewport.md)；设计决策见
-[ADR 0121](adr/0121-inline-merge-review-viewport.md)。首次视口回归曾因外层尾部裁掉
-正文命中区域、并因 stop propagation 阻止正文默认滚动而失败，修复后精确重跑通过。
-
-后续工作：按共享 target 规则重新执行完整工程门禁，固定本片源码并取得可审计的
-独立严格只读复核，再生成绑定新源码的精确包。Windows/Linux 原生窗口、IME、
-VoiceOver、真实 SSH/Podman 长流程和外部 AI provider 仍未验收。
-
-## 2026-11-08 编辑器格式与合并迟到读回组合回归
-
-源码实现已固定在
-`9134cfaa771057a0f246ead47479be3706248415`，本片包含两个真实 GPUI/SFTP 回归：
-
-- `independent_editor_format_no_newline_keeps_lf_policy_across_empty_and_plain_saves`
-  从无换行远端文件开始，验证首次 Enter 使用 LF，连续保存空内容和无换行内容后仍
-  保留 LF，后续编辑不增加 BOM 或 CRLF，并核对四份原始备份；
-- `merge_adopt_save_keeps_late_newer_draft_and_rebases_next_save` 验证读取合并、
-  Adopt、完整 Save review、发布期间较新草稿、成功读回、新基线和下一次保存的
-  精确 CRLF 字节。
-
-定向结果为：编辑器格式 `14 passed / 0 failed / 1103 filtered out`，冲突合并
-`29 passed / 0 failed / 1088 filtered out`，两个新增用例精确运行均为
-`1 passed / 0 failed / 1116 filtered out`。格式、差异检查已通过。生产代码没有
-修改；产品、ADR 和失败证据见
-[组合回归测试记录](testing/records/2026-11-08-editor-format-merge-combinations.md)
-和 [ADR 0122](adr/0122-editor-format-and-late-readback-regressions.md)。
-
-首次接入的测试上下文编译错误已修复，并重新确认新增用例出现在当前测试清单中。
-并行切片曾覆盖第一个测试文件的未提交内容，已按返回差分重新应用并重跑；这一
-事实保留在测试记录中。第二轮完整工程门禁已通过；首次独立复核的唯一 P2 是提交
-后状态文案未同步，本次文档修订已补齐固定 SHA 和复核状态。精确新包和原生验收仍
-按上方当前交接顺序待执行。文档修订后的第二次独立复核已确认 P2 关闭并给出
-`APPROVE`。
-
-## 2026-11-08 快速操作中心生产布局与键盘收口
-
-本片源码已提交为
-`c13724a9eab9df3d97fdb3ed1eaf25b5dcfabffa`，并推送到
-`origin/feature/main-visual-integration-20261106`；源码提交的 local、tracking、
-remote SHA 已读回一致。该提交继续完成 Workspace 快速操作中心。动作目录仍由纯
-Rust 元数据、双语标题、
-关键词、平台快捷键和会话上下文过滤组成；Workspace 只负责模态生命周期与已有
-动作映射。当前生产布局已收敛为单一真实根节点：`command-palette-modal` 覆盖
-模态内容区，`command-palette-card` 承载搜索、结果滚动区和计数栏。结果行有稳定
-尺寸、列表语义、选中状态和主题 token，新增主题仍只扩展 registry/Palette/token。
-
-`Command/Ctrl+K` 已接入现有 Workspace action binding；输入框、方向键、Enter、
-鼠标点击和 Escape 共用现有 modal/focus 机制。Enter 通过模态根的捕获键盘路径
-触发现有 Workspace 流程，关闭后恢复工作台焦点。快速连接现在进入真正的一次性
-连接模态，主机监控会选择 Monitor 导航面板；快速操作中心不直接执行 SSH、文件、
-AI provider 或持久化写入。
-
-该源码提交的定向 GPUI 回归为 `16 passed / 0 failed / 1091 filtered out`，
-覆盖纯动作目录、双语、焦点恢复、连接管理器 Enter 路由、一次性快速连接、主机
-监控路由、首末会话边界、平台快捷键和 `900×580` 卡片/结果区边界。此前失败是
-关闭后对已卸载元素调用 `find`，已改为 GPUI 的 `try_find(...).is_none()` 语义；
-补充主机监控回归时还曾因测试夹具没有挂载 `monitor-scroll` 节点失败，随后改为
-验证稳定的生产 `navigation-monitor` 语义。测试专用渲染分支和诊断 `eprintln!`
-已删除。随后完整
-`python3 scripts/check.py` 已退出 `0`：依赖策略、Python `131 run / 1 skipped`、
-格式、workspace 严格 Clippy、workspace tests、doctests 和 readiness/
-observer/small-stack AI controller 均通过。workspace app 单元测试为
-`1105 passed / 2 ignored`，core、mcp、session 的单元与集成测试均通过；显式依赖
-Podman、OpenSSH 或真实 Linux 采样的可选测试仍按边界保持 ignored。当前只剩固定
-源码交付已完成；新的原生多平台、真实 SSH/Podman 与外部
-AI provider 验收不由本片 headless 门禁代签。
-
-新的独立严格只读复核已针对该源码提交完成，P0/P1/P2/P3 均为 `0`，范围内
-merge recommendation 为 `APPROVE`；复核工作树保持未修改。文档收口提交会继续
-保留本片完整门禁、精确重跑和源码 SHA 证据。
-
-本次完整门禁首轮曾在 Python 阶段因 4 个既有
-`test_windows_native_crash.PreparationTreeTests` 用例的 `124` 超时退出而退出
-`1`；精确重跑这 4 项为 `4 passed / 0 failed`，随后完整门禁再次执行并退出 `0`。
-该失败与精确复跑均保留在[测试记录](testing/records/2026-11-08-command-palette.md)中。
-
-当前边界：macOS/Windows/Linux 原生窗口、完整 IME/VoiceOver、真实 SSH/Podman
-长流程、外部 AI provider 和当前源码包验收仍不由 headless GPUI 回归代签。新建
-窗口、分屏和布局保存暂时继续使用工具栏入口，后续加入动作目录只需扩展纯动作
-注册和 Workspace 映射。详细记录见[快速操作中心测试记录](testing/records/2026-11-08-command-palette.md)、
-[产品说明](product/COMMAND_PALETTE.md)和[ADR 0120](adr/0120-command-palette.md)。
-
-## 2026-11-07 连接库视觉层级与主动作候选
-
-本片最终源码已提交为
-`48eb9f5f73fddd2ccfa14cf630e70b28f4d108c9`，当前连接库行在宽表格和窄卡片中统一表达
-selected 状态：行公开 `aria-selected`，使用 `Palette.surface_active` 和
-`Palette.accent` 左边界，非选中悬停使用 `surface_hover`。活动连接库中的
-Connect 使用 GPUI Kit `primary` 变体，Edit/Move/Copy/Trash 保持次级动作；
-回收站继续只提供 Restore 和永久删除。没有增加主题 ID 分支，Frost「霜白」、
-Graphite「曜石」、Lavender「雾紫」继续通过 registry/Palette/token 驱动，新增
-主题只扩展注册定义。
-
-验证已完成：连接库定向 `27 passed / 0 failed`，selected-row 精确回归
-`1 passed / 0 failed`，app 严格 Clippy、格式和差异检查通过；完整
-`python3 scripts/check.py` 退出 `0`，Python `131 run / 1 skipped`、
-app `1089 passed / 2 ignored`，workspace 其它测试、doctests、依赖策略和三组
-AI controller 通过。首次新增测试错误地把可访问标签当成可见文本的失败已保留，
-并已修正为验证可访问标签与语义状态；最终提交还收敛了 selectable role 和选中
-行悬停状态。设计见[ADR 0119](adr/0119-connection-library-visual-hierarchy.md)，
-回执见[连接库视觉层级记录](testing/records/2026-11-07-connection-library-visual-hierarchy.md)。
-
-新的独立严格只读复核已经以
-`48eb9f5f73fddd2ccfa14cf630e70b28f4d108c9` 为代码基线完成，P0/P1/P2/P3 均为
-`0`，merge recommendation 为 `APPROVE`；复核实际执行 selected-row 精确回归
-`1 passed / 0 failed / 1090 filtered out`，并核对了行状态、原生 selectable
-语义、宽窄布局复用、主动作层级和主题 token 解耦。
-当前包不包含 `48eb9f5f73fddd2ccfa14cf630e70b28f4d108c9`，因此不能把既有 macOS 包写成本片原生通过；当前源码
-macOS 包、Windows/Linux 原生窗口、完整键盘/IME/VoiceOver、真实 SSH/Podman
-长流程和外部 AI provider 仍待独立验收。
-
-## 2026-11-07 主题选择器 exact package 与复核状态
-
-主题选择器源码已提交并推送到
-`feature/main-visual-integration-20261106`，源码 SHA 为
-`37b8eaf7d65fe31133c5e5058848341c50c8a820`；local、tracking 和远端 SHA 已读回
-一致。该提交已通过完整工程门禁：Python `131 run / 1 skipped`，app
-`1088 passed / 2 ignored`，workspace Clippy、Rust tests、doctests、依赖策略和
-三组 AI controller 均通过。
-
-当前 exact source 已重新构建
-`work/native-cua-20261107/package-r10/KeelShell.app`，bundle 结构检查退出 0，
-manifest 精确绑定上述 SHA。解锁 macOS 短验确认三套主题均可切换，明暗模式按钮
-保持可见，空连接库和主题对话框 AX 元素可读；测试进程已按 PID 读回并回收。该
-smoke 仍不覆盖真实 SSH、分屏、900×580 accessibility frame、IME、VoiceOver、
-签名、公证、安装、Windows/Linux 原生桌面。
-
-针对该 exact source 已启动三次新的独立严格只读复核，但均在有界等待内没有返回
-可审计正文，随后停止；没有任何复核任务修改、提交、推送或清理工作树。当前状态
-保持 `NON_AUTHOR_REVIEW_UNAVAILABLE`，不能把本片写成非作者批准。包、smoke 和
-复核边界见[主题选择器记录](testing/records/2026-11-07-theme-picker-layout.md)。
-
-## 2026-11-07 主题选择器布局与可见性修复
-
-本片继续推进用户选定的三套主题方向：Frost「霜白」、Graphite「曜石」、
-Lavender「雾紫」全部保留在项目中，并通过 registry、语义 Palette、组件形状、
-Chrome/Typography token 解耦。主题卡片目录现在拥有独立滚动区域，明暗模式控制
-固定在弹窗可见动作区；主题卡片的工作台预览和真实生产按钮均保持注册表驱动，
-后续新增主题只需添加主题定义和 token。
-
-定向验证已通过：主题模块 9/9、磁盘监控主题联动 1/1、格式、差异检查和应用
-严格 Clippy 均通过。随后 `python3 scripts/check.py` 退出 0，Python
-`131 run / 1 skipped`，完整 app 测试为 `1088 passed / 2 ignored`，workspace
-其余测试、doctests、依赖版本策略和 readiness/observer/small-stack AI
-controller 均通过。既有 `__eh_frame section too large` linker warning 保留，
-不影响退出码。详细证据见[主题选择器记录](testing/records/2026-11-07-theme-picker-layout.md)。
-
-本片当前待执行交付顺序仍是：固定源码提交后启动新的独立严格只读复核，按
-P0/P1/P2/P3 返回路径/行号、真实测试计数、限制和 merge recommendation；复核
-通过后推送分支并读回本地、tracking、远端 SHA。macOS/Windows/Linux 原生窗口、
-900×580 accessibility frame、IME、VoiceOver、安装包和真实外部 provider 继续
-保持各自独立验收边界。
-
-## 2026-11-07 工具栏远程上下文布局修复
-
-本轮修复了 macOS 短验发现的真实布局缺陷：紧凑工具栏中的“远程工作区”上下文
-在窄窗口会被压成逐字竖排。源码提交
-`2d05525c00d21455420d25cce675bacdedf8a73a` 已在本地完成，包含上下文最小宽度、
-标题和值的单行省略、1280px 品牌/紧凑动作断点拆分、1280px 布局回归以及开发机
-绝对路径记录修复。
-
-当前验证结果：
-
-- `keelshell-app` 定向布局、主题和更新面板回归均通过；
-- 当前源码 `cargo test -p keelshell-app --locked --offline -- --test-threads=4`
-  为 `1087 passed / 2 ignored`；
-- `python3 scripts/check.py` 退出 `0`，Python 131 passed / 1 skipped、格式、
-  严格 workspace Clippy、workspace tests、doctests、依赖策略和三组 AI controller
-  均通过；linker `__eh_frame section too large` warning 仍按历史边界保留；
-- 当前精确 macOS 包为 `work/native-cua-20261107/package-r9/KeelShell.app`，
-  manifest 绑定源码 `2d05525...`，包结构检查退出 `0`；manifest/app/MCP SHA-256
-  分别为 `8cceb76d...`、`524ae37f...`、`94eaf83f...`；
-- 解锁后的 macOS 短验启动当前包，观察到工具栏 `Remote workspace` 单行显示，
-  主题对话框可打开/关闭，进程和 `data-r9` 已清理。外部 900×580 调整仍受 GPUI
-  无边框窗口 accessibility frame 限制，本次不把紧凑尺寸原生验收写成通过。
-
-当前 exact tip 已完成一次独立只读复核，复核结果为 P0/P1/P2/P3 均为 0，
-范围内 merge recommendation 为 `APPROVE`。复核实际验证了工作区布局、工具栏
-断点、上下文最小宽度、双语 AX 标签、格式和差异检查；它没有把作者的完整工程
-门禁或 macOS 原生短验重复计入独立证据。此前 exact HEAD 复核提出的窄布局和绝对
-路径问题已由本轮处理。Windows/Linux 原生窗口、完整键盘/IME/VoiceOver、真实
-SSH/Podman 当前包联调和外部 AI provider 仍保持开放。
-
-## 2026-11-07 Reef / reef-template 参考边界
-
-本次新增文档切片 [ADR 0118](adr/0118-reef-reference-boundary.md)，把 Reef 与
-reef-template 的工程参考价值固定为 workspace resolver 3、workspace 版本/元数据
-继承、配置分层、显式生命周期与 shutdown、owner 归属和证据管理。KeelShell
-继续使用自己的 GPUI Kit 原生桌面分层，不引入 Reef 依赖。
-
-本轮只读检查记录了 Reef revision
-`75ccbf5d864fadb543ecfa62fc9871c7cff04153`；该 checkout 在检查时已有一处
-`Cargo.toml` 工作树修改。检查覆盖 Reef workspace、`reef-compose` 的 feature
-装配和 `application` 生命周期实现、Core 配置读取，以及模板的
-`crates/app` 继承、`conf/` 三层配置、入口和工程同步文档。reef-template
-revision 为 `03bd71c096fdd941e389584c44bdcb40dfed0cdf`，检查时工作树干净。
-两处源仓库均未被本任务修改、提交或清理。
-
-边界已明确：不复制 server runtime、全局 Compose、HTTP/MQ/DB/telemetry 等
-服务端中间件，不引入私有 Git 依赖、内网 URL、模板 Liquid 或服务部署约定。
-本轮只做 Markdown 文档和差异验证，未把静态源码检查写成 Reef 最新版本或
-KeelShell 原生/远端功能验收。未来任何真实 Reef 接入都必须另建 ADR，固定
-可公开依赖、API revision、配置、owner 和平台验收。
-
-## 2026-11-07 会话、连接库与 AI 助手界面增强
-
-本片已提交并推送到 `feature/main-visual-integration-20261106`，精确提交为
-`dd6c88b0710bb56ca785eeeb83ee0835a1b77ede`；当前工作树、tracking 和远端 SHA
-一致且工作树干净。
-本片包含连接库范围标题与空态、会话条数量与双语 AX、上一个/下一个会话快捷键，
-以及 AI 助手的六阶段工作流轨道。AI 回复到达后会自动滚动到回复审核区，避免
-长上下文把审核入口推到首屏之外；知识保存动作固定在助手底部审核栏，Agent 停止
-并编辑问题会在最新布局完成后按实际几何显露问题输入框。
-
-定向验证已通过：连接库 26/26、AI 助手 6/6、会话条 5/5，快捷键专项 1/1，
-`cargo check -p keelshell-app --locked`、格式和差异检查通过；长 MCP、Agent 编辑
-问题和知识保存回归均为 1/1。AI 定向测试首轮曾因回复区域不可见失败，补充响应
-滚动锚点后精确重跑为 2/2；Agent 编辑问题第一次和一次旧布局修补也曾失败，最终
-改为 render 后 `on_prepaint` 几何滚动并精确重跑为 1/1。所有失败事实保留在
-[本轮测试记录](testing/records/2026-11-07-session-library-ai-ui-polish.md)。
-
-设计决策见 [ADR 0117](adr/0117-session-navigation-and-assistant-workflow-surface.md)；
-产品流程见 [AI 助手审核工作流](product/AI_ASSISTANT_WORKFLOW.md)。Frost「霜白」、
-Graphite「曜石」、Lavender「雾紫」继续由主题 registry、Palette、组件形状、
-Chrome token 和 Typography token 提供，视图不按主题 ID 分支，新增主题只需扩展
-注册定义和语义 token。
-
-完整 `python3 scripts/check.py` 已重新执行并退出 0，包含 Python 131/1 skipped、
-格式、严格 workspace Clippy、workspace tests、doctests、依赖策略和三组 AI
-controller。当前提交已完成新的独立严格只读复核：P0/P1/P2/P3 均为 0，
-复核建议为 `APPROVE`；复核使用两个定向用例，各 1 passed，保留
-`__eh_frame section too large` linker warning 及共享 target 只读限制。当前精确
-源码已重新失效构建并生成 `package-r6`，manifest 绑定 `dd6c88b...`，结构检查
-退出 0；解锁后的 macOS 短验确认 Frost、Graphite、Lavender 三套主题均可切换，
-AI 助手侧栏和其 AX 元素可见，运行进程已关闭。Windows/Linux 原生桌面、完整键盘
-焦点、IME、VoiceOver、当前源码包的长流程、Podman/SSH 真实联调和外部 AI provider
-仍不能由本轮 headless 或短范围 smoke 代签。
-
-## 2026-11-07 AI 助手窄栏工作流修正
-
-在上述初始提交之后，`58fd2d248302958675b0652b7bc15b8aee77b580` 修正了 AI
-助手窄栏工作流轨道：六个阶段以完整阶段项换行，分隔符附着前一个阶段项，
-当前宽度可以直接看到“保存知识”，不再依赖横向滚动。新增 360×760 中英文 GPUI
-布局测试，确认六个阶段均在轨道边界内可见。
-
-该提交的定向验证为窄栏专项 1/1、assistant 专项 7/7、app Clippy 和
-`cargo check -p keelshell-app --locked` 通过；新的独立严格只读复核返回
-P0/P1/P2/P3 均为 0，并建议 `APPROVE`。复核确认 1087 项 app 测试库存，
-知识审核 footer 相关 3 项与窄栏专项合计 4/4 通过；首次不匹配过滤器的
-0/1087 结果没有计入验收。
-
-当前精确源码包为 `work/native-cua-20261107/package-r7/KeelShell.app`，
-manifest 绑定 `58fd2d2`，结构检查退出 0；macOS 短验观察到六段轨道完整换行
-为两行，助手 AX 元素可读，测试进程已关闭。该提交与文档提交均已推送，最终
-HEAD/tracking/远端 SHA 已读回一致。跨平台原生桌面、完整键盘焦点、
-IME、VoiceOver、Podman/SSH 真实联调和外部 AI provider 仍保持开放。
-
-## 2026-11-07 连接身份栏最终候选
-
-本轮实现已完成源码与测试修复，当前候选包含 pane 连接身份栏、恢复状态语义
-修正、主题 typography token 以及 live IPv6 端点显示修复。源码仍保持 UI、core、
-session、AI 分层：
-
-- 每个终端 pane 都显示会话标签、真实 SSH 用户/主机/端口、`SSH / UTF-8`
-  和带文字的生命周期状态；
-- 单 pane、横向/纵向分屏和恢复占位共用同一身份栏渲染路径；
-- 未保存的一次性连接显示 `未保存连接 / Unsaved connection`，连接档案缺失
-  显示 `配置已移除 / Profile unavailable`，两者使用不同语义色；
-- Frost、Graphite、Lavender 仍全部可选，主题由 registry、Palette、组件形状、
-  chrome token 和 typography token 组成，新增主题只需添加注册定义；
-- pane 标签区域已收紧身份栏宽度，保留分屏标签与关闭动作的点击命中空间。
-
-当前源码定向回归和完整工程门禁均通过：Python 131 passed/1 skipped，
-`keelshell-app` 1079 passed/2 ignored，core 197 passed，session 434 passed/16
-ignored；workspace integration、MCP、SSH loopback、transfer、doctest、readiness、
-observer 和 small-stack AI controller 也通过。严格 workspace Clippy、格式和
-差异检查通过。app 单线程与最终并行重跑、session 四线程重跑均达到相同计数。
-首轮完整门禁中新增测试曾触发 `needless_borrow`，已修复并保留失败事实；当前还
-不能把该候选写成已获独立复核批准。
-
-IPv6 P2 已由源码提交 `b2f875458e42cf374cb3d388d808e986a415c2cd` 修复：初始连接
-和重连路径统一调用 `jump_host_picker::endpoint`，身份栏显示
-`operator@[2001:db8::8]:2202`；helper 定向测试 1/1，完整工程门禁再次退出 `0`。
-该提交之后的文档更新只记录证据和状态，不改变这次包构建的 Rust 输入。
-
-`package-r3` 仍保留为源码提交 `2589d3b` 的详细人工 GUI 观察包；
-当前源码精确包为 `work/native-cua-20261107/package-r5/KeelShell.app`，manifest
-绑定 `b2f875458e42cf374cb3d388d808e986a415c2cd`，结构检查退出 `0`，并完成了
-当前包的短范围主题/双语 native smoke check。两份包的证据边界在测试记录中分开。
-
-上一轮固定提交 `2589d3b` 的独立报告提出的证据问题已由 `9d02440` 及后续文档
-提交修复：Hallmark preflight 已指向当前 pane 记录，ADR 计数已同步，旧包补齐
-源码提交、构建退出码和 manifest/app/MCP hash。固定 `9d02440` 的旧复核正文曾
-另外指出 IPv6 显示与包 provenance 两项问题；前者已由 `b2f8754` 修复，后者由
-`package-r5` 的精确 manifest 绑定收口。针对当前 exact source `b2f8754` 新开的
-两次独立只读复核任务均在有界等待内没有返回可审计正文，随后已停止；它们没有
-修改、提交、推送或清理目标工作树。因此当前状态是
-`NON_AUTHOR_REVIEW_UNAVAILABLE`，不能把旧报告、代理启动或超时写成当前提交批准。
-
-完整 app 并行负载下，route/split 夹具曾在 10 秒 UI 就绪等待内超时；当时
-gateway 和 target 都已认证，跳板通道及 SSH 会话仍存活，`connect_route` 仍在
-进行。由于生产 SSH 操作期限为 15 秒，测试就绪等待改为有界 20 秒，route
-server session 改为有界 120 秒以覆盖完整 split/close 循环。生产 reconnect、
-SSH 生命周期、命令审核和 AI 权限没有改动。session 还曾出现一次 traceroute
-夹具抖动（129 passed/1 failed/4 ignored，`traceroute_hop_limit` 实际得到
-`timeout`）；精确重跑、四线程重跑和最终 workspace 门禁均通过，失败事实已保留。
-
-旧提交 `d9072ed` 的 Avicenna 只读报告发现 1 个 P1 与 3 个 P2；P1 已由
-`1e63165` 修复，三个 P2 已在当前源码中关闭。该旧报告不替代当前提交的独立
-复核；当前 exact source 的两次新复核没有形成正文，后续维护仍必须固定最新提交
-重新审查并返回 P0/P1/P2/P3、路径/行号、真实计数、限制和 merge recommendation。
-
-macOS 原生包的详细人工观察绑定源码提交 `2589d3b` 的
-`work/native-cua-20261107/package-r3/KeelShell.app` 与隔离数据目录
-`work/native-cua-20261107/data-r3`，回环端点为 `hdh@127.0.0.1:22222`；已观察
-单 pane、横/纵分屏、合并、关闭面板、三主题、双语、主题切换后的身份栏与会话标签、
-真实 SSH 连接、断开和恢复状态。当前源码的 `package-r5` 已完成结构检查和短范围
-主题/双语 smoke check；900×580 调整因 GPUI 无边框窗口 accessibility frame 异常
-仍未通过。Windows/Linux 桌面、
-完整键盘焦点、IME/VoiceOver 矩阵和 Podman 真实联调仍未验证。Headless GPUI
-测试不能代替这些边界。
-
-源码设计决策和测试证据见
-[ADR 0116](adr/0116-pane-connection-identity-bar.md) 与
-[测试记录](testing/records/2026-11-07-pane-connection-identity-bar.md)。
-
-## 2026-11-07 连接身份栏继续推进（历史状态）
-
-上一片视觉节奏收口已由 `e3226e7097b72f6927fbc38f05a94a365d8269d7` 提交并推送，
-本地、tracking 和远端分支已读回一致。当前候选把每个终端 pane 的顶部统一成
-会话标签、连接身份和 pane 比例动作组成的紧凑 header：
-
-- 真实端点来自 Workspace 的远端快照，恢复标签从当前连接档案生成，缺失档案明确
-  显示不可用，不生成示例主机；
-- SSH / UTF-8 与状态 badge 分开显示，状态文字与语义色同时保留；
-- 身份区具有双语 AX 标签，单 pane 与分屏都使用同一渲染路径；
-- 继续使用 Frost、Graphite、Lavender 的 Palette、组件 token 和
-  `ChromeTokens::pane_header_height`，没有主题 ID 业务分支。
-
-源码、设计决策和测试记录分别见 `crates/keelshell-app/src/workspace/pane_view.rs`、
-[ADR 0116](adr/0116-pane-connection-identity-bar.md) 和
-[测试记录](testing/records/2026-11-07-pane-connection-identity-bar.md)。本段保留
-提交前的历史状态；最终候选的门禁结果以上方记录为准。
-
-该实现继续保持 UI、core、session、AI 分层，阻塞 I/O 不进入 UI 线程，连接身份栏
-不改变 SSH 生命周期、命令审核或 AI 权限。真实 macOS/Windows/Linux 桌面、主题
-切换截图、IME、键盘和 VoiceOver 仍不能用 headless GPUI 测试代签。
-
-## 2026-11-07 继续推进回执
-
-本次继续推进的视觉增量尚未提交时已完成定向回归和完整工程门禁。源码新增
-`ChromeTokens` 并接入主题注册表，工作区宽窗增加品牌与远程工作台上下文，
-命令栏增加审核目标徽章，执行按钮使用 primary 语义，会话标签补充
-`surface_active`/`surface_hover`/按下层级。新增设计决策见
-[ADR 0115](adr/0115-workbench-visual-rhythm-and-context.md)，测试回执见
-[2026-11-07 视觉记录](testing/records/2026-11-07-workbench-visual-refinement.md)。
-三套主题仍通过 registry、Palette、组件形状和 chrome token 扩展，业务视图不
-按主题 ID 分支；900px 以下隐藏品牌区以保留紧凑窗口操作空间。
-
-定向设计测试 4/4、工作区三主题/双明暗/双语/三尺寸布局 1/1、长标题会话
-1/1、900×580 双语工具栏 1/1 通过。首次 app crate 全量运行出现既有 reconnect
-分屏夹具 1 项失败（1074/1/2），精确重跑该用例 1/1 通过；随后完整
-`python3 scripts/check.py` 退出 0，实际完成 Python 131/1 skip、app
-1075/2 ignored、workspace 其余测试、严格 Clippy、rustdoc、依赖策略和三组
-AI controller。该 linker 警告和首次 app 全量失败均保留，不伪装成无失败历史。
-
-独立视觉/产品只读复核已返回：未发现 P0，确认当前主题注册表和本轮视觉增量
-方向可维护；下一片优先建议为所有终端 pane 增加持续的连接身份栏，并随后处理
-顶部工具栏分组、AI 面板窄窗比例和会话标签键盘/AX 语义。该报告不替代源码
-独立非作者复核，后者仍在等待。
-
-原生 CUA 通道仍需再次确认桌面解锁后才能观察当前工作树；在此之前 macOS
-多窗口、主题切换、键盘/IME/VoiceOver 和当前视觉增量的实际截图继续保持
-`NOT_RUN`，不以 GPUI headless 测试代签。
-
-当前源码提交 `ac397c87f3fc49e1e1f940ecd99fab20566c7a23` 已于
-2026-11-06 22:07:13 UTC 推送到
-`origin/feature/main-visual-integration-20261106`，本地、tracking 和远端
-分支均已读回同一 SHA；`main` 未改变。
-
-在没有源码变更的前提下，继续执行了三组定向回归：`app_windows::tests`
-5/5、`workspace::tests::windows` 14/14、`files::transfer_tests::review_viewport_tests`
-11/11。应用使用隔离 `KEELSHELL_DATA_DIR` 完成编译并启动，随后停止并清理临时目录；
-这只证明启动路径可执行，不替代桌面交互验收。
-
-文档提交后的第一次完整 `python3 scripts/check.py` 在
-`keelshell-ai --test local_agent_process -- --controller-small-stack` 处遇到
-`EmptyReply` 并退出 101；精确重跑同一控制器通过，随后第二次完整门禁退出 0。
-第二次结果保持 Python 131 run / 1 skipped、workspace 2,397 ordinary / 23 ignored、
-11 rustdoc、严格 workspace Clippy、依赖策略和三组 AI controller 全通过。第一次
-失败和精确复跑成功均保留为测试事实，不将第一次失败隐藏成从未发生。
-
-本轮再次尝试非作者严格只读复核。默认 agent 在有界等待内没有报告；备用供应商
-返回 API-Key 限制 403；本地 Codex agent 在工具调用循环中未到达审查正文。三次
-尝试均没有修改工作树、提交、推送或清理任何项目资源，当前状态保持
-`NON_AUTHOR_REVIEW_UNAVAILABLE`，不能写成独立批准。
-
-CUA 桌面通道连续返回 macOS 仍锁定，未能观察多窗口、Quit/Install 聚合审核、
-主题切换、`merge-adopt`、`merge-save`、late-save 或连续无换行保存；当前原生范围
-保持 `NOT_RUN`。下一次桌面可用后，先运行这些受控场景，再更新本页和对应测试记录。
-
-## 当前集成：主题与工作区外壳视觉
-
-本分支 `feature/main-visual-integration-20261106` 已将 `main` 的最新监控、知识分类、
-远端文本格式和 traceroute 能力，与视觉分支的三主题语义 token 和工作区外壳修整合并。
-集成源码提交为 `26e11c5`，文档编号清理提交为 `ecdc8c1`，进度记录提交为
-`2cca8cd`；继续工作前应按交付回执重新读取本地、tracking 和
-`origin/feature/main-visual-integration-20261106` 的实际 HEAD，后续文档修订可能
-继续推进分支 SHA。
-视觉增量覆盖顶部工具栏、连接导航选择器、会话栏、底部工具栏和状态栏：统一使用
-`chrome`、`surface`、`surface_hover`、`surface_active`、`toolbar`、`focus` 和
-`accent` 语义层级，活动会话以边界与底部强调线表达当前目标，不改变会话实体、焦点、
-审核、网络、持久化或权限语义。
-
-集成后复核发现监控面板文件系统容量条仍使用硬编码 `0x448eaa`，导致资源条不随
-主题明暗变体切换。修复提交 `ef110d2` 增加 `Palette.resource`，为三套主题的六个
-变体定义资源色，容量条读取当前 `visual.resource`，并以设计测试校验资源色与进度
-轨道的至少 3:1 对比度。修后定向设计 4/4、磁盘相关 10/10、独立磁盘主题回归 1/1、
-严格 Clippy 和完整 `python3 scripts/check.py` 均退出 0。随后尝试启动新的非作者只读
-复核，但默认复核任务未在有界等待内返回报告，备用模型因 API-Key 权限返回 403；
-没有任何复核任务修改工作树。父级对固定提交 `052eebc` 的限定只读核对未发现新的
-P0/P1/P2/P3，当前状态为
-`LIMITED_PARENT_REVIEW / APPROVE_SCOPED_WITH_REVIEW_SERVICE_LIMITATION`，不把它写成
-非作者子代理已批准。
-
-霜白、曜石、雾紫仍由注册表、Palette 和组件形状扩展；业务视图不按主题 ID 分支，
-新增主题只需要扩展主题注册表、语义 Palette 和组件形状。视觉来源切片的定向门禁、
-焦点环实际 alpha 合成对比度检查和第二轮独立复核均已通过；集成后的
-`python3 scripts/check.py` 已重新执行并退出 0，包含 Python 131 run / 1 skipped、
-workspace tests、格式、workspace Clippy、依赖策略和三组 AI controller 门禁。
-集成后的 design 4 项和 workbench layout 5 项也再次通过；独立集成复核固定在
-`26e11c5`；`ecdc8c1` 解决 ADR 编号冲突，`2cca8cd` 记录集成门禁和当前
-交付边界，后续文档提交只推进状态记录，不改变源码输入。
-原生包、Windows/Linux 桌面、紧凑窗口、输入法和辅助技术仍保持各自未完成边界。
-实现和视觉来源记录见 [工作区外壳 ADR](adr/0113-workbench-chrome-hierarchy.md)
-与 [视觉测试记录](testing/records/2026-11-06-workbench-chrome-polish.md)。
-
-## 接续片：独立工作窗口与编辑器动作可达性
-
-2026-11-07 已从受保护的隔离源码副本导入两项下一片实现到当前集成分支：
-
-- `AppWindows` 为同一 `StateStore` 路径提供进程内窗口注册、共享更新服务和
-  `ConfigurationGate`。新窗口通过真实 `gpui_kit::open_window` 创建，从空工作区
-  开始；每个 `Workspace` 独立持有 SSH、终端输入、草稿、AI 审核、远程面板和
-  transport owner，窗口最多八个。
-- 配置写入使用 `WriteLease` 绑定 snapshot revision、epoch 和 owner。兄弟窗口
-  收到变更后只更新主题/语言并撤销旧配置审核，保留 live SSH 与本地草稿，显式
-  reload 后才能继续配置操作。关闭窗口先审核精确会话/草稿/格式快照，再按 owner
-  有界停止和 join worker；未知清理结果保留 owner，不自动重试。
-- inline editor 与三方合并手工输入的布局修复已导入：正文和完整版本独立滚动，
-  底部审核动作固定在可见动作区，900×580 下手工输入保留可达最小高度。
-
-当前 app 测试清单为 1,075 项、2 项 ignored；配置闸门 4、窗口行为 12、真实
-loopback SSH 窗口清理 1、worker 回收 3、编辑器视口 11，以及本轮 macOS
-临时目录根路径回归 11 项均通过。第一次 workspace 重跑暴露两个并行传输夹具
-直接使用 macOS `/var` symlink 临时路径的问题，已让这两个夹具使用
-canonicalized temporary root；产品的静态 symlink ancestor fail-closed 规则保持不变。
-随后完整 `python3 scripts/check.py` 实际退出 0，包含 Python 131 run / 1 skipped、
-workspace 2,397 ordinary / 23 ignored、11 rustdoc、workspace strict Clippy、
-依赖策略和三组 AI controller 门禁。独立非作者复核、开发包、真实 macOS 多窗口/
-编辑器采用保存，以及 Windows/Linux 原生验收仍待完成。正式边界见
-[ADR 0114](adr/0114-independent-workspace-windows.md) 和
-[本轮记录](testing/records/2026-11-07-multiwindow-editor-layout.md)。
-本轮两次新开的有界只读复核 agent 均未返回可审计报告，已停止且没有改动工作树；
-因此不能把本批写成已获独立批准。父级只读差分检查发现并修正了新增的 worker
-stderr 输出，未发现新的 P0/P1；该检查不替代非作者复核报告。
-
-## 已交付基线
-
-本批基线为已交付的 `fa7c05914e0eefc0f24ab32f8af690bdc50a63ed`，
-包括按项监控能力与审核式知识分类。536 输入 fresh 完整门禁为
-2313 ordinary / 23 ignored、14 rustdoc、Python 131 run / 1 skipped；
-限定新包原生与正式文档已有各自非作者批准。
-精确 main / Quality / push / attempt 1 的 run `42153758152` 三平台成功，
-候选各 204 名通过。原观察器外层 91099 实际 wait、exit 2 / reaped；
-原 Linux 附件 GET 失败保留，原期限内一次固定附件补取与两平台各 11 项 OpenSSH
-由 `current-ci-r2` 限定批准，不重启或重跑旧 run。
-见[该批记录](testing/records/2026-11-06-monitor-knowledge-categories.md)。
-
-## 本批：文本格式与路径探测
-
-整合工作树分支 `feature/editor-traceroute-20261106`，基线 fa7c059。
-最终 r3 为 543 项工程输入、21 个源码路径，冻结文件 SHA256：
-`1b5c7cf42d8a4d9ede5de6fcca29caf11da5daeaef59fc8e580ea4a1172590bd`。
-原件入口 `work/next-batch-20261106/` 被 Git 忽略，不表示公开附件。
-
-- UTF-8 BOM 与 LF/CRLF 保持：25 个新增用例实际通过，三项连续编辑 P2
-  已在独立 r3 差分复审中关闭。备份 ACK、目标发布 ACK 与目标完整读回分别处理。
-- 审核式有界 traceroute：17 个新增 Rust 用例实际通过；真实工具版本输出在 stderr，
-  r3 修正精确准入合同，14 项 Python 与 10 个错误流负例通过。
-  原 r2 工程通过但真实版本拒绝的失败保留。
-- 最终完整门禁 `full-gate-r3` 外层 5546 实际 wait、exit 0 / reaped，
-  575.972 秒：2355 ordinary / 23 ignored，含 app 1047 / 2 ignored；
-  14 rustdoc，Python 131 run = 130 passed + 1 skipped。
-  42 新增与基线 204 个具体名均实际通过，543 输入前后不变。
-- 采用 `full-gate-r3-summary-r2.json` 与 `full-gate-r3-exec-readback-r2.json`；
-  首次派生摘要误留旧日志信息的原件保持，修正未重跑门禁。
-- 正常程序构建、macOS 打包和静态检查均 exit 0 / reaped；新包 6 成员、41 资产读回。
-  app SHA256 为 `9e83d83af253ffe3c3aba29997450ea75f4c70a6dbe9311e61469228bd0158b9`，
-  MCP 为 `e29f58d15f0c26c6634033f2eb0efed62b5b71dc37fcbfbab6bbbc9d28ed78a6`。
-  Gauss 的 `combined-r3` 源码、`combined-r4` 门禁/新包增量复核均限定批准，
-  开放 P0–P3 为 0；不签原生或未来 CI。
-- 本批官方依赖检查 34 包 / 104 要求通过，manifest / lock 未改变；
-  直接 registry 要求保持 `x.y`，不固定 Rust toolchain。
-
-### 限定原生
-
-runtime-r3 owner 为 `01e8d214a619471b8ad93786b6083afe`。
-Curie `report-r3` 仅批准准备；父真实运行取得 38 组 AX/JPEG。
-BOM/CRLF 完整审核取消后字节/stat/目录不变；重新审核确认一次后，
-app 自己完整读回，独立观察目标 29 字节与唯一原备份 22 字节。
-真实 SSH UI 中 UDP IPv4 / IPv6 各审核确认一次，均返回目的地址一跳回复。
-
-inline 编辑器底部动作可达性待修；合并仅准备草稿和一次固定竞争写，
-`merge-adopt` / `merge-save`、late-save 和连续零换行保存保持 NOT_RUN。
-不能用源码/夹具观察替代这些原生结论。Gauss 的 `native-r1` 已批准观察子集与
-基础设施收口，建议允许当前 543 输入批次限定交付；新增 P2 `NR1-P2-01`
-保持 OPEN，完整原生继续 HOLD。报告 SHA256：
-`9ce082e4be171262753f750ae4f931f37ca8be61cdeb71b985bc3960c3e07f70`。
-
-外层 28510 由父实际 wait、exit 0 / reaped，797.330164 / 900 秒，没有重启或延期。
-app exit 0 / reaped，sshd -9 / reaped，容器 exit 0；
-该 owner 的 container / network / image / private 已清理，共享 base / VM / 第三方 target
-保留。原 `cleanup.json` 的阶段性 false 与后续 `editor-cleanup.json` 的 true 分别保留。
-旧 runtime-r2 因 0700 目录先 chown 后写 seed 失败，app 未启动，外层 49450
-实际 wait、exit 1 / reaped。Curie 于 05:13:12 UTC 另编号完成旧 image/private
-补充清理，7 条命令实际 wait/reaped、0.298/30 秒，精确身份与 absent 已读回；
-旧 HOLD / false、失败和 12 项受保护原件不变，不回填成功。
-
-完整来源与失败见[组合记录](testing/records/2026-11-06-editor-traceroute-integration.md)，
-原生范围与原件见[原生记录](testing/records/2026-11-06-editor-traceroute-native.md)。
-
-## 并行下一片与 Cargo 归属
-
-2026-11-06 04:38:48 UTC 父已将共享 Cargo 槽释放给 **Dewey 的 multiwindow 隔离源码**；
-原件 `work/next-batch-20261106/cargo-slot-release-r1.json`。
-父只消费不可变 `package-macos-r1`，不得用当前 target 字节重新签旧包。
-其他角色不能并行 Cargo / clean。归属切换先只使五个项目包失效，保留第三方缓存。
-
-| 切片 | 当前范围与状态 |
-| --- | --- |
-| 独立工作窗口 | 源码已导入当前分支并通过定向窗口、worker 和 loopback SSH 测试；workspace 全量门禁通过，独立复核和真实多窗口验收待完成 |
-| 编辑器动作可达性 | 源码布局修复已导入并通过 11 项视口专项；`merge-adopt` / `merge-save`、late-save 和连续无换行保存的真实原生复验待完成 |
-
-作者隔离副本没有 `.git`，不修改父正式源码、文档或 Git。
-已合并分支及时清理；受管建树已两次超时，旧 worktree 的其他任务/primary 保护保持，
-不用 shell 绕过。失败和不可变原件保留。
-
-## 当前候选接续顺序
-
-1. 提交当前源码、测试和文档候选。
-2. 固定新提交启动独立严格只读复核，返回 P0/P1/P2/P3、路径/行号、真实测试计数、
-   限制和 merge recommendation；发现 P1/P2 时修复并重新门禁、重新复核。
-3. 复核通过后推送当前功能分支，读回本地、tracking 和远端 SHA。
-4. 使用已解锁 macOS 桌面完成三主题、900×580、横/纵分屏、连接中断、键盘/AX
-   观察；Windows/Linux 原生和 Podman 真实联调继续分别验收。
-
-## 历史交付顺序（2026-11-06 交接片）
-
-提交与 CI 身份不能在同一提交正文中自引用。执行下列步骤前先读取实时 Git 和
-`work/next-batch-20261106/delivery-r1.json`、`delivery-exec-readback-r1.json`
-及 `current-ci-preparation/` 的实际回执；已有实际完成记录的动作不重放。
-
-1. 原生非作者报告已收取；正式文档、链接及差分由非作者作最终限定复核。
-2. 提交本批既有 543 输入，普通快进推送 main，读回本地/跟踪/远端 SHA。
-3. 用已封存 `current-ci-preparation/launch_exact.py --sha <新的精确 main SHA>`
-   启动一次新观察器；首次构造开始原 5400 秒时钟，不能重启、延时或重跑。
-   248 候选的平台预期为 macOS 248 / Linux 247 / Windows 246。
-   新 SHA / run / exec / deadline 尚未绑定，不把旧 fa7 CI 当本批结果。
-4. 当前两项源码候选完成新的非作者审后，统一 fresh 完整门禁，构建新包及真实原生验收。
-
-## 持续约束与开放边界
-
-仅管理远程 SSH；本地终端、RDP、串口不在范围。UI / core / session / AI 分层，
-阻塞 I/O 不进 UI 线程。霜白、曜石、雾紫全部保留，通过注册表和语义 token 扩展，
-遵循[原生设计合同](design/HALLMARK_NATIVE.md)。
-AI 上下文与命令各自显式审核，模型不能自主执行；主机密钥变化 fail closed，
-凭据不进普通配置或日志。
-
-Windows/Linux 真实桌面、完整主题/尺寸/键盘/IME/辅助技术、多窗口的完整原生矩阵、
-供应商账户/外部 MCP、签名安装仍开放。用户已授权自主开发、提交推送 main、
-标签触发 Release 和本地 Podman 联调；不含覆盖安装或遥测。产品总目标保持进行中。
+# KeelShell 当前交接 — 2026-12-03
+
+完整产品、FILE-05/M4、三平台原生桌面与发行仍进行中。
+本页维护当前入口；先读[路线](ROADMAP.md)，再查对应精确记录。
+需要查看所有功能完成项与待完成项时，使用[功能状态与推进计划](PROJECT_STATUS.md)。
+在新主机或新 AI 会话中只需说“继续推进目标”。接续 agent 应先读取本页、
+[功能状态与推进计划](PROJECT_STATUS.md)、[路线图](ROADMAP.md)和当前 Git 状态，
+从第一个未完成阶段继续，先处理现有复核或阻塞，再选择互不冲突的功能切片。
+每个切片都要同步更新产品文档、ADR 或测试记录，完成专项测试、独立非作者复核、
+完整门禁、提交和远端推送。不得把旧源码的测试结果迁移到新源码，不得自动重试
+未知写入，不得删除未核对的 worktree、容器、网络、临时私钥或测试原件。
+本次改写前的 2026-11-17 入口仍保存在
+[交接历史](HANDOFF_HISTORY_2026-11-17.md)及[路线历史](ROADMAP_HISTORY_2026-11-17.md)。
+本次改写前的字节副本保存在
+[本次交接历史](HANDOFF_HISTORY_2026-12-02.md)及[本次路线历史](ROADMAP_HISTORY_2026-12-02.md)，
+SHA-256 分别为 `a8287b43bd112ffa569bae6fe0dc1021e0341819e15b45425d5061048bbabe3c`、
+`43c37301daf54260c50baead08b71ff49140bd4c96a0d45b3f82aa7b453d82d8`。
+更早历史从对应归档及 Git 查阅，不再整段追加历史成绩。
+
+## 2026-12-03 最新接续
+
+当前交接工作树最后一个已提交源码基线为 `56661c2`，工作区还包含待提交的状态回写
+绑定一次性消费、保存回调上下文校验、标签栏生命周期投影、tooltip 入口、传输关闭门禁、
+worker 失败终态、尾部输出排空、审核绑定回收和对应测试变更。
+`8013011` 是本批状态文档的前一个基线。Rust/Cargo 实测为 `1.100.1`，workspace
+现在集中声明最低 Rust 版本 `1.100`，六个成员 crate 通过 workspace 继承。项目没有
+`rust-toolchain.toml` 或其它精确 toolchain pin，因此 Cargo 继续使用当前开发环境或
+CI 提供的工具链。直接 registry 依赖继续只使用 `x.y`，Cargo.lock 保留解析出的 patch
+版本。精确配置与读回见[ADR0166](adr/0166-workspace-rust-msrv.md)及[测试记录](testing/records/2026-12-03-rust-1-100-msrv.md)。
+
+AI 助手的 shell 建议和诊断计划步骤现在统一通过 `AssistantEvent::SaveSuggestion` 进入
+片段保存流程。事件携带审核后的命令正文、target、session identity、review ID 和
+`reviewed_at`。Workspace 在打开草稿和最终保存前重新检查 response revision、活动会话、会话状态、target、
+审核有效期和配置写入状态。已审核命令正文在编辑器中锁定，第一次保存点击只进入二次
+确认，配置冲突或失败会保留完整草稿。保存结果只写普通本地片段，不写入 session、
+target、凭据、AI 上下文或 review 状态。审核事件现在绑定 response revision，并在消费
+前核对命令、target、session、review ID、reviewed_at 和 revision，消费后立即删除绑定。
+保存回调绑定 editor identity、modal generation 和 configuration epoch，迟到结果不能关闭
+替换后的编辑器。当前续接专项为命令审核目标 1 项、片段编辑器 11 项、AI 片段保存 10 项、
+审核绑定 3 项、session tabs 9 项和 tooltip i18n 5 项通过。传输关闭门禁、生命周期、
+ZModem 和 SSH bridge 专项、修复后的完整门禁与最终独立复核均已完成，P0–P3 发现为 0。
+
+workspace 依赖策略已经集中到根 `Cargo.toml` 的 `[workspace.dependencies]`。成员 crate
+中的直接依赖均通过 `workspace = true` 继承，`scripts/check.py --policy-only`、
+`scripts/test_check.py` 和 `cargo metadata --locked` 已通过。
+
+窗口关闭审核信息层级增量已完成源码实现和受影响包验证。关闭窗口、退出应用和安装更新
+分别显示精确意图与范围；每个参与窗口显示稳定序号、主机上下文、已拥有 SSH 会话数和
+文件草稿数。未知清理继续保留 owner，显示原始意图并要求人工核对后重新生成审核票据，
+不会自动重试。`workspace::tests::windows::` 为 `19 passed / 0 failed`，受影响包严格
+Clippy 通过，详见[ADR0164](adr/0164-window-close-review-surface.md)和
+[测试记录](testing/records/2026-12-02-window-close-review.md)。
+本批独立非作者复核、真实 SSH/Podman 长流程、macOS 多窗口、Windows/Linux 桌面、
+IME、VoiceOver、签名、公证和安装验收仍开放。
+
+本次续接已按 `docs/testing/SHARED_TARGET.md` 清理当前应用包的共享 target 产物，
+以 Rust/Cargo 1.100.1 重新进入验证。上一轮完整门禁发现 `remote_only` 架构守护测试
+把根 workspace 中供其他 crate 使用的 `nix` 误判成 session 的本地终端后端依赖；
+修正为检查 session 实际依赖和根表中的禁用 `portable-pty` 后，第二轮
+`python3 -B scripts/check.py` 已 exit 0。随后独立复核检查了 closed lifecycle producer
+在前台 poll 前的普通 terminal 输入路径，确认既有 `end_reason()` 已经让 `is_open()`
+和 `try_write()` fail closed。此前添加的等价 `lifecycle_end_published()` 判断已移除，
+并保留对应回归测试。复核同时保留 `try_write()` 检查到发送之间的并发时间窗作为未关闭
+边界。该 529/3 和 1422/0/2 结果属于 TransportGate 修复前源码，不能代签当前工作树。
+当前修复后的 lifecycle 回归 4 项、审核绑定回归 1 项、SSH bridge 15 项、ZModem
+关闭控制 1 项和 worker 启动错误显示 1 项均已通过，详见
+[传输关闭门禁记录](testing/records/2026-12-03-transport-close-gate-and-review-binding.md)。
+修复后的完整门禁已完成所有阶段，workspace 测试解析为 `3505 passed / 0 failed / 68 ignored`，
+其中 `keelshell-app` 为 `1428 passed / 0 failed / 2 ignored`，Python 工具测试为
+`529 passed / 3 skipped`。随后用独立日志回执重新运行完整门禁，`scripts/check.py`
+返回 `0`。独立复核以当前工作树有效内容为对象，P0–P3 均为 0，没有发现阻断合并的
+问题。源码提交已完成，当前只剩远端推送、main 整合与按用户交接要求完成资源清理。
+
+MCP 完整文件审核固定目标栏增量已经完成源码实现、专项回归和工程门禁复核。
+固定栏显示审阅标题、完整安全化连接名称、审核状态和规范远端路径；
+路径支持独立横向滚动，审核正文保持独立纵向滚动，底部暂不处理、拒绝和确认操作固定在模态底部。
+业务状态仍由提案、租约、generation、撤权、过期和未知结果保护，主题只通过
+registry、Palette、chrome 和 typography token 进入组件。
+当前变更集中在 `view.rs`、`mcp_first_proposal.rs`、ADR、产品记录、Hallmark 记录和测试记录，
+没有把本批写成完整 KeelShell 产品完成。
+
+固定目标栏专项命令
+`cargo test -p keelshell-app --locked workspace::tests::mcp::first_proposal -- --test-threads=1`
+已 `exit0/reaped`，5 项通过、0 失败、0 忽略，覆盖三主题、明暗模式、中英文、
+900×580 与 1440×900、长路径横向滚动、长 diff 往返、可见滚动条和固定操作区。
+第一次完整门禁的工作区阶段为 1405 通过、4 失败、2 忽略，失败集中在既有 scheduled
+测试的真实时间／输出竞态；该失败原件保留。随后最终统一门禁
+`python3 -B scripts/check.py` 已 `exit0/reaped`，耗时 918.482926 秒。
+工作区阶段为 1409 通过、0 失败、2 忽略，Python 脚本为 526 run、3 skipped，
+格式化、严格 Clippy、依赖版本政策、readiness、observer 和 small-stack controller
+均通过。独立 small-stack receipt 也为 `exit0/reaped`，11.704588 秒。
+完整命令与输出见[本批测试记录](testing/records/2026-11-17-mcp-pinned-file-target.md)。
+
+当前原生固定目标栏没有形成新鲜、完整的待审提案闭环证据。已有原生资源已按
+`mcp-pinned-target-native-20261117` owner 精确清理，容器、网络、镜像和临时私钥目录均已回收；
+旧原生包和失败／未知结果继续保留在对应封存目录。新包的固定目标栏原生观察、Windows/Linux GUI、
+物理输入、辅助技术、供应商客户端、完整发行和最终产品验收仍开放。
+
+## 前一批基线与历史上下文
+
+基线e394f6d新正常包的真实Podman SSH／SFTP原生联调发现MCP文件审核滚动裁切：
+提案仅入待审、原文件SHA不变，但完整审核按钮在固定footer下方且滚轮未移出。
+已实际撤权、客户端断开且应用正常exit0/reaped；
+自有容器／网络／派生镜像／私钥已核对回收。两种客户端模板原生复制及结构解析通过，
+三主题长连接宽窗原图保留；900×580仍未证实，不能关闭完整native。
+已分离滚动视口与自然高度正文，增加两个独立主题化显式滚动条并补生产GPUI回归，见
+[ADR0162](adr/0162-mcp-review-scroll-content.md)及
+[实际记录](testing/records/2026-11-17-mcp-review-scroll.md)。
+新正常r1包实际拖动后完整文件审核可达，完整101行diff首尾可见，
+原生批准后独立SFTP读回6628字节全等，另项命令原生拒绝／客户端查询rejected。
+九次工具调用均非错误，客户端／原应用自然exit0/reaped，
+全部授权撤销，自有Podman容器／网络／派生镜像及私钥目录已按身份回收。
+15组未编辑JPEG／完整AX保留，三主题双语宽窗限定通过；
+该轮原生滚轮未位移的历史结果保留。随后同一未修改正常包的
+[方向对照](testing/records/2026-11-17-mcp-native-wheel.md)实际观察主正文及完整diff往返：
+工具up向后部、down返回前部，没有拖动滑块或改生产代码。
+新非作者实际查看十张原图，最终r3离线907项通过／0失败、准确777Git及六包文件相符；
+限定批准，开放P0–P3全0并已关闭，原宽泛滚轮不可用P2在此包范围关闭。
+方向映射原因UNKNOWN，物理输入、紧凑原生和完整矩阵继续开放。
+首客户端marker期限失败后，第二客户端只读三调用确认准确提案rejected、
+原文80字节及SHA不变，无重放；撤权／原应用自然exit0及自有联调资源身份回收通过。
+从[80件补充封存](testing/records/2026-11-17-mcp-review-scroll-evidence/wheel-diagnosis/README.md)
+接续，首轮和补充的工作树假设断言失败保留，不把新固定目标栏改动签入旧包。
+首轮完整门禁在两个网络测试夹具失败，原件及ResourceWarning保留；
+仅确定测试前置条件并加强真实子进程回收断言，生产网络supervisor未改。
+长diff回归补强后专项4通过，最终777输入r2 aggregate
+`5b5c1d2887d21ecf7e721d212e81f9f64acfe574b6ba32689dd9c6ad0cbb1e12`，
+最终完整门禁`0/reaped/782.087748s`：普通Rust3469/0/68 ignored、
+15rustdoc、Python主526run/3skipped，fmt／严格Clippy／依赖政策及三个controller通过。
+96普通二进制逐名库存和前后摘要相等，777输入前后相等。
+Sartre源审及新专项独立4项通过，Gauss夹具独立34项通过，P0–P3全0；
+Herschel实际查看15新图、限定ship，补审关闭三测试输入归属P2，
+原图review当时的原生滚轮P2由上述后续对照限定关闭，三位reviewer及作者均已实际关闭。
+正常包绑定r1，最终r2仅三个测试文件不同、774项相等；生产输入相同，
+不宣称整个工作树与r1相等，不把旧测试二进制代签新增断言。
+555件原件已持久化至[本批封存](testing/records/2026-11-17-mcp-review-scroll-evidence/README.md)，
+工程`39d9041f350e30788b39121959d2ae7f7efea043`已普通提交／推送，
+local／tracking／remote一致、工作区干净；555成员／777工程Git绑定通过。
+按完整来源和摘要回收460文件／406,831,883逻辑字节，10源目录移除；
+当前正常包六件、target目录身份和三维护正常包摘要保持，
+从[19件交付原件](testing/records/2026-11-17-mcp-review-scroll-evidence/delivery/README.md)接续，
+不再使用已回收的原图／review展开路径。
+新Quality44053769445／Windows API44053769378／SSH44053769444在UTC09:15:29
+均in_progress，后续按准确工程接续，不预填成功。
+
+监控读取的及时取消已实现，见[ADR0161](adr/0161-monitor-read-cancellation.md)及
+[本批记录](testing/records/2026-11-17-monitor-read-cancellation.md)。
+generation撤权唤醒exec及探针锁等待，旧请求返回Cancelled；
+复用既有channel owner有界回收，不宣称远端进程终止、不重放写入。
+旧实现红控制6通过／12失败／1忽略，修后同套18通过／0失败／1忽略；
+能力缓存10项及真实Darwin SSH15项通过，自有SSH资源已清理。
+首轮完整门禁因新增测试三处expect_used停止，第二轮因旧traceroute生命周期测试
+未证明最终工具启动即超时而失败；两次原件与旧超时阶段UNKNOWN保留。
+只固定该测试的版本／数字解析前置条件，保留真实最终进程、期限和kill/wait；
+独立Python14项通过。最终777输入r3 aggregate
+`6d495b849c63e00dfc7ba8b867f3fa8b5ba3481de9e4b66669dee77f40fa22d5`。
+最终完整门禁`0/reaped/709.145348s`：普通Rust3466/0/68 ignored、
+15rustdoc、Python主526 run/3 skipped；fmt、严格Clippy、依赖政策和三个controller通过。
+96普通二进制库存逐名及前后摘要相等，777输入前后相等。
+Turing the 2nd限定批准r2五文件，独立r1预编译12项通过、r2独立runtime0；
+Heisenberg the 2nd限定批准r3唯一Python修订，独立14项通过。
+两位P0–P3全0且已关闭，集成未由reviewer独立联网重跑。
+本批没有新正常包／原生操作，当前工程CI与原生验收不借用前批成功。
+工程`6ae91d2e90668e7d9c04a2a7eea7c5de1bf6d3d4`已普通提交／推送，
+local／tracking／remote三方相等、读回干净；777新输入／777旧f910输入及
+540归档成员的精确Git绑定通过，`0/reaped/0.325499s`。
+按完整文件集／摘要回收6自有目录、549文件／20,925,270逻辑字节，
+包含9个仅按已封存来源回执核对的第三方正文／长摘录；target和两正常包保持。
+新Quality44040248864、Windows API44040248806及SSH44040248746均已
+completed/success；Windows／macOS／Ubuntu普通Rust3453／3466／3459通过、
+0失败、各15rustdoc，Python主526run、skip53／3／3。
+7原始ZIP／172成员、4官方artifact digest及449原件精确封存，
+非作者Parfit独立3318离线检查通过、P0–P3全0且已关闭。
+SSH seal HOLD、master cleanup125非自然、非master自然255×5／1×1、
+API isolated SSH skipped和native_gui UNRUN保持，
+见[精确CI终态](testing/records/2026-11-17-monitor-read-cancellation-evidence/ci-completion/README.md)。
+文档`9d57510f24efcb522a0bc6af51c440e817dcd5c5`已普通提交／推送，
+local／tracking／remote一致，777旧工程与新文档Git绑定通过。
+两处已封存CI展开副本449文件／13,052,356逻辑字节已按精确Git原件回收，
+唯一target目录身份与三正常包文件摘要保持；CI只签旧工程，不代签本批MCP源码或原生。
+维护从[本批封存](testing/records/2026-11-17-monitor-read-cancellation-evidence/README.md)
+及交付回执接续，已回收work副本不再作为入口。
+本轮官方直接依赖复查37包／113声明全部通过，前次registry失败保留；
+Rust／Cargo仍1.100.0、不设toolchain pin或rust-version。
+固定SexyZ发送空文件失败已由上游严格小于条件定位，不修改本方合规ZRPOS0；
+只关闭该原因UNKNOWN，兼容OPEN、原8／10及另一实现缺OO保持。
+
+MCP 客户端模板与未知记录增量的实现与限定工程验证完成，基线`f4562ad`，见
+[ADR0160](adr/0160-mcp-client-templates-and-unknown-history.md)和
+[本批记录](testing/records/2026-11-17-mcp-client-history.md)。
+原生入口分别复制Codex／Claude模板与当前敏感启动能力；批量清理不再删除未知结果，
+独立核对只解除准确提案的关闭限制，保留Unknown／原内容／quarantine。
+修订后MCP37项、renderer13项通过，真实编译renderer的独立Python解析41TOML／40JSON
+及1插值路径拒绝通过；原编译和首提案布局失败保留。
+777非docs输入冻结前后相等。新非作者Cicero限定源码/功能批准、P0–P3全0，
+独立预编译62项通过且已关闭；32项饱和和确认后quarantine仅源码复核。
+最终完整门禁`0/reaped/815.372858s`：Rust3455/0/68 ignored、15rustdoc、
+Python主526 run/3 skipped，fmt/严格Clippy/依赖政策/三个controller通过。
+96普通套件逐名库存及二进制摘要相等；首轮库存工装不识别两条内嵌Python前缀，
+已修解析而未重跑产品测试，原失败保留。
+工程`f910e0013832643f09b112b08443675a956d5551`已普通提交/推送，
+local/tracking/remote一致、读回干净；777新输入/769旧CI输入和574成员Git绑定通过。
+两处本批原件副本按字节回收，260文件/3,457,053逻辑字节，target与旧包不变。
+首轮锁屏操作/截图0保留；随后桌面可用，新建f910正常arm64/minos15.0包，
+实际单窗空库取得11组JPEG/AX，三推荐主题各中文/英文MCP空授权面板可见，
+复制/临时配置/授权/清理始终disabled，没有原生复制或未知动作业务。
+原进程`0/reaped/340.564409s`；Boole实际查看全部11图，限定ship、
+P0–P3全0，独立347原件检查/13报告读回通过并关闭，完整原生矩阵仍开放。
+交付及原图见[90成员原件](testing/records/2026-11-17-mcp-client-history-evidence/delivery/README.md)。
+当前正常新包`work/mcp-client-native-20261117/package-r1/KeelShell.app`，
+app SHA`70045d6ff4f278a8a9df8bea075dcaa6bb65b3304895924101af588c90c2f110`，
+没有安装；首轮旧包仍单独保留，不再当作本批入口。
+新Quality44026933453及Windows API44026933510／SSH44026933475均已completed/success；
+Windows／macOS／Ubuntu普通Rust3442／3455／3448通过、0失败，各15rustdoc；
+Python主526 run、skip53／3／3，macOS／Ubuntu OpenSSH各18及forwarding各6通过。
+7原始ZIP／172成员、4个artifact digest及131原件已封存；
+新非作者Anscombe离线2301检查通过、限定批准、P0–P3全0且已关闭，
+见[精确CI终态](testing/records/2026-11-17-mcp-client-history-evidence/ci-completion/README.md)。
+seal HOLD、master cleanup125、非master自然255／1及native_gui=UNRUN保持，
+不代签当前取消增量、原生矩阵或发行。
+
+本地转发的原 SSH 生命周期增量已完成实现／本机验证，基线 `660645f`，见
+[ADR0159](adr/0159-local-forward-transport-lifetime.md)和
+[本批记录](testing/records/2026-11-17-tunnel-transport-lifetime.md)。
+已补齐 Closing／Closed 准入、bind 前后核对、原连接 watch 与 50ms 本地状态兜底；
+监听任务自行释放端口并回收所属流，不依赖面板轮询，不迁移到新连接。
+库级16项及真实Darwin OpenSSH三方向6项通过；工装33项通过。
+首位非作者发现两用例未证明既有sibling流存活，已修为停止前后同一流交换；
+原P2和原件保留，新非作者Curie对r2限定批准、P0–P3全0，
+独立45Python及父级预编译16项通过、旧P2关闭并已实际关闭；
+冻结后的完整门禁r2通过：普通Rust3435/0/68 ignored、14rustdoc，
+Python主526 run／3 skipped；fmt、严格Clippy、依赖政策及三个controller gate通过。
+95普通套件逐名库存和二进制前后摘要相等，769输入前后不变；
+首轮测试helper Clippy失败原件保留。工程
+`cdf1e171f2f9b179f09db230f4739696d02fe80d`已普通提交／推送，
+local／tracking／remote三方一致；769输入和478归档成员精确Git绑定通过。
+271成员[本批原件](testing/records/2026-11-17-tunnel-transport-lifetime-evidence/README.md)
+及207成员旧CI原件均已持久化；5位自有agent已关闭。
+按完整文件集核对后回收6目录／478文件／11,059,237逻辑字节，
+另2份reviewer二进制副本核对原target后已回收，target及正常旧包前后相同。
+旧work目录已不存在，从[交付记录](testing/records/2026-11-17-tunnel-transport-lifetime-evidence/delivery/README.md)接续。
+新Windows API44020265273及SSH44020265248、Quality44020265369均已completed/success；
+Windows／Ubuntu／macOS普通Rust3422／3428／3435通过、0失败，各14rustdoc。
+Python主526 run、skip53／3／3；7个原始ZIP、172成员、4个artifact digest相等，
+77项父级离线检查通过、0差异；新非作者Heisenberg独立13,543项通过、限定批准并关闭。
+P0/P1/P2为0、历史checksum P3一项已由外层完整manifest与说明纠正关闭，
+未关闭P0–P3全0，原工装失败和9成员复核原件保留。isolated-SSH skipped、
+native_gui=UNRUN和历史HOLD／cleanup非全exit0保留，不扩大为原生或发行。
+769工程输入r2 aggregate
+`83e2e1b00ba4d373a407030c79538f8a5039347931236344315ad8b70844a5b7`；
+唯一target连续归属本checkout，不clean、不并行Cargo。
+uuid锁已从1.29.2更新1.29.3，声明仍1.29；新完整官方快照37包／113声明全部通过，
+取代前批的最新性UNKNOWN，不改写其registry失败。该生命周期批当时桌面锁定，
+GUI操作／截图0；后续新MCP包的解锁原生观察见本页顶部，不改写当时事实。
+
+独立Zmodem peer交叉联调当前候选已完成实现与源码复核，基线`ac7ec43`，见
+[ADR0158](adr/0158-independent-zmodem-peer-matrix.md)与
+[进行中记录](testing/records/2026-11-17-independent-zmodem-peers.md)。
+当前冻结r7，765输入aggregate
+`7ae00377c1eb95929710c7d8170d444ea293f8c27a3c8690cb83aa79bde3ede6`。
+core七字段兼容106项通过；Rust夹具18库存／8默认通过，Python30通过。
+Fermat限定批准r7原三文件，41项独立及当前控制全通过、P0–P3全0，
+历史三P2已关闭并保留原件，已实际关闭。core由Peirce另限定批准并预编译复跑106项；
+原件4,138项及r7补充1,714项离线复核限定批准，已实际关闭。
+最终完整门禁`0/reaped/796.379603s`：普通Rust3419/0/62 ignored、14 rustdoc，
+Python主523 run/3 skipped；94普通套件逐名库存相等、765输入前后不变。
+持久原件见[623成员封存](testing/records/2026-11-17-independent-zmodem-peers-evidence/README.md)。
+最终真实r7：lrzsz9／10、SexyZ8／10；batch三文件分别审核／保存、取消、
+CRC16／CRC32首个完整ZDATA及同shell继续输入有通过，空文件／缺OO失败保持OPEN。
+更早lrzszr6一次10／10不证明可重复稳定；旧全流marker不证明CRC帧格式，已改为
+审核后有界首帧完整CRC向量匹配。完整产品、FILE-05、三平台原生和发行不关闭。
+本轮官方依赖复查42／113声明通过、71项registry相关失败，后次有界复查超时，
+完整最新仍UNKNOWN。唯一target连续归属本checkout，不clean；没有新增用户chat／worktree。
+工程`de9768c183c22f1051baabd529600667697247a1`已普通提交／推送，三方SHA一致、
+读回干净；765输入／623成员精确Git绑定通过。按原件核对回收六目录、
+3,087文件／232,321,717逻辑字节，target及正常包摘要保持。
+所有五位作者／reviewer已关闭，旧work副本不能继续使用；
+后续从[交付原件](testing/records/2026-11-17-independent-zmodem-peers-evidence/delivery/README.md)接续。
+同源码Windows OpenSSH44013808220及API44013808184已success，
+Quality44013808155现已三平台completed/success；Windows／macOS／Ubuntu普通Rust
+3406／3419／3412通过、0失败，各14rustdoc，Python523 run、skip50／3／3；
+macOS／Linux真实OpenSSH各18通过。原始ZIP／artifact已取得，
+新非作者Feynman离线5,091＋16检查通过、限定批准、P0–P3全0并已关闭。
+207成员终态封存见[精确CI](testing/records/2026-11-17-independent-zmodem-peers-evidence/ci-completion/README.md)，
+765旧工程Git输入相符；不扩大到当前隧道增量、原生或发行。
+
+Windows真实OpenSSH修复工程`660e90d6f7c7111853db7b73f4ca2344f633700d`
+已普通提交／推送，local／tracking／remote三方一致且读回干净。
+765工程输入与50成员修复原件的精确Git绑定`0/reaped/2.714595s`。
+仅4个Python文件修复有界settle及argv0双空格兼容，765输入aggregate
+`fb78496b8d0b22bd6fc38da46df994d16c144d1f040f83ff468a98c49ff633af`。
+专项96 run／0失败／1 native跳过，Windows相关整合279 run／0失败／3跳过；
+新非作者Copernicus限定批准、P0–P3全0，独立49项通过且已实际关闭。
+修复后最终完整门禁r2已`0/reaped/731.529731s`：Rust3407/0/60 ignored、
+14 rustdoc、Python501 run／3 skipped；765输入前后无漂移。
+真实Windows OpenSSH `43997403565`和同源码独立复跑`43998970900`
+均completed/success，直接API`43997403484`也success；
+Quality`43997403533`三平台已completed/success：Windows／macOS／Ubuntu普通Rust
+3394／3407／3400通过、0失败，ignored58／60／61；各14 rustdoc，
+Python主501 run、skipped38／3／3。macOS／Linux实际OpenSSH interop各18项通过。
+新非作者Darwin复核两次SSH与API原件，4018离线检查通过、P0–P3全0，
+限定批准且已实际关闭；此复核不覆盖Quality。
+首个SSH成功原件已核对21原对象、20非master自然终态、4个PowerShell自然exit0，
+完整census、仅master存活的seal及最终Job空／handle0／临时私钥目录删除。
+从[本批记录](testing/records/2026-11-17-windows-openssh-monitor.md)及
+[修复证据](testing/records/2026-11-17-windows-openssh-monitor-evidence/repair/README.md)接续。
+原始ZIP、digest、三平台逐名计数及关闭的reviewer见
+[精确CI终态](testing/records/2026-11-17-windows-openssh-monitor-evidence/ci-completion/README.md)；
+510成员封存与765工程输入离线绑定通过，不重放产品测试。
+原`43990824640`整体FAIL保持，首次坏census的精确子条件UNKNOWN；
+不从事后21等于21或新成功推定旧失败已查明。
+首版Quality`43990824137`已三平台success；新非作者Faraday复核原件、限定批准，
+已实际关闭。首轮168成员及修复50成员archive均保持原字节。
+
+桌面当前已可用。同一正常5d2df2f包的单窗／空连接库已取得10组原生AX／JPEG，
+三推荐主题英文工具栏设置及语言入口完整可见，新非作者Hume限定ship、已关闭，
+见[原生子集](testing/records/2026-11-17-native-toolbar-evidence/README.md)。
+原隔离进程正常exit0/reaped；退出后AX读取额外启动的同包进程按身份清理，
+其树排除。紧凑尺寸未证实改变，旧P2余集、IME／辅助技术和完整矩阵继续OPEN。
+已再回收修复review／stage及原生runtime共3目录、68文件／3,223,084字节；
+正常包6文件和唯一target目录身份保持。其他新原件待Git绑定后回收。
+
+Windows 远端只读监控已整合：独立平台身份、固定 PowerShell 5.1 JSON、严格解析、
+按项缓存、CPU gauge／未知指标、工作集、端口、三主题双语与带年龄的 AI 缓存。
+基线 `4209e272260aff6374e6216423ce8e0157bea2f4`；工程
+`5d2df2fc5ac8566fe11182b7f4337076296dfa54` 已普通提交／推送，
+本地／tracking／远端三方一致、读回干净。540 成员／758 输入的精确 Git 绑定通过，
+`0/reaped/2.856026s`，不是仅以 HEAD 或编译缓存代签。
+设计见 [ADR0156](adr/0156-windows-read-only-monitor.md)，使用见
+[Windows 监控](product/WINDOWS_MONITORING.md)，实际结果见
+[本批记录](testing/records/2026-11-17-windows-read-only-monitor.md)。
+
+两处独立发现已修正：SSH channel-open 后发送前再次核对 generation；
+Windows 资源对照独立枚举接口／固定卷并拒绝稳定资源漏报，变化不确定则 HOLD。
+源审 r3 限定 APPROVE、P0–P3 全 0；功能／工装非作者最终也限定 APPROVE、P0–P3 全 0。
+真实 Darwin SSH 15 项、Linux 恢复 2 项已通过并清理自有运行资源。
+首次完整门禁 r1/r2 在新版 Clippy 的测试 helper 告警停止，原失败保留；
+三处 helper 等价改用 as_chunks 后，最终 r3 冻结 758 输入，aggregate
+`6759f672ae1efb83f6a400145109ee9bdc75ed192e2b7647813a252a1eded210`，
+最终完整门禁 `0/reaped/813.820404s`：普通 Rust 3407/0/59 ignored、14 rustdoc，
+app1398/0/2、session404/0/4、Windows routing9/0/1；Python405 run/2 skipped，
+包装与内嵌 helper 单列。93 普通套件及 rustdoc 声明／逐名／摘要相等，
+app1400、session408、routing10 的精确二进制独立库存也逐名相等，758 输入前后不变。
+正常 release build 和 arm64／minos15.0 包结构已通过；当时未启动／安装，
+后续限定原生运行见本页顶部的新记录，仍未安装。
+
+精确 Windows workflow `43972365007` 已 completed/success：
+Server2025 AMD64／PowerShell5.1.26100.33648 的生产命令、独立 Win32 对照及认证路由 replay
+步骤通过。原 artifact 14279316541 的 46,825 字节 ZIP 与 GitHub digest 相等；
+34 原件复核五个 cmd→PowerShell 的原对象自然终态／exit0、fixture 终态、
+4 自有双栈端点／2 排除连接、3 稳定接口和2固定卷，全部命令与当前源码逐字节相等。
+Quality `43972364934` 三平台已全部 completed/success：
+Windows／macOS／Ubuntu 普通 Rust 分别3394／3407／3400 passed，failed均0，
+ignored为57／59／60；各14 rustdoc，Python主405 run，skipped分别37／2／2。
+91成员精确CI封存与758 Git输入绑定通过，`0/reaped/2.423535s`；
+逐项结果和边界见[精确CI终态](testing/records/2026-11-17-windows-read-only-monitor-evidence/ci-completion/README.md)。
+Windows lab实际111 run＝108通过＋3跳过。新增非作者Hypatia仅复核API原件／replay，
+102项离线复算通过，限定APPROVE、P0–P3全0；独立Windows执行／测试重跑均0，已实际关闭。
+真实 Windows OpenSSH、原生桌面和发行继续单独验收；isolated-ssh 此次 skipped，
+仅手动前置检查，明确 HOLD。该API批结束时原生检查为Mac锁屏且自动解锁失败，
+GUI操作／截图0；后续同包10组原生子集见本页顶部，不改写当时失败。
+API／replay和包结构不扩大成原生验收。
+
+## 精确已交付基线
+
+监控栈修复工程 `bbd4eaccfa8bba2feb487ff43e0423567428bc82` 已推送；
+Quality `43955379234` 三平台 completed/success，37 成员终态封存与 731 Git 输入绑定通过。
+Windows／macOS／Ubuntu 普通 Rust 分别为 3312／3325／3318 passed，failed 均 0，
+ignored 为 56／58／59；app 为 1364／1375／1376 passed、各 2 ignored；各 14 rustdoc。
+Python 主 discovery 各 293 run，skipped 为 34／2／2；包装与 helper 独立计数。
+[精确 CI](testing/records/2026-11-17-monitor-render-stack-evidence/ci-completion/README.md)
+只签该工程；原 UDP `43945988599` 栈溢出失败及更早各批边界保持。
+已完成编辑器、UDP、隧道、文件发布等阶段从[本日历史](HANDOFF_HISTORY_2026-11-17.md)
+和各自测试记录读取，不重放未变宿主测试或旧 CI。
+
+## 不变合同与交付方式
+
+- 真实原生 GPUI Kit，只管理远端 SSH；app／core／session／ai 分层，阻塞 I/O 离开 UI 线程。
+- Frost「霜白」、Graphite「曜石」、Lavender「雾紫」和 System／Light／Dark 全保留；
+  新主题扩展 registry、Palette、形状和 chrome token，业务代码不按主题 ID 分支。
+  设计遵循[原生合同](design/HALLMARK_NATIVE.md)。
+- AI 上下文发送与命令／文件动作分别显式审核，不能自主执行；host key 变化 fail closed。
+  凭据默认短暂驻留，显式保存只用 OS store 或认证加密 vault，不写明文或主密码。
+- 保留 UNKNOWN、quarantine、pending mutation 与 close hold，不自动重放未知写入。
+- 直接 registry 依赖只用 x.y，Cargo.lock 保留 patch；workspace 集中声明最低 Rust
+  `1.100`，不 pin 精确 toolchain。本机已观察 Rust/Cargo1.100.1；zip锁9.6.1、
+  声明9.6，uuid锁1.29.3、声明1.29。
+  2026-11-17本批最新完整官方metadata快照37包／113声明全部通过；
+  前批部分失败保留，不扩大到间接依赖、Actions或未来版本。
+- 用户已授权及时普通提交／推送和 tag Releases、本地 Podman 联调；不含覆盖安装或遥测。
+  当前整合分支为 `feature/window-lifecycle-close-reconnect-20261202`；不强推，读回三方 SHA。
+  `origin/main` 独立状态文档不直接覆盖。
+- 按批次并行实现、专项、新非作者复核，关闭发现后冻结，一次最终完整门禁；
+  源码、CI、真实联调、原生、发行分开。及时关闭自有 agent、核对原件后回收自有副本。
+
+## 当前资源与下一步
+
+1. Windows 本批已推送，本机完整门禁、两位非作者源码／功能复核、精确库存和Git绑定通过；
+   API workflow与Quality43972364934三平台成功、原job／API原件封存通过，
+   新非作者API回执复算批准且已关闭。维护从精确记录接续，不重复未变工程全门禁。
+   本批真实OpenSSH修复已推送，两次精确SSH及API工作流成功；
+   Quality43997403533三平台、两次真实SSH及新API已成功，原件复核批准并封存；
+   首轮FAIL和首次坏census子条件UNKNOWN保持，不重复未变工程门禁。
+2. 按[路线](ROADMAP.md)继续更多 Windows SSH 错误／取消矩阵、独立 Zmodem peer、外部 AI／MCP、
+   隧道与同步、原生矩阵及六目标发行；完整产品目标不标 complete。
+3. 英文工具栏已有单窗空连接库三推荐主题的限定原生批准；
+   继续旧P2连接上下文余集、真实紧凑尺寸、双语／焦点／IME／辅助技术。
+
+唯一 Cargo target：`work/recovery-batch-integration-20261115/target`，
+`CARGO_BUILD_JOBS=2`、`MACOSX_DEPLOYMENT_TARGET=15.0`。
+归属为当前 checkout，连续使用不 clean；切换源码归属先依
+[共享 target 合同](testing/SHARED_TARGET.md)失效本项目产物并核对编译库存。
+当前本批正常包为 `work/mcp-scrollbar-native-20261117/package-r1/KeelShell.app`，
+绑定上述r1冻结777输入，app SHA
+`cb963bbce61dd5af79770064a98c61ba524bc8fcaeed8e32a82e6392041c456b`，
+真实SSH／SFTP文件审核与读回、命令拒绝后已正常退出，未安装。
+主封存内`scrollbar-native/normal-build-final-test-differences.json`记录最终r2三测试差异；
+展开副本只保留包，原图和回执从Git archive读取，不将原未提交manifest改写成新commit。
+前批包 `work/mcp-client-native-20261117/package-r1/KeelShell.app`，
+精确f910e001，11组空授权原图限定保留，未安装。
+前批包 `work/windows-monitor-delivery-20261117/package-r2/KeelShell.app` 仅保留为旧验证原件，
+manifest 绑定精确工程5d2df2f，五个应用文件与提交前包逐字节相等，
+arm64／minos15.0 结构检查通过，本次已在独立目录运行并正常退出，未安装。
+本批CI／API原件从上述[精确CI封存](testing/records/2026-11-17-windows-read-only-monitor-evidence/ci-completion/README.md)读取，
+推送、正常包、回收与非作者API报告从[交付封存](testing/records/2026-11-17-windows-read-only-monitor-evidence/delivery/README.md)读取。
+`work/windows-monitor-finalize-20261117/`保留文档推送读回与最终自有副本清理回执。
+CI／reviewer和交付父目录中的工作副本仅供Git绑定后回收，不作为维护入口；
+该交付目录仅需保留上述当前正常包，唯一target继续保留。
+六份专用副本已按原 SHA 回收，886,506,992 字节；再以精确 Git 原件核对回收
+1,968 文件／106,004,384 字节及7自有目录，包括原集成／review／oracle／stage 和旧 CI 副本，
+这些旧路径不可继续使用；9个辅助原件已纳入69成员交付封存。
+本轮所有作者／reviewer 均已实际关闭，正常包六文件摘要及 target 目录身份前后不变。
+target 和其他任务资源保留。
+旧包与旧路径只描述历史，不把已回收路径当当前入口。
+本批MCP源码/原图的展开维护入口已转至Git归档；最终docs-only推送及其核对/回收
+由`work/mcp-client-finalize-20261117/`保留小型实际回执，正常f910包和唯一target保留。
+
+本次真实Windows SSH／工具栏文档`c088062baacc0c44ccfbc98de2a817fbc2a62869`
+已普通推送并三方SHA读回一致、工作区干净。
+[本次交付封存](testing/records/2026-11-17-windows-openssh-monitor-evidence/delivery/README.md)
+保存65成员／146,313字节，包含最后42个辅助原件、工装失败及推送／清理回执；
+离线复核`0/reaped/0.192644s`。先以精确Git原件回收5目录、
+827文件／17,535,741字节；剩余展开副本的唯一维护入口现均在Git archive，
+再按精确字节核对回收，不从旧work路径续接。
+`work/windows-ssh-finalize-20261117/`保留最终文档推送与余下清理回执，
+正常包和唯一target继续保留，8位本批自有agent均已实际关闭。

@@ -11,7 +11,8 @@ use crate::i18n::{Message, set_language};
 use gpui_kit::{
     AnyWindowHandle, AppContext, Bounds, Context, Entity, Focusable, InteractiveElement,
     IntoElement, ParentElement, Pixels, Render, Styled, Subscription, TestAppContext,
-    TestSupportExt, Window, WindowBounds, WindowOptions, div, point, px, size, test::TestWindowExt,
+    TestSupportExt, Window, WindowBounds, WindowOptions, div, point, px, size,
+    test::{TestQueryExt, TestWindowExt},
 };
 use keelshell_core::{Language, Snippet};
 use uuid::Uuid;
@@ -140,6 +141,7 @@ fn reviewed_ai_source_validation_is_bounded_and_monotonic() {
         session_id: "session-A".into(),
         review_id: Uuid::new_v4(),
         reviewed_at: now,
+        response_revision: 1,
     };
     assert_eq!(valid.content_issue(now), None);
 
@@ -178,11 +180,20 @@ fn reviewed_ai_source_validation_is_bounded_and_monotonic() {
         Some(ReviewedCommandSourceIssue::MissingReviewId)
     );
 
-    source = valid;
+    source = valid.clone();
     source.reviewed_at = now - AI_REVIEW_LIFETIME - Duration::from_millis(1);
     assert_eq!(
         source.content_issue(now),
         Some(ReviewedCommandSourceIssue::Expired)
+    );
+
+    source = ReviewedCommandSource {
+        reviewed_at: now + Duration::from_millis(1),
+        ..valid
+    };
+    assert_eq!(
+        source.content_issue(now),
+        Some(ReviewedCommandSourceIssue::FutureTimestamp)
     );
 }
 
@@ -285,6 +296,36 @@ fn locale_change_preserves_identity_command_whitespace_and_current_focus(cx: &mu
         fixture.events.borrow().saved.is_empty(),
         "command Enter must not save or run a snippet"
     );
+}
+
+#[gpui_kit::test]
+fn metadata_inputs_expose_bilingual_accessible_names(cx: &mut TestAppContext) {
+    let fixture = mount(cx, Some(sample()));
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        for label in ["片段名称", "片段说明", "片段标签"] {
+            assert_eq!(
+                window.find_by_label(label).label(),
+                Some(label),
+                "Chinese accessible label for {label}"
+            );
+        }
+
+        set_language(Language::En, cx);
+        fixture
+            .editor
+            .update(cx, |editor, cx| editor.refresh_locale(window, cx));
+        window.render_frame(cx);
+        for label in ["Snippet name", "Snippet description", "Snippet tags"] {
+            assert_eq!(
+                window.find_by_label(label).label(),
+                Some(label),
+                "English accessible label for {label}"
+            );
+        }
+    })
+    .checked("metadata input accessible names");
+    cx.run_until_parked();
 }
 
 #[gpui_kit::test]

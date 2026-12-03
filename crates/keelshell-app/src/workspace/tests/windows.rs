@@ -320,6 +320,16 @@ fn window_close_cancel_preserves_drafts_and_terminal_input(cx: &mut TestAppConte
     let ticket = review(&first, CloseIntent::Window, cx);
     cx.update_window(first.window, |_, window, cx| {
         window.render_frame(cx);
+        assert!(window.find("window-close-review").visible());
+        assert!(window.find("window-close-warning-card").visible());
+        assert_eq!(
+            window.find("window-close-scope-card").label(),
+            Some("关闭工作区窗口")
+        );
+        assert_eq!(
+            window.find(("window-close-window-card", 1_usize)).label(),
+            Some("窗口 1，fixture-0@example.invalid:22，0 SSH 会话，0 文件草稿")
+        );
         assert!(window.try_find("workspace").is_none());
         window.click("window-close-cancel", cx);
         first.workspace.update(cx, |view, cx| {
@@ -388,6 +398,12 @@ fn unknown_quit_cleanup_releases_global_quit_lock_without_retry(cx: &mut TestApp
             assert!(view.cleanup_unknown.is_some());
             assert!(view.close_review.is_none() && view.closing.is_none());
         });
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("window-close-scope-card").label(),
+            Some("安装更新并退出")
+        );
+        assert!(window.find("window-close-unknown-card").visible());
     })
     .checked("release the global quit lock after unknown install cleanup");
 }

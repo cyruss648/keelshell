@@ -13,6 +13,9 @@ use gpui_kit::{Context, Window};
 use keelshell_session::{ConnectionState, SshSession};
 use std::{cell::RefCell, rc::Rc, sync::atomic::Ordering};
 
+#[path = "workspace_reload_tests.rs"]
+mod reload_regressions;
+
 struct TunnelTab {
     panel: Entity<TunnelsPanel>,
     _output: mpsc::SyncSender<keelshell_session::SessionEvent>,
@@ -396,6 +399,10 @@ async fn closing_tab_guards_deletion_until_remote_cleanup_ack_and_releases_owner
         cleanup.requested.load(Ordering::Acquire)
     })
     .await;
+    cx.wait_for(fixture.window, Duration::from_secs(5), |_, cx| {
+        !fixture.workspace.read(cx).saving
+    })
+    .await;
     let before = std::fs::read(fixture.store.path()).expect("pre-delete bytes");
     cx.update_window(fixture.window, |_, window, cx| {
         assert!(
@@ -669,6 +676,12 @@ async fn authoritative_removal_of_rule_metadata_keeps_live_rows_stoppable(cx: &m
             !fixture.ssh.session.is_closed(),
             "shared SSH session is retained"
         );
+        window.scroll(
+            "tunnel-management-scroll",
+            gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-500.))),
+            cx,
+        );
+        window.render_frame(cx);
         click(window, ("stop-tunnel", 1_usize), cx);
         click(window, "confirm-tunnel-rule-stop", cx);
     })

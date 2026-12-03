@@ -1,7 +1,8 @@
-//! UTF-8 envelopes through real GPUI actions and owned loopback SFTP.
+//! Unicode envelopes through real GPUI actions and owned loopback SFTP.
 use super::*;
 use keelshell_core::{
-    MAX_TEXT_EDIT_BYTES, MAX_TEXT_EDIT_LINES, Settings, TextLineEnding, Theme, ThemeId,
+    MAX_TEXT_EDIT_BYTES, MAX_TEXT_EDIT_LINES, Settings, TextEncoding, TextLineEnding, Theme,
+    ThemeId,
 };
 use keelshell_session::sftp::RegularFileSnapshot;
 
@@ -83,6 +84,93 @@ fn assert_backup_versions(h: &Harness, path: &str, expected: &[Vec<u8>]) {
     });
 }
 
+fn utf16_with_bom(body: &str, little_endian: bool) -> Vec<u8> {
+    let mut bytes = if little_endian {
+        vec![0xff, 0xfe]
+    } else {
+        vec![0xfe, 0xff]
+    };
+    for unit in body.encode_utf16() {
+        let encoded = if little_endian {
+            unit.to_le_bytes()
+        } else {
+            unit.to_be_bytes()
+        };
+        bytes.extend_from_slice(&encoded);
+    }
+    bytes
+}
+
+async fn assert_utf16_review_final_characters(little_endian: bool, cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    h.idle(cx).await;
+    let original = utf16_with_bom("base", little_endian);
+    for (index, (body, final_body, final_lf, final_cr)) in [
+        ("changed\n", "changed\n", true, false),
+        ("changed\r", "changed\r", false, true),
+        // A baseline without line breaks uses LF for inserted line endings.
+        ("changed\r\n", "changed\n", true, false),
+        ("changed", "changed", false, false),
+        ("", "", false, false),
+        // These code points end in LF/CR bytes in one UTF-16 byte order.
+        ("changed\u{0a00}", "changed\u{0a00}", false, false),
+        ("changed\u{0d00}", "changed\u{0d00}", false, false),
+        ("changed\u{100a}", "changed\u{100a}", false, false),
+        ("changed\u{100d}", "changed\u{100d}", false, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let path = format!("/final-characters-{little_endian}-{index}.txt");
+        open(&h, &path, &original, body, cx).await;
+        h.click(cx, "save-remote-file");
+        assert_eq!(
+            reviewed_bytes(&h, cx),
+            (original.clone(), utf16_with_bom(final_body, little_endian))
+        );
+        h.panel.read_with(cx, |panel, _| {
+            let (zh, en) = panel
+                .pending
+                .as_ref()
+                .checked_option("complete Unicode save review")
+                .0
+                .translations();
+            for (review, lf, cr) in [
+                (
+                    zh,
+                    format!("末尾 LF：{}", if final_lf { "有" } else { "无" }),
+                    format!("末尾 CR：{}", if final_cr { "有" } else { "无" }),
+                ),
+                (
+                    en,
+                    format!("final LF: {}", if final_lf { "yes" } else { "no" }),
+                    format!("final CR: {}", if final_cr { "yes" } else { "no" }),
+                ),
+            ] {
+                assert!(review.contains(&lf), "case {index}: {review}");
+                assert!(review.contains(&cr), "case {index}: {review}");
+            }
+        });
+        h.click(cx, "cancel-file-operation");
+        assert_eq!(h.read(&path), original);
+        assert_eq!(h.server.filesystem.atomic_writes_started(), 0);
+    }
+}
+
+#[gpui_kit::test]
+async fn editor_format_utf16_le_review_uses_final_characters_not_encoded_bytes(
+    cx: &mut TestAppContext,
+) {
+    assert_utf16_review_final_characters(true, cx).await;
+}
+
+#[gpui_kit::test]
+async fn editor_format_utf16_be_review_uses_final_characters_not_encoded_bytes(
+    cx: &mut TestAppContext,
+) {
+    assert_utf16_review_final_characters(false, cx).await;
+}
+
 #[gpui_kit::test]
 async fn independent_editor_format_r1_late_save_rebases_new_bom_once(cx: &mut TestAppContext) {
     let h = Harness::new(cx);
@@ -140,6 +228,38 @@ async fn independent_editor_format_r1_late_save_rebases_new_bom_once(cx: &mut Te
         });
         assert_backup_versions(&h, &path, &[raw.to_vec(), reviewed.as_bytes().to_vec()]);
     }
+}
+
+#[gpui_kit::test]
+async fn editor_format_successful_save_preserves_bomless_leading_feff(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    h.idle(cx).await;
+    let path = "/saved-leading-feff.txt";
+    let original = b"base\n";
+    let draft = "\u{feff}reviewed\n";
+
+    open(&h, path, original, draft, cx).await;
+    h.click(cx, "save-remote-file");
+    assert_eq!(
+        reviewed_bytes(&h, cx),
+        (original.to_vec(), draft.as_bytes().to_vec())
+    );
+    h.click(cx, "confirm-file-operation");
+    h.idle(cx).await;
+
+    assert_eq!(h.read(path), draft.as_bytes());
+    h.panel.read_with(cx, |panel, cx| {
+        assert_eq!(panel.editor.read(cx).value().as_str(), draft);
+        let format = panel.editor_format.checked_option("saved BOM-less format");
+        assert!(!format.has_bom());
+        assert_eq!(
+            panel
+                .prepare_editor_bytes(&panel.editor.read(cx).value())
+                .checked("preserve saved leading FEFF"),
+            draft.as_bytes()
+        );
+        assert!(!panel.has_unsaved_draft(cx));
+    });
 }
 
 #[gpui_kit::test]
@@ -413,6 +533,125 @@ async fn editor_format_open_separates_one_signature_without_false_dirty(cx: &mut
 }
 
 #[gpui_kit::test]
+async fn editor_format_utf16_le_and_be_round_trip_through_reviewed_sftp(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    h.idle(cx).await;
+    for (little_endian, encoding) in [
+        (true, TextEncoding::Utf16Le),
+        (false, TextEncoding::Utf16Be),
+    ] {
+        let path = if little_endian {
+            "/utf16-le.txt"
+        } else {
+            "/utf16-be.txt"
+        };
+        let original = utf16_with_bom("alpha\r\n旧", little_endian);
+        let expected = utf16_with_bom("alpha\r\n新\r\n😀", little_endian);
+        open_raw(&h, path, &original, cx).await;
+        h.panel.read_with(cx, |panel, cx| {
+            let format = panel.editor_format.checked_option("UTF-16 format");
+            assert_eq!(format.encoding(), encoding);
+            assert!(format.has_bom());
+            assert_eq!(panel.editor.read(cx).value().as_str(), "alpha\r\n旧");
+            assert!(!panel.has_unsaved_draft(cx));
+        });
+
+        edit(&h, "alpha\n新\n😀", cx);
+        h.click(cx, "save-remote-file");
+        assert_eq!(reviewed_bytes(&h, cx), (original.clone(), expected.clone()));
+        h.click(cx, "confirm-file-operation");
+        h.idle(cx).await;
+        assert_eq!(h.read(path), expected);
+        h.panel.read_with(cx, |panel, cx| {
+            assert_eq!(panel.editor.read(cx).value().as_str(), "alpha\r\n新\r\n😀");
+            assert!(!panel.has_unsaved_draft(cx));
+            assert_eq!(
+                panel
+                    .editor_format
+                    .checked_option("retained UTF-16 format")
+                    .encoding(),
+                encoding
+            );
+        });
+    }
+}
+
+#[gpui_kit::test]
+async fn editor_format_utf16_merge_uses_decoded_bodies_and_preserves_remote_encoding(
+    cx: &mut TestAppContext,
+) {
+    let h = Harness::new(cx);
+    h.idle(cx).await;
+    for (little_endian, encoding) in [
+        (true, TextEncoding::Utf16Le),
+        (false, TextEncoding::Utf16Be),
+    ] {
+        let path = if little_endian {
+            "/utf16-merge-le.txt"
+        } else {
+            "/utf16-merge-be.txt"
+        };
+        let original = utf16_with_bom("a\r\nb\r\n", little_endian);
+        let remote = utf16_with_bom("a\r\nB\r\n", little_endian);
+        let expected = utf16_with_bom("A\r\nB\r\n", little_endian);
+        open_raw(&h, path, &original, cx).await;
+        edit(&h, "A\nb\n", cx);
+        external(&h, path, &remote);
+        h.click(cx, "read-remote-merge");
+        h.idle(cx).await;
+        h.panel.read_with(cx, |panel, _| {
+            let review = panel
+                .merge_review
+                .as_ref()
+                .checked_option("UTF-16 merge review");
+            assert_eq!(review.plan.conflicts().len(), 0);
+        });
+        h.click(cx, "adopt-text-merge");
+        h.panel.read_with(cx, |panel, cx| {
+            assert_eq!(panel.editor.read(cx).value().as_str(), "A\r\nB\r\n");
+            assert_eq!(
+                panel
+                    .editor_format
+                    .checked_option("UTF-16 merge format")
+                    .encoding(),
+                encoding
+            );
+        });
+        h.click(cx, "save-remote-file");
+        assert_eq!(reviewed_bytes(&h, cx), (remote.clone(), expected.clone()));
+        h.click(cx, "confirm-file-operation");
+        h.idle(cx).await;
+        assert_eq!(h.read(path), expected);
+    }
+}
+
+#[gpui_kit::test]
+async fn editor_format_utf16_diff_preview_uses_decoded_bodies(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    h.idle(cx).await;
+    for (little_endian, suffix) in [(true, "le"), (false, "be")] {
+        let path = format!("/utf16-diff-{suffix}.txt");
+        let original = utf16_with_bom("a\r\n旧", little_endian);
+        open_raw(&h, &path, &original, cx).await;
+        edit(&h, "a\n新", cx);
+        cx.update(|cx| {
+            h.panel
+                .update(cx, |panel, cx| panel.toggle_diff_preview(cx));
+        });
+        h.panel.read_with(cx, |panel, cx| {
+            let preview = panel
+                .diff_preview
+                .as_ref()
+                .checked_option("UTF-16 diff preview");
+            assert!(preview.contains("逻辑行预览"));
+            assert!(preview.contains("新"));
+            assert!(preview.contains("旧"));
+            assert!(!panel.status.render(cx).contains("无法生成差异"));
+        });
+    }
+}
+
+#[gpui_kit::test]
 async fn editor_format_actual_enter_cancel_and_save_use_exact_bom_crlf_bytes(
     cx: &mut TestAppContext,
 ) {
@@ -567,7 +806,7 @@ async fn editor_format_final_bom_expansion_line_and_nul_limits_refuse_before_wri
             assert!(!panel.busy && panel.operation_id.is_none());
             assert!(panel.has_unsaved_draft(cx));
             let status = panel.status.render(cx);
-            assert!(status.contains("UTF-8"));
+            assert!(status.contains("格式") || status.contains("format"));
             assert!(
                 !status.contains("private"),
                 "errors do not echo document data"

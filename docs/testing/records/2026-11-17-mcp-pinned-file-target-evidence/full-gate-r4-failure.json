@@ -1,0 +1,15 @@
+{
+  "argv": [
+    "python3",
+    "-B",
+    "scripts/check.py"
+  ],
+  "cwd": "/Users/hdh/.codex/worktrees/editor-unicode-codec-20261114/keelshell",
+  "pid": 28911,
+  "started_at_utc": "2026-11-17T10:19:15.546195+00:00",
+  "completed_at_utc": "2026-11-17T10:27:28.349966+00:00",
+  "exit_code": 1,
+  "timed_out": false,
+  "reaped": true,
+  "duration_seconds": 486.031236
+}

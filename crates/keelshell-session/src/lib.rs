@@ -4,6 +4,8 @@
 //! sessions are remote SSH channels; this crate does not launch local shells.
 #![deny(missing_docs)]
 
+pub mod archive_tools;
+pub mod archive_validation;
 pub mod batch;
 pub mod completion;
 mod error;
@@ -11,9 +13,11 @@ mod events;
 pub mod forwarding;
 pub mod monitor;
 pub mod network_diagnostic;
+pub mod path_comparison;
 pub mod sftp;
 pub mod ssh;
 pub mod workflow;
+pub mod zmodem;
 
 pub use batch::{
     BatchError, BatchEvent, BatchHandle, BatchNotStartedReason, BatchOptions, BatchOutcome,
@@ -27,7 +31,8 @@ pub use events::SessionEvent;
 pub use ssh::{
     ConnectionEnd, ConnectionState, ExecOutput, KeyboardInteractiveChallenge,
     KeyboardInteractivePrompt, ProxyCredentials, ProxyError, ProxyKind, RetryPolicy, ShellEnd,
-    SshAuth, SshOptions, SshProxy, SshSession, SshShell, SshShellWriter,
+    SshAuth, SshConnectionInfo, SshOptions, SshProxy, SshProxyInfo, SshSession, SshShell,
+    SshShellWriter,
 };
 pub use workflow::{
     WorkflowBinding, WorkflowError, WorkflowEvent, WorkflowHandle, WorkflowOptions,

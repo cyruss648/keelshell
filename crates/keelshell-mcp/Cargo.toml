@@ -2,6 +2,7 @@
 name = "keelshell-mcp"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 publish.workspace = true
 description = "Scoped, review-only MCP server for external KeelShell agents"
 
@@ -14,7 +15,7 @@ tokio.workspace = true
 tokio-util = { workspace = true, features = ["codec"] }
 uuid.workspace = true
 sha2.workspace = true
-hmac = "0.13"
+hmac.workspace = true
 rand.workspace = true
 zeroize.workspace = true
 chacha20poly1305.workspace = true

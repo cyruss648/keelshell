@@ -1,5 +1,7 @@
 //! Remote browser layout and explicit file-operation controls.
+use super::browser_keyboard::BrowserSide;
 use super::*;
+use crate::i18n::LocalizedTooltipExt;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::scroll::ScrollableElement;
 
@@ -132,14 +134,14 @@ impl FilesPanel {
         // Both nested scrollers must keep their own axis; GPUI otherwise
         // remaps one wheel delta onto the rows and the columns simultaneously.
         let mut list = div()
-            .id("remote-files")
+            .id("remote-file-rows")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .track_scroll(self.browser_scroll_handle(BrowserSide::Remote))
             .restrict_scroll_to_axis()
             .flex()
-            .flex_col()
-            .test_support();
+            .flex_col();
         for (index, source_index) in
             browser::remote_indices(&self.entries, self.remote_show_hidden, self.remote_sort)
                 .into_iter()
@@ -149,6 +151,14 @@ impl FilesPanel {
             // selection captures the unchanged native entry/path instead.
             let entry = &self.entries[source_index];
             let selected = self.remote_selection.contains(&entry.path);
+            let cursor = self.remote_selection.cursor() == Some(&entry.path);
+            let background = if selected {
+                visual.selected
+            } else if index % 2 == 0 {
+                visual.surface
+            } else {
+                visual.canvas
+            };
             let item = entry.clone();
             let directory = self.directory.clone();
             let check_directory = self.directory.clone();
@@ -161,13 +171,13 @@ impl FilesPanel {
                     .flex_shrink_0()
                     .flex()
                     .items_center()
-                    .bg(rgb(if selected {
-                        visual.selected
-                    } else if index % 2 == 0 {
-                        visual.surface
-                    } else {
-                        visual.canvas
-                    }))
+                    .bg(rgb(background))
+                    .border_l_2()
+                    .border_color(rgb(if cursor { visual.accent } else { background }))
+                    .role(accesskit::Role::ListBoxOption)
+                    .aria_label(entry.name.clone())
+                    .aria_selected(selected)
+                    .when(cursor, |row| row.aria_active_descendant())
                     .cursor_pointer()
                     .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
                         view.select_remote_entry(
@@ -191,6 +201,7 @@ impl FilesPanel {
                             ))
                             .on_click(cx.listener(move |view, _, window, cx| {
                                 cx.stop_propagation();
+                                view.browser_focus(BrowserSide::Remote).focus(window, cx);
                                 view.select_remote_entry(
                                     &check_path,
                                     &check_directory,
@@ -271,6 +282,9 @@ impl FilesPanel {
                 "This directory is empty",
             )));
         }
+        let list = self
+            .browser_keyboard_scope(list, BrowserSide::Remote, cx)
+            .test_support();
         let drop_binding = self.batch_binding();
         let drop_available = self.drop_upload_available();
         let table = div()
@@ -363,67 +377,12 @@ impl FilesPanel {
     }
 }
 
-impl Render for FilesPanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.confirmation_expanded
-            && let Some((message, _)) = &self.pending
-        {
-            return self
-                .expanded_confirmation(format!("{} · {}", self.host, message.render(cx)), cx);
-        }
-        if self.pending.is_none()
-            && let Some(surface) = self.editor_surface
-        {
-            return self.editor_surface(surface, cx);
-        }
-        let hidden_actions = self.pending.is_some()
-            || self.queue_details_visible
-            || self.tool_section != Some(action_view::ToolSection::File);
-        let hidden_transfer = self.pending.is_some()
-            || self.queue_details_visible
-            || self.tool_section != Some(action_view::ToolSection::Transfer);
-        if [
-            (&self.name, hidden_actions),
-            (&self.mode, hidden_actions),
-            (&self.local, hidden_transfer),
-            (&self.editor_find, self.queue_details_visible),
-            (&self.editor_replace, self.queue_details_visible),
-        ]
-        .iter()
-        .any(|(input, hidden)| *hidden && input.read(cx).focus_handle(cx).is_focused(window))
-            || (self.queue_details_visible
-                && (self.editor.read(cx).focus_handle(cx).is_focused(window)
-                    || self.patch.read(cx).focus_handle(cx).is_focused(window)
-                    || self.merge_review.as_ref().is_some_and(|review| {
-                        review.manual.read(cx).focus_handle(cx).is_focused(window)
-                    })))
-        {
-            // Reviews and queue details can unmount retained inputs without a
-            // disclosure click. Never leave keyboard events in an unseen draft.
-            self.review_focus.focus(window, cx);
-        }
+impl FilesPanel {
+    // Complete the large editor and comparison subtrees before building queue
+    // cards. Debug element temporaries otherwise accumulate in Render's frame.
+    #[inline(never)]
+    fn inline_editor_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let visual = crate::design::palette(cx);
-        let navigation = self.local_browser_view(cx);
-        let table = self.remote_browser_view(cx);
-        let body = div()
-            .id("file-browsing-area")
-            .flex_1()
-            // Reserve the 28px header, a real 28px entry and scrollbar space.
-            // Toolbars and secondary cards must scroll instead of taking this.
-            .min_h(px(64.))
-            .flex()
-            .child(navigation)
-            .child(table);
-        let mut tools = div()
-            .id("file-tools-scroll")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.tools_scroll)
-            .vertical_scrollbar(&self.tools_scroll)
-            .flex()
-            .flex_col()
-            .test_support();
         let mut editor_card = None;
         if let Some((path, _)) = &self.editing {
             let mut editor_panel = div()
@@ -482,15 +441,20 @@ impl Render for FilesPanel {
                                     cx.listener(|view, _, _, cx| view.toggle_diff_preview(cx)),
                                 ),
                         )
+                        .child(self.editor_find_button(cx))
                         .child(self.text_actions(cx))
                         .child(
                             Button::new("save-remote-file")
-                                .disabled(self.suspended)
+                                .disabled(self.suspended || self.busy || self.pending.is_some())
                                 .icon(IconName::Save)
                                 .primary()
                                 .compact()
                                 .rounded(px(crate::design::components(cx).control_radius))
                                 .label(t(cx, "审核并保存", "Review save"))
+                                .localized_tooltip(
+                                    editor_keyboard::SAVE_TOOLTIP_ZH,
+                                    editor_keyboard::SAVE_TOOLTIP_EN,
+                                )
                                 .on_click(cx.listener(|view, _, _, cx| {
                                     view.request_save(cx);
                                 })),
@@ -506,66 +470,26 @@ impl Render for FilesPanel {
                     cx,
                 ));
             }
-            editor_card = Some(editor_panel.test_support());
-        }
-        if let Some(card) = self.patch_card(cx) {
-            tools = tools.child(card);
-        }
-        if let Some(card) = self.merge_card(cx) {
-            tools = tools.child(card);
-        }
-        let mut panel = div()
-            .track_focus(&self.review_focus)
-            .w_full()
-            .min_w_0()
-            .h_full()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .bg(rgb(visual.surface))
-            .text_color(rgb(visual.text))
-            .text_xs()
-            .child(self.folder_navigation(cx))
-            .when(self.suspended, |panel| {
-                panel.child(
-                    div()
-                        .px_3()
-                        .py_1()
-                        .flex_shrink_0()
-                        .bg(rgb(visual.canvas))
-                        .text_color(rgb(visual.muted))
-                        .child(t(
-                            cx,
-                            "上一会话快照 · 草稿可复制，远程操作已停用",
-                            "Previous session snapshot · Copy drafts; remote actions are disabled",
-                        )),
-                )
-            })
-            .child(self.queue_entry_bar(cx))
-            .when(
-                !self.queue_details_visible && self.merge_review.is_none(),
-                |panel| panel.child(body.test_support()),
+            editor_card = Some(
+                self.editor_keyboard_scope(editor_panel, cx)
+                    .test_support()
+                    .into_any_element(),
             );
-        if self.pending.is_none() {
-            tools = match self.tool_section {
-                Some(action_view::ToolSection::File) => tools.child(self.mutation_tools(cx)),
-                Some(action_view::ToolSection::Transfer) => tools.child(self.transfer_tools(cx)),
-                None => tools,
-            };
         }
-        if let Some(editor) = editor_card {
-            if self.pending.is_none() {
-                tools = tools.child(self.editor_entry_bar(cx));
-            }
-            tools = tools.child(editor);
-        }
+        editor_card
+    }
+
+    #[inline(never)]
+    fn comparison_cards(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let visual = crate::design::palette(cx);
+        let mut cards = Vec::new();
         if let Some(comparison) = &self.comparison {
             let can_apply = comparison
                 .sync_plan
                 .as_ref()
                 .is_some_and(|p| p.operation_count() > 0);
             let disabled = self.suspended || self.busy || self.pending.is_some();
-            tools = tools.child(
+            cards.push(
                 div()
                     .mx_2()
                     .flex_shrink_0()
@@ -696,9 +620,10 @@ impl Render for FilesPanel {
                                 view.comparison = None;
                                 cx.notify();
                             })),
-                    ),
+                    )
+                    .into_any_element(),
             );
-            tools = tools.child(directory_compare_card(comparison, cx));
+            cards.push(directory_compare_card(comparison, cx).into_any_element());
         }
         if !self.mirror_conflicts.is_empty() {
             let mut conflicts = div()
@@ -743,7 +668,7 @@ impl Render for FilesPanel {
                         .child(format!("{} · {reason}", conflict.path)),
                 );
             }
-            tools = tools.child(conflicts.test_support());
+            cards.push(conflicts.test_support().into_any_element());
         }
         if let Some(journal) = &self.sync_journal
             && let Ok(journal) = journal.lock()
@@ -794,12 +719,137 @@ impl Render for FilesPanel {
                     "Item results retained; SFTP cleanup unconfirmed",
                 ));
             }
-            tools = tools.child(rows.test_support());
+            cards.push(rows.test_support().into_any_element());
         }
+        cards
+    }
+
+    #[inline(never)]
+    fn file_tools_view(&self, cx: &mut Context<Self>) -> AnyElement {
+        let editor_card = self.inline_editor_card(cx);
+        let mut tools = div()
+            .id("file-tools-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.tools_scroll)
+            .vertical_scrollbar(&self.tools_scroll)
+            .flex()
+            .flex_col()
+            .test_support();
+        if let Some(card) = self.patch_card(cx) {
+            tools = tools.child(card);
+        }
+        if let Some(card) = self.merge_card(cx) {
+            tools = tools.child(card);
+        }
+        if self.pending.is_none() {
+            tools = match self.tool_section {
+                Some(action_view::ToolSection::File) => tools.child(self.mutation_tools(cx)),
+                Some(action_view::ToolSection::Transfer) => tools.child(self.transfer_tools(cx)),
+                None => tools,
+            };
+        }
+        if let Some(editor) = editor_card {
+            if self.pending.is_none() {
+                tools = tools.child(self.editor_entry_bar(cx));
+            }
+            tools = tools.child(editor);
+        }
+        tools = tools.children(self.comparison_cards(cx));
         if self.transfer.is_some() {
             tools = tools.child(self.transfer_card(cx));
         }
         tools = tools.child(self.parallel_queue_card(cx));
+        tools.into_any_element()
+    }
+}
+
+impl Render for FilesPanel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.confirmation_expanded
+            && let Some((message, _)) = &self.pending
+        {
+            return self
+                .expanded_confirmation(format!("{} · {}", self.host, message.render(cx)), cx);
+        }
+        if self.pending.is_none()
+            && let Some(surface) = self.editor_surface
+        {
+            return self.editor_surface(surface, cx);
+        }
+        let hidden_actions = self.pending.is_some()
+            || self.queue_details_visible
+            || self.tool_section != Some(action_view::ToolSection::File);
+        let hidden_transfer = self.pending.is_some()
+            || self.queue_details_visible
+            || self.tool_section != Some(action_view::ToolSection::Transfer);
+        if [
+            (&self.name, hidden_actions),
+            (&self.mode, hidden_actions),
+            (&self.local, hidden_transfer),
+            (&self.archive_name, hidden_transfer),
+            (&self.editor_find, self.queue_details_visible),
+            (&self.editor_replace, self.queue_details_visible),
+        ]
+        .iter()
+        .any(|(input, hidden)| *hidden && input.read(cx).focus_handle(cx).is_focused(window))
+            || (self.queue_details_visible
+                && (self.editor.read(cx).focus_handle(cx).is_focused(window)
+                    || self.patch.read(cx).focus_handle(cx).is_focused(window)
+                    || self.merge_review.as_ref().is_some_and(|review| {
+                        review.manual.read(cx).focus_handle(cx).is_focused(window)
+                    })))
+        {
+            // Reviews and queue details can unmount retained inputs without a
+            // disclosure click. Never leave keyboard events in an unseen draft.
+            self.review_focus.focus(window, cx);
+        }
+        let visual = crate::design::palette(cx);
+        let navigation = self.local_browser_view(cx);
+        let table = self.remote_browser_view(cx);
+        let body = div()
+            .id("file-browsing-area")
+            .flex_1()
+            // Reserve the 28px header, a real 28px entry and scrollbar space.
+            // Toolbars and secondary cards must scroll instead of taking this.
+            .min_h(px(64.))
+            .flex()
+            .child(navigation)
+            .child(table);
+        let tools = self.file_tools_view(cx);
+        let mut panel = div()
+            .track_focus(&self.review_focus)
+            .w_full()
+            .min_w_0()
+            .h_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .bg(rgb(visual.surface))
+            .text_color(rgb(visual.text))
+            .text_xs()
+            .child(self.folder_navigation(cx))
+            .when(self.suspended, |panel| {
+                panel.child(
+                    div()
+                        .px_3()
+                        .py_1()
+                        .flex_shrink_0()
+                        .bg(rgb(visual.canvas))
+                        .text_color(rgb(visual.muted))
+                        .child(t(
+                            cx,
+                            "上一会话快照 · 草稿可复制，远程操作已停用",
+                            "Previous session snapshot · Copy drafts; remote actions are disabled",
+                        )),
+                )
+            })
+            .child(self.queue_entry_bar(cx))
+            .when(
+                !self.queue_details_visible && self.merge_review.is_none(),
+                |panel| panel.child(body.test_support()),
+            );
         panel = if self.queue_details_visible {
             panel.child(self.queue_details_view(cx))
         } else {
@@ -841,23 +891,65 @@ impl Render for FilesPanel {
                     }))
                     .child(
                         div()
+                            .id("file-location-status")
                             .max_w(px(220.))
                             .min_w_0()
                             .text_ellipsis()
                             .text_color(rgb(visual.muted))
+                            .role(accesskit::Role::Label)
+                            .aria_label(format!(
+                                "{} {}",
+                                t(cx, "当前位置：", "Location:"),
+                                self.directory.as_deref().unwrap_or("—")
+                            ))
                             .child(format!(
                                 "{} {}",
                                 t(cx, "当前位置：", "Location:"),
                                 self.directory.as_deref().unwrap_or("—")
-                            )),
+                            ))
+                            .test_support(),
                     )
                     .child(
                         div()
+                            .id("file-operation-status")
                             .flex_1()
                             .min_w_0()
-                            .text_ellipsis()
+                            .max_h(px(crate::design::chrome(cx).status_bar_height))
+                            .truncate()
+                            .line_clamp(1)
                             .text_color(rgb(visual.muted))
-                            .child(self.status.render(cx)),
+                            .role(accesskit::Role::Label)
+                            .aria_label(self.status.render(cx))
+                            .hoverable_tooltip({
+                                let owner = cx.entity().downgrade();
+                                move |window, cx| {
+                                    let owner = owner.clone();
+                                    gpui_kit::component::tooltip::Tooltip::element(move |_, cx| {
+                                        let text = owner
+                                            .upgrade()
+                                            .map(|view| view.read(cx).status.render(cx))
+                                            .unwrap_or_default();
+                                        div()
+                                            .id("file-operation-status-detail")
+                                            .max_w(px(480.))
+                                            .max_h(px(220.))
+                                            .overflow_y_scroll()
+                                            .whitespace_normal()
+                                            .role(accesskit::Role::Tooltip)
+                                            .aria_label(text.clone())
+                                            .child(
+                                                div()
+                                                    .id("file-operation-status-detail-content")
+                                                    .child(text)
+                                                    .test_support(),
+                                            )
+                                            .test_support()
+                                    })
+                                    .build(window, cx)
+                                }
+                            })
+                            .child(self.status.render(cx))
+                            .test_support(),
                     )
                     .when(self.operation_id.is_some(), |view| {
                         view.child(

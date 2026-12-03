@@ -128,6 +128,12 @@ fn toolbar_groups_keep_action_order_and_accessible_names_at_workbench_widths(
     cx.update_window(fixture.window, |_, window, cx| {
         for (width, language) in [
             (1440., Language::ZhCn),
+            (1440., Language::En),
+            (1600., Language::En),
+            (1601., Language::En),
+            (1800., Language::En),
+            (1801., Language::En),
+            (1920., Language::En),
             (1280., Language::En),
             (900., Language::En),
         ] {
@@ -189,7 +195,7 @@ fn toolbar_groups_keep_action_order_and_accessible_names_at_workbench_widths(
             let context_label = window.find("workspace-session-context-label").bounds();
             let context_value = window.find("workspace-session-context-value").bounds();
             assert!(
-                context.size.width >= px(if width <= 1280. { 112. } else { 72. }),
+                context.size.width >= px(if width <= 1800. { 112. } else { 72. }),
                 "{language:?}/{width}: context width collapsed"
             );
             assert!(
@@ -644,6 +650,84 @@ fn sidebar_and_assistant_transitions_reveal_the_active_tab_without_sending_text(
 }
 
 #[gpui_kit::test]
+fn navigation_panel_width_change_reveals_active_session_close(cx: &mut TestAppContext) {
+    let fixture = mount_sized(cx, Vec::new(), 900., 580.);
+    let panes: Vec<_> = (0..4)
+        .flat_map(|_| attach_remote_panes(&fixture, cx))
+        .collect();
+    cx.update_window(fixture.window, |_, window, cx| {
+        fixture.workspace.update(cx, |workspace, cx| {
+            workspace.tabs = panes.iter().map(|pane| pane.terminal.clone()).collect();
+            workspace.active = panes.len() - 1;
+            workspace.show_assistant = false;
+            workspace.show_navigation = true;
+            workspace.navigation_panel = NavigationPanel::Connections;
+            cx.notify();
+        });
+        settle(window, cx);
+
+        let session_tabs = window.find("session-tabs").bounds();
+        assert_eq!(
+            window.find("monitor-column").bounds().size.width,
+            px(236.),
+            "compact Connections rail width"
+        );
+        assert!(
+            fixture.workspace.read(cx).session_tab_scroll.max_offset().x > px(0.)
+                && fixture.workspace.read(cx).session_tab_scroll.offset().x < px(0.),
+            "last active tab must require horizontal scrolling"
+        );
+        assert!(
+            window.find(("session-tab", panes.len() - 1)).visible()
+                && inside(
+                    window.find(("session-tab", panes.len() - 1)).bounds(),
+                    session_tabs
+                ),
+            "active session tab is initially revealed"
+        );
+        assert!(
+            window.find(("close-tab", panes.len() - 1)).visible()
+                && inside(
+                    window.find(("close-tab", panes.len() - 1)).bounds(),
+                    session_tabs
+                ),
+            "active close control is initially revealed"
+        );
+
+        window.click("navigation-monitor", cx);
+        settle(window, cx);
+
+        assert_eq!(
+            fixture.workspace.read(cx).navigation_panel,
+            NavigationPanel::Monitor
+        );
+        assert_eq!(
+            window.find("monitor-column").bounds().size.width,
+            px(260.),
+            "compact Monitor rail width"
+        );
+        assert!(
+            window.find(("session-tab", panes.len() - 1)).visible()
+                && inside(
+                    window.find(("session-tab", panes.len() - 1)).bounds(),
+                    window.find("session-tabs").bounds()
+                ),
+            "active session tab remains revealed after the rail shrinks the tab viewport"
+        );
+        assert!(
+            window.find(("close-tab", panes.len() - 1)).visible()
+                && inside(
+                    window.find(("close-tab", panes.len() - 1)).bounds(),
+                    window.find("session-tabs").bounds()
+                ),
+            "active close control remains revealed after the rail shrinks the tab viewport"
+        );
+    })
+    .checked("reveal the active session close control after a compact navigation-panel resize");
+    assert!(panes.iter().all(|pane| writes(pane).is_empty()));
+}
+
+#[gpui_kit::test]
 fn resized_navigation_does_not_leave_a_hidden_search_or_terminal_focused(cx: &mut TestAppContext) {
     let fixture = mount_sized(cx, Vec::new(), 1440., 840.);
     let panes = attach_remote_panes(&fixture, cx);
@@ -754,5 +838,183 @@ fn workspace_selected_controls_expose_accessible_state(cx: &mut TestAppContext) 
         assert_eq!(window.find("commands").checked(), Some(false));
     })
     .checked("selected tools and actual sidebar visibility reach the accessibility tree");
+    assert!(panes.iter().all(|pane| writes(pane).is_empty()));
+}
+
+#[gpui_kit::test]
+fn workbench_chrome_keeps_layered_semantics_and_bounds_in_compact_theme_matrix(
+    cx: &mut TestAppContext,
+) {
+    let fixture = mount_sized(cx, Vec::new(), 900., 580.);
+    let panes = attach_remote_panes(&fixture, cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        for family in crate::design::registry() {
+            for appearance in [Theme::Light, Theme::Dark] {
+                for language in [Language::ZhCn, Language::En] {
+                    i18n::set_language(language, cx);
+                    fixture.workspace.update(cx, |view, cx| {
+                        view.state.settings.theme_family =
+                            ThemeId::new(family.id).checked("registered theme identity");
+                        view.state.settings.theme = appearance;
+                        crate::design::apply_settings(&view.state.settings, Some(window), cx);
+                    });
+                    settle(window, cx);
+                    let scene = format!("{}/{appearance:?}/{language:?}", family.id);
+                    let toolbar = window.find("workspace-toolbar");
+                    assert_eq!(
+                        toolbar.role(),
+                        Some(gpui_kit::accesskit::Role::Toolbar),
+                        "{scene}"
+                    );
+                    assert_eq!(
+                        toolbar.label(),
+                        Some(crate::i18n::t(cx, "工作区工具栏", "Workspace toolbar")),
+                        "{scene}: toolbar label"
+                    );
+                    for (id, expected) in [
+                        (
+                            "workspace-navigation-group",
+                            crate::i18n::t(cx, "连接导航工具", "Connection navigation tools"),
+                        ),
+                        (
+                            "workspace-pane-actions",
+                            crate::i18n::t(cx, "面板布局操作", "Pane layout actions"),
+                        ),
+                        (
+                            "workspace-assistant-action",
+                            crate::i18n::t(cx, "AI 助手", "AI assistant"),
+                        ),
+                        (
+                            "workspace-settings-actions",
+                            crate::i18n::t(cx, "工作区设置", "Workspace settings"),
+                        ),
+                    ] {
+                        let group = window.find(id);
+                        assert_eq!(
+                            group.role(),
+                            Some(gpui_kit::accesskit::Role::Group),
+                            "{scene}: {id} role"
+                        );
+                        assert_eq!(group.label(), Some(expected), "{scene}: {id} label");
+                        assert!(
+                            inside(group.bounds(), toolbar.bounds()),
+                            "{scene}: {id} bounds"
+                        );
+                    }
+                    let strip = window.find("session-strip");
+                    assert_eq!(
+                        strip.role(),
+                        Some(gpui_kit::accesskit::Role::Group),
+                        "{scene}: session strip role"
+                    );
+                    assert_eq!(
+                        strip.label(),
+                        Some(crate::i18n::t(cx, "SSH 会话导航", "SSH session navigation")),
+                        "{scene}: session strip label"
+                    );
+                    let session_tabs = window.find("session-tabs");
+                    assert_eq!(
+                        session_tabs.role(),
+                        Some(gpui_kit::accesskit::Role::TabList),
+                        "{scene}: session tabs role"
+                    );
+                    assert!(
+                        inside(session_tabs.bounds(), strip.bounds()),
+                        "{scene}: session tabs"
+                    );
+                    let session_tab = window.find(("session-tab", 0usize));
+                    assert_eq!(
+                        session_tab.role(),
+                        Some(gpui_kit::accesskit::Role::Tab),
+                        "{scene}: session tab role"
+                    );
+                    assert_eq!(
+                        session_tab.selected(),
+                        Some(true),
+                        "{scene}: active session tab"
+                    );
+                    assert!(
+                        session_tab.bounds().size.width >= px(160.)
+                            && session_tab.bounds().size.height >= px(30.),
+                        "{scene}: compact session tab collapsed {:?}",
+                        session_tab.bounds()
+                    );
+                    assert!(
+                        inside(session_tab.bounds(), session_tabs.bounds()),
+                        "{scene}: tab"
+                    );
+                    let tool_tabs = window.find("workspace-tool-tabs");
+                    assert_eq!(
+                        tool_tabs.role(),
+                        Some(gpui_kit::accesskit::Role::TabList),
+                        "{scene}: tool tabs role"
+                    );
+                    assert_eq!(
+                        tool_tabs.label(),
+                        Some(crate::i18n::t(cx, "工作区工具标签", "Workspace tool tabs")),
+                        "{scene}: tool tabs label"
+                    );
+                    for (id, zh, en) in [
+                        ("files", "文件", "Files"),
+                        ("commands", "命令", "Commands"),
+                        ("tunnels", "隧道", "Tunnels"),
+                    ] {
+                        let tab = window.find(id);
+                        assert_eq!(
+                            tab.role(),
+                            Some(gpui_kit::accesskit::Role::Tab),
+                            "{scene}: {id} role"
+                        );
+                        assert_eq!(
+                            tab.label(),
+                            Some(crate::i18n::t(cx, zh, en)),
+                            "{scene}: {id} label"
+                        );
+                        assert!(
+                            tab.bounds().size.width >= px(20.)
+                                && tab.bounds().size.height >= px(20.),
+                            "{scene}: {id} collapsed {:?}",
+                            tab.bounds()
+                        );
+                        assert!(
+                            inside(tab.bounds(), tool_tabs.bounds()),
+                            "{scene}: {id} bounds"
+                        );
+                    }
+                    for (id, label) in [
+                        (
+                            "command-input-bar",
+                            crate::i18n::t(
+                                cx,
+                                "命令输入与审核目标",
+                                "Command input and review target",
+                            ),
+                        ),
+                        (
+                            "command-actions",
+                            crate::i18n::t(cx, "命令操作", "Command actions"),
+                        ),
+                        (
+                            "workspace-status-bar",
+                            crate::i18n::t(cx, "工作区状态", "Workspace status"),
+                        ),
+                    ] {
+                        let chrome = window.find(id);
+                        assert_eq!(chrome.label(), Some(label), "{scene}: {id} label");
+                        assert!(
+                            inside(chrome.bounds(), window.bounds()),
+                            "{scene}: {id} bounds"
+                        );
+                    }
+                    assert_eq!(
+                        window.find("workspace-status-bar").role(),
+                        Some(gpui_kit::accesskit::Role::Status),
+                        "{scene}: status role"
+                    );
+                }
+            }
+        }
+    })
+    .checked("keep workbench chrome hierarchy readable in compact bilingual theme matrix");
     assert!(panes.iter().all(|pane| writes(pane).is_empty()));
 }

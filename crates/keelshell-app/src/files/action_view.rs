@@ -60,6 +60,7 @@ impl FilesPanel {
                 } else {
                     Some(section)
                 };
+                view.browser_rename_intent = None;
                 // Retained input entities must not receive typing after their
                 // settings are unmounted. The visible trigger owns focus.
                 view.tool_section_focus[section.index()].focus(window, cx);
@@ -195,6 +196,8 @@ impl FilesPanel {
                         view.run(Operation::Compare(local, remote), window, cx);
                     }
                     cx.notify();
-                }))).test_support().into_any_element()
+                })))
+                .child(self.archive_tools(cx))
+                .test_support().into_any_element()
     }
 }

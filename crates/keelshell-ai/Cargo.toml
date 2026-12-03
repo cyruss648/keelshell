@@ -2,6 +2,7 @@
 name = "keelshell-ai"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 publish.workspace = true
 description = "Explicit, reviewable AI context and provider requests for KeelShell"
 
@@ -17,14 +18,14 @@ tokio.workspace = true
 sha2.workspace = true
 base64.workspace = true
 tempfile.workspace = true
-toml = "1.2"
-process-wrap = { version = "10.0", default-features = false, features = ["tokio1", "kill-on-drop", "process-group", "job-object"] }
+toml.workspace = true
+process-wrap.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.31", default-features = false, features = ["fs", "poll", "process", "signal", "socket", "user"] }
+nix.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-win32job = "2.0"
+win32job.workspace = true
 
 [[test]]
 name = "local_agent_process"

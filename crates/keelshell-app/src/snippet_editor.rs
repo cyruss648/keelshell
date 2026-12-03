@@ -33,9 +33,9 @@ pub enum SnippetEditorEvent {
 
 /// The reviewed AI proposal that opened a new snippet draft.
 ///
-/// The command editor may change the draft after review, but the original
-/// command, target, session and review ticket remain available to the workspace
-/// until the explicit snippet save is accepted.
+/// The command field stays locked after review. The original command, target,
+/// session and review ticket remain available to the workspace until the
+/// explicit snippet save is accepted.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ReviewedCommandSource {
     pub(crate) original_command: String,
@@ -43,6 +43,7 @@ pub(crate) struct ReviewedCommandSource {
     pub(crate) session_id: String,
     pub(crate) review_id: Uuid,
     pub(crate) reviewed_at: Instant,
+    pub(crate) response_revision: u64,
 }
 
 /// A reviewed AI source cannot be admitted into the snippet save flow when one
@@ -57,6 +58,8 @@ pub(crate) enum ReviewedCommandSourceIssue {
     EmptySession,
     InvalidSession,
     MissingReviewId,
+    ResponseChanged,
+    FutureTimestamp,
     Expired,
     SessionUnavailable,
     TargetChanged,
@@ -90,6 +93,9 @@ impl ReviewedCommandSource {
         if self.review_id.is_nil() {
             return Some(ReviewedCommandSourceIssue::MissingReviewId);
         }
+        if self.reviewed_at > now {
+            return Some(ReviewedCommandSourceIssue::FutureTimestamp);
+        }
         if now
             .checked_duration_since(self.reviewed_at)
             .is_some_and(|age| age >= AI_REVIEW_LIFETIME)
@@ -104,6 +110,9 @@ pub struct SnippetEditor {
     id: Uuid,
     editing: bool,
     source: Option<ReviewedCommandSource>,
+    command_locked: bool,
+    locked_command: Option<String>,
+    save_confirmed: bool,
     focus: FocusHandle,
     name: Entity<InputState>,
     description: Entity<InputState>,
@@ -142,11 +151,6 @@ impl SnippetEditor {
             .update(cx, |command, cx| command.set_value(text, window, cx));
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_id_for_test(&mut self, id: Uuid) {
-        self.id = id;
-    }
-
     /// Create a blank draft or preserve the identity and text of an existing one.
     pub fn new(snippet: Option<Snippet>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self::new_with_source(snippet, None, window, cx)
@@ -161,8 +165,7 @@ impl SnippetEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut snippet = Snippet::new("AI 命令建议", source.original_command.clone());
-        snippet.description = "AI 建议；保存前请检查名称、命令和参数。".into();
+        let snippet = Snippet::new("AI 命令建议", source.original_command.clone());
         Self::new_with_source(Some(snippet), Some(source), window, cx)
     }
 
@@ -174,9 +177,12 @@ impl SnippetEditor {
     ) -> Self {
         let editing = snippet.is_some() && source.is_none();
         let snippet = snippet.unwrap_or_else(|| Snippet::new("", ""));
+        let command_locked = source.is_some();
+        let locked_command = command_locked.then(|| snippet.command.clone());
         let command = cx.new(|cx| {
             let mut command = TextareaState::new(window, cx).rows(8);
             command.set_value(snippet.command, window, cx);
+            command.set_disabled(command_locked, cx);
             command
         });
         let command_subscription = cx.subscribe(&command, |view, _, event: &InputEvent, cx| {
@@ -189,6 +195,9 @@ impl SnippetEditor {
             id: snippet.id,
             editing,
             source,
+            command_locked,
+            locked_command,
+            save_confirmed: false,
             focus: cx.focus_handle(),
             name: field(snippet.name, window, cx),
             description: field(snippet.description, window, cx),
@@ -223,11 +232,15 @@ impl SnippetEditor {
     /// Freeze input immediately while the workspace persists the emitted snapshot.
     pub fn set_saving(&mut self, saving: bool, cx: &mut Context<Self>) {
         self.saving = saving;
+        if saving {
+            self.save_confirmed = false;
+        }
         for input in [&self.name, &self.description, &self.tags] {
             input.update(cx, |input, cx| input.set_disabled(saving, cx));
         }
-        self.command
-            .update(cx, |input, cx| input.set_disabled(saving, cx));
+        self.command.update(cx, |input, cx| {
+            input.set_disabled(saving || self.command_locked, cx)
+        });
         cx.notify();
     }
 
@@ -236,9 +249,25 @@ impl SnippetEditor {
         self.saving
     }
 
+    #[cfg(test)]
+    pub(crate) fn command_is_editable(&self, cx: &App) -> bool {
+        self.command.read(cx).is_editable()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn command_value_for_test(&self, cx: &App) -> SharedString {
+        self.command.read(cx).value()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_error_for_test(&self) -> bool {
+        self.error.is_some()
+    }
+
     /// Show a persistence failure and make the exact unsaved draft editable again.
     pub fn set_error(&mut self, message: Message, cx: &mut Context<Self>) {
         self.error = Some(message);
+        self.save_confirmed = false;
         self.set_saving(false, cx);
     }
 
@@ -290,8 +319,30 @@ impl SnippetEditor {
         if self.saving {
             return;
         }
+        if self.command_locked
+            && self
+                .locked_command
+                .as_ref()
+                .is_some_and(|command| self.command.read(cx).value().as_ref() != command)
+        {
+            self.error = Some(Message::new(
+                "已审核的命令正文已锁定；如需修改，请取消保存并重新审核。",
+                "The reviewed command body is locked. Cancel this save flow and review the edited command again.",
+            ));
+            self.save_confirmed = false;
+            self.command.read(cx).focus_handle(cx).focus(window, cx);
+            cx.notify();
+            return;
+        }
         match self.draft(cx) {
             Ok(snippet) => {
+                if self.source.is_some() && !self.save_confirmed {
+                    self.error = None;
+                    self.save_confirmed = true;
+                    self.focus(window, cx);
+                    cx.notify();
+                    return;
+                }
                 self.error = None;
                 self.set_saving(true, cx);
                 self.focus.focus(window, cx);

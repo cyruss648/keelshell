@@ -25,6 +25,12 @@ use crate::files::sftp_test_filesystem as filesystem;
 #[path = "test_server_identity_tests.rs"]
 mod identity_tests;
 
+#[path = "archive_tools_fixture.rs"]
+pub(super) mod archive_tools_fixture;
+
+#[path = "server_archive_fixture.rs"]
+pub(super) mod server_archive_fixture;
+
 #[path = "pause_handoff_fixture.rs"]
 pub(crate) mod pause_handoff_fixture;
 
@@ -49,7 +55,12 @@ struct Peer {
     channels: HashMap<ChannelId, Channel<server::Msg>>,
     filesystem: filesystem::Filesystem,
     active: Arc<AtomicUsize>,
+    sftp_requests: Arc<AtomicUsize>,
     jobs: JoinSet<()>,
+    archive_tools: Arc<archive_tools_fixture::Fixture>,
+    archive_validation: Arc<archive_tools_fixture::Fixture>,
+    exec_requests: Arc<AtomicUsize>,
+    server_archives: Arc<server_archive_fixture::Fixture>,
 }
 impl server::Handler for Peer {
     type Error = russh::Error;
@@ -88,6 +99,7 @@ impl server::Handler for Peer {
             return Err(russh::Error::Disconnect);
         };
         session.channel_success(id)?;
+        self.sftp_requests.fetch_add(1, Ordering::AcqRel);
         self.active.fetch_add(1, Ordering::AcqRel);
         let guard = LiveSubsystem(self.active.clone());
         let filesystem = self.filesystem.clone();
@@ -97,11 +109,81 @@ impl server::Handler for Peer {
         });
         Ok(())
     }
+
+    async fn exec_request(
+        &mut self,
+        id: ChannelId,
+        command: &[u8],
+        session: &mut server::Session,
+    ) -> Result<(), Self::Error> {
+        self.exec_requests.fetch_add(1, Ordering::AcqRel);
+        if let Some(recipe) = self.server_archives.lookup(command) {
+            let Some(channel) = self.channels.remove(&id) else {
+                return Err(russh::Error::Disconnect);
+            };
+            session.channel_success(id)?;
+            let fixture = self.server_archives.clone();
+            let filesystem = self.filesystem.clone();
+            self.jobs.spawn(async move {
+                fixture.serve(channel, recipe, filesystem).await;
+            });
+            return Ok(());
+        }
+        let fixture = if command == keelshell_session::archive_tools::probe_command().as_bytes() {
+            &self.archive_tools
+        } else if command == keelshell_session::archive_validation::validation_command().as_bytes()
+        {
+            &self.archive_validation
+        } else {
+            session.channel_failure(id)?;
+            session.close(id)?;
+            return Ok(());
+        };
+        let Some(mut channel) = self.channels.remove(&id) else {
+            return Err(russh::Error::Disconnect);
+        };
+        let (response, hold) = fixture.reply();
+        session.channel_success(id)?;
+        self.jobs.spawn(async move {
+            if let Some(mut hold) = hold {
+                tokio::select! {
+                    _ = &mut hold => {}
+                    _ = tokio::time::sleep(Duration::from_secs(7)) => {
+                        let _ = channel.close().await;
+                        return;
+                    }
+                    _ = async {
+                        // Exec and other request notifications may already
+                        // be queued. Only closure retires the held reply.
+                        while let Some(message) = channel.wait().await {
+                            if matches!(message, russh::ChannelMsg::Close) {
+                                break;
+                            }
+                        }
+                    } => {
+                        let _ = channel.close().await;
+                        return;
+                    }
+                }
+            }
+            let _ = channel.data(&response[..]).await;
+            let _ = channel.exit_status(0).await;
+            let _ = channel.eof().await;
+            let _ = channel.close().await;
+        });
+        Ok(())
+    }
 }
 
 pub(crate) struct Server {
     pub(crate) filesystem: filesystem::Filesystem,
     pub(crate) active: Arc<AtomicUsize>,
+    pub(super) sftp_requests: Arc<AtomicUsize>,
+    pub(super) archive_tools: Arc<archive_tools_fixture::Fixture>,
+    pub(super) archive_validation: Arc<archive_tools_fixture::Fixture>,
+    pub(super) exec_requests: Arc<AtomicUsize>,
+    #[cfg(unix)]
+    pub(super) server_archives: Arc<server_archive_fixture::Fixture>,
     address: std::net::SocketAddr,
     fingerprint: String,
     task: JoinHandle<()>,
@@ -137,6 +219,16 @@ impl Server {
         let active = Arc::new(AtomicUsize::new(0));
         let shared_fs = filesystem.clone();
         let shared_active = active.clone();
+        let archive_tools = Arc::new(archive_tools_fixture::Fixture::default());
+        let shared_archive_tools = archive_tools.clone();
+        let archive_validation = Arc::new(archive_tools_fixture::Fixture::validation());
+        let shared_archive_validation = archive_validation.clone();
+        let exec_requests = Arc::new(AtomicUsize::new(0));
+        let shared_exec_requests = exec_requests.clone();
+        let sftp_requests = Arc::new(AtomicUsize::new(0));
+        let shared_sftp_requests = sftp_requests.clone();
+        let server_archives = Arc::new(server_archive_fixture::Fixture::default());
+        let shared_server_archives = server_archives.clone();
         let (listener_handoff, mut handoff_request) =
             oneshot::channel::<oneshot::Sender<TcpListener>>();
         let task = runtime.spawn(async move {
@@ -158,7 +250,12 @@ impl Server {
                             channels: HashMap::new(),
                             filesystem: shared_fs.clone(),
                             active: shared_active.clone(),
+                            sftp_requests: shared_sftp_requests.clone(),
                             jobs: JoinSet::new(),
+                            archive_tools: shared_archive_tools.clone(),
+                            archive_validation: shared_archive_validation.clone(),
+                            exec_requests: shared_exec_requests.clone(),
+                            server_archives: shared_server_archives.clone(),
                         };
                         clients.spawn(async move {
                             if let Ok(client) = server::run_stream(config, socket, peer).await {
@@ -176,6 +273,12 @@ impl Server {
         Self {
             filesystem,
             active,
+            archive_tools,
+            archive_validation,
+            exec_requests,
+            sftp_requests,
+            #[cfg(unix)]
+            server_archives,
             address,
             fingerprint,
             task,

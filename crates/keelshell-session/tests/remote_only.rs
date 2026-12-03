@@ -92,6 +92,52 @@ fn external_test_module_does_not_hide_following_production_for_either_line_endin
     }
 }
 
+fn dependency_packages(table: &toml::value::Table) -> Vec<String> {
+    table
+        .iter()
+        .map(|(alias, specification)| {
+            specification
+                .as_table()
+                .and_then(|table| table.get("package"))
+                .and_then(toml::Value::as_str)
+                .map_or_else(|| alias.clone(), ToOwned::to_owned)
+        })
+        .collect()
+}
+
+fn dependency_packages_in_sections(document: &toml::Value, sections: &[&str]) -> Vec<String> {
+    fn visit(value: &toml::Value, sections: &[&str], packages: &mut Vec<String>) {
+        let Some(table) = value.as_table() else {
+            return;
+        };
+        for (key, nested) in table {
+            if sections.iter().any(|section| *section == key) {
+                if let Some(dependencies) = nested.as_table() {
+                    packages.extend(dependency_packages(dependencies));
+                }
+            } else {
+                visit(nested, sections, packages);
+            }
+        }
+    }
+
+    let mut packages = Vec::new();
+    visit(document, sections, &mut packages);
+    packages
+}
+
+#[test]
+fn dependency_scan_resolves_package_aliases() -> Result<(), Box<dyn Error>> {
+    let document: toml::Value = toml::from_str(
+        "[dependencies]\nlocal-shell = { package = \"portable-pty\", version = \"1.0\" }\n",
+    )?;
+    assert_eq!(
+        dependency_packages_in_sections(&document, &["dependencies"]),
+        ["portable-pty"]
+    );
+    Ok(())
+}
+
 #[test]
 fn product_sources_cannot_restore_a_local_shell_fallback() -> Result<(), Box<dyn Error>> {
     // Cargo supplies the current checkout at runtime; a relocated target cache
@@ -108,17 +154,39 @@ fn manifests_do_not_depend_on_a_local_terminal_backend() -> Result<(), Box<dyn E
     // Cargo supplies the current checkout at runtime; a relocated target cache
     // can still contain compile-time paths from the previous repository location.
     let session = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR")?);
-    for path in [session.join("Cargo.toml"), session.join("../../Cargo.toml")] {
-        let source = fs::read_to_string(&path)?;
-        for line in source.lines() {
-            if let Some((name, _)) = line.split_once('=') {
-                assert!(
-                    !matches!(name.trim(), "portable-pty" | "nix"),
-                    "local terminal backend dependency remains in {}",
-                    path.display()
-                );
-            }
-        }
+    let session_manifest = session.join("Cargo.toml");
+    let session_document: toml::Value = toml::from_str(&fs::read_to_string(&session_manifest)?)?;
+    for package in dependency_packages_in_sections(
+        &session_document,
+        &["dependencies", "dev-dependencies", "build-dependencies"],
+    ) {
+        assert!(
+            !matches!(package.as_str(), "portable-pty" | "nix"),
+            "local terminal backend dependency remains in {}",
+            session_manifest.display()
+        );
     }
+
+    // The root workspace table owns versions for all members. It can contain
+    // platform/process dependencies used by other crates, so only reject the
+    // removed PTY backend there. A workspace declaration is not a dependency
+    // of this package.
+    let workspace_manifest = session.join("../../Cargo.toml");
+    let workspace_document: toml::Value =
+        toml::from_str(&fs::read_to_string(&workspace_manifest)?)?;
+    let workspace_dependencies = workspace_document
+        .get("workspace")
+        .and_then(toml::Value::as_table)
+        .and_then(|workspace| workspace.get("dependencies"))
+        .and_then(toml::Value::as_table)
+        .map(dependency_packages)
+        .unwrap_or_default();
+    assert!(
+        !workspace_dependencies
+            .iter()
+            .any(|package| package == "portable-pty"),
+        "local terminal backend dependency remains in {}",
+        workspace_manifest.display()
+    );
     Ok(())
 }
