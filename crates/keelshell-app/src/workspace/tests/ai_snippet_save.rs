@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::{command_suggestions, i18n::set_language};
+use crate::{configuration_recovery::ConfigRecoveryPanel, snippet_editor::SnippetEditor};
 use gpui_kit::{Entity, ScrollDelta, TestAppContext, test::TestWindowExt};
 use keelshell_core::{Language, Snippet, Theme, ThemeId};
 
@@ -313,6 +314,61 @@ fn closing_ai_target_after_draft_open_keeps_no_save_authority(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn response_change_after_draft_open_rejects_save_and_keeps_editor(cx: &mut TestAppContext) {
+    let fixture = mount(cx, Vec::new());
+    let panes = attach_remote_panes(&fixture, cx);
+    let panel = assistant_panel(&fixture, cx);
+    reveal_assistant_review(
+        &fixture,
+        &panel,
+        &format!("Explanation\n```sh\n{COMMAND}\n```"),
+        cx,
+    );
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.click(("save-suggestion", 0_usize), cx);
+    })
+    .checked("open draft before response revision changes");
+    cx.run_until_parked();
+
+    panel.update(cx, |panel, cx| {
+        panel.receive_review_response_for_test(
+            "A newer response invalidates the old reviewed command.".into(),
+            cx,
+        );
+    });
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("snippet-editor-save", cx);
+        window.click("snippet-editor-save", cx);
+    })
+    .checked("reject save after response revision changes");
+    cx.run_until_parked();
+
+    fixture.workspace.read_with(cx, |workspace, cx| {
+        assert!(
+            workspace.snippet_editor.is_some(),
+            "editor remains; status={}",
+            workspace.status.render(cx)
+        );
+        assert!(
+            workspace.status.render(cx).contains("回复已变化"),
+            "status={}",
+            workspace.status.render(cx)
+        );
+    });
+    assert!(
+        fixture
+            .store
+            .load()
+            .checked("reload response-revision rejection")
+            .snippets
+            .iter()
+            .all(|snippet| snippet.command != COMMAND)
+    );
+    assert!(writes(&panes[0]).is_empty() && writes(&panes[1]).is_empty());
+}
+
+#[gpui_kit::test]
 async fn state_store_conflict_keeps_complete_ai_draft_and_error(cx: &mut TestAppContext) {
     let fixture = mount(cx, Vec::new());
     let _panes = attach_remote_panes(&fixture, cx);
@@ -328,6 +384,15 @@ async fn state_store_conflict_keeps_complete_ai_draft_and_error(cx: &mut TestApp
     })
     .checked("open draft before conflict");
     cx.run_until_parked();
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.click("snippet-name", cx);
+        window.input("reviewed command", cx);
+        window.click("snippet-description", cx);
+        window.input("keep this draft", cx);
+        window.click("snippet-tags", cx);
+        window.input("ai, conflict", cx);
+    })
+    .checked("fill the complete draft before forcing a conflict");
     let mut external = fixture.store.load().checked("load external conflict state");
     external.snippets.push(Snippet::new("external", "true"));
     fixture
@@ -342,7 +407,13 @@ async fn state_store_conflict_keeps_complete_ai_draft_and_error(cx: &mut TestApp
     .checked("submit AI snippet against stale revision");
     cx.run_until_parked();
     cx.wait_for(fixture.window, Duration::from_secs(3), |_, cx| {
-        !fixture.workspace.read(cx).saving
+        fixture.workspace.read_with(cx, |workspace, cx| {
+            !workspace.saving
+                && workspace
+                    .snippet_editor
+                    .as_ref()
+                    .is_none_or(|panel| !panel.read(cx).is_saving())
+        })
     })
     .await;
     fixture.workspace.read_with(cx, |workspace, cx| {
@@ -353,6 +424,10 @@ async fn state_store_conflict_keeps_complete_ai_draft_and_error(cx: &mut TestApp
         assert!(!panel.read(cx).is_saving());
         assert_eq!(panel.read(cx).command_value_for_test(cx), COMMAND);
         assert!(panel.read(cx).has_error_for_test());
+        let draft = panel.read(cx).draft(cx).checked("read retained draft");
+        assert_eq!(draft.name, "AI 命令建议reviewed command");
+        assert_eq!(draft.description, "keep this draft");
+        assert_eq!(draft.tags, ["ai", "conflict"]);
     });
     let disk = fixture.store.load().checked("reload conflict state");
     assert!(
@@ -360,6 +435,198 @@ async fn state_store_conflict_keeps_complete_ai_draft_and_error(cx: &mut TestApp
             .iter()
             .all(|snippet| snippet.command != COMMAND)
     );
+}
+
+#[gpui_kit::test]
+fn stale_snippet_save_callback_cannot_close_replaced_or_reloaded_editor(cx: &mut TestAppContext) {
+    let fixture = mount(cx, Vec::new());
+    let _panes = attach_remote_panes(&fixture, cx);
+    let panel = assistant_panel(&fixture, cx);
+    reveal_assistant_review(
+        &fixture,
+        &panel,
+        &format!("Explanation\n```sh\n{COMMAND}\n```"),
+        cx,
+    );
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.click(("save-suggestion", 0_usize), cx);
+    })
+    .checked("open draft before callback identity checks");
+    cx.run_until_parked();
+
+    let (old_panel, old_generation, old_epoch) = fixture.workspace.read_with(cx, |workspace, _| {
+        (
+            workspace
+                .snippet_editor
+                .as_ref()
+                .unwrap_or_else(|| panic!("snippet editor"))
+                .entity_id(),
+            workspace.pane_input_generation(),
+            workspace.configuration_epoch,
+        )
+    });
+
+    cx.update_window(fixture.window, |_, window, cx| {
+        fixture.workspace.update(cx, |workspace, cx| {
+            let replacement = cx.new(|cx| SnippetEditor::new(None, window, cx));
+            workspace.snippet_editor = Some(replacement.clone());
+            workspace.set_pane_input_generation_for_test(old_generation.wrapping_add(1));
+            assert!(
+                !workspace.snippet_save_callback_current(
+                    old_panel,
+                    old_generation,
+                    old_epoch,
+                    true,
+                ),
+                "a delayed success must not close a replacement editor"
+            );
+
+            let gate = workspace.configuration_gate.clone();
+            let first = crate::app_windows::ConfigurationGate::begin_reload_lease(
+                &gate,
+                workspace.window_id,
+            )
+            .checked("advance callback epoch");
+            first.finish(Some(&workspace.state));
+            let second = crate::app_windows::ConfigurationGate::begin_reload_lease(
+                &gate,
+                workspace.window_id,
+            )
+            .checked("advance callback epoch again");
+            second.finish(Some(&workspace.state));
+            workspace.configuration_epoch = gate.lock().checked("read callback epoch").epoch();
+            assert!(
+                !workspace.snippet_save_callback_current(
+                    replacement.entity_id(),
+                    workspace.pane_input_generation(),
+                    old_epoch,
+                    true,
+                ),
+                "a callback from an older configuration epoch must be rejected"
+            );
+        });
+    })
+    .checked("reject stale callback against replacement editor");
+}
+
+#[gpui_kit::test]
+fn stale_snippet_failure_callback_cannot_modify_editor_after_configuration_epoch_changes(
+    cx: &mut TestAppContext,
+) {
+    let fixture = mount(cx, Vec::new());
+    let _panes = attach_remote_panes(&fixture, cx);
+    let panel = assistant_panel(&fixture, cx);
+    reveal_assistant_review(
+        &fixture,
+        &panel,
+        &format!("Explanation\n```sh\n{COMMAND}\n```"),
+        cx,
+    );
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.click(("save-suggestion", 0_usize), cx);
+    })
+    .checked("open draft before failure callback epoch checks");
+    cx.run_until_parked();
+
+    let (panel_id, generation, epoch, gate, window_id, state) =
+        fixture.workspace.read_with(cx, |workspace, _| {
+            (
+                workspace
+                    .snippet_editor
+                    .as_ref()
+                    .unwrap_or_else(|| panic!("snippet editor"))
+                    .entity_id(),
+                workspace.pane_input_generation(),
+                workspace.configuration_epoch,
+                workspace.configuration_gate.clone(),
+                workspace.window_id,
+                workspace.state.clone(),
+            )
+        });
+    let reload = crate::app_windows::ConfigurationGate::begin_reload_lease(&gate, window_id)
+        .checked("advance failure callback epoch");
+    reload.finish(Some(&state));
+
+    fixture.workspace.update(cx, |workspace, _| {
+        workspace.configuration_epoch = gate.lock().checked("read failure callback epoch").epoch();
+        assert!(
+            !workspace.snippet_save_callback_current(panel_id, generation, epoch, false),
+            "a late failure from an older configuration epoch must not update the editor"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn snippet_save_callback_keeps_draft_during_writer_maintenance_and_recovery(
+    cx: &mut TestAppContext,
+) {
+    let fixture = mount(cx, Vec::new());
+    let _panes = attach_remote_panes(&fixture, cx);
+    let panel = assistant_panel(&fixture, cx);
+    reveal_assistant_review(
+        &fixture,
+        &panel,
+        &format!("Explanation\n```sh\n{COMMAND}\n```"),
+        cx,
+    );
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.click(("save-suggestion", 0_usize), cx);
+    })
+    .checked("open draft before configuration state checks");
+    cx.run_until_parked();
+
+    let (panel_id, generation, epoch, gate, window_id, snapshot) =
+        fixture.workspace.read_with(cx, |workspace, _| {
+            (
+                workspace
+                    .snippet_editor
+                    .as_ref()
+                    .unwrap_or_else(|| panic!("snippet editor"))
+                    .entity_id(),
+                workspace.pane_input_generation(),
+                workspace.configuration_epoch,
+                workspace.configuration_gate.clone(),
+                workspace.window_id,
+                workspace.state.snapshot,
+            )
+        });
+
+    let writer = crate::app_windows::ConfigurationGate::begin(&gate, window_id, snapshot, epoch)
+        .checked("hold writer for callback guard");
+    fixture.workspace.read_with(cx, |workspace, _| {
+        assert!(
+            !workspace.snippet_save_callback_current(panel_id, generation, epoch, false),
+            "a writer must keep the draft callback blocked"
+        );
+    });
+    writer.cancel_before_dispatch();
+
+    gate.lock()
+        .checked("hold maintenance for callback guard")
+        .begin_maintenance(window_id, 1);
+    fixture.workspace.read_with(cx, |workspace, _| {
+        assert!(
+            !workspace.snippet_save_callback_current(panel_id, generation, epoch, false),
+            "maintenance must keep the draft callback blocked"
+        );
+    });
+    gate.lock()
+        .checked("release maintenance for callback guard")
+        .end_maintenance(window_id);
+
+    cx.update_window(fixture.window, |_, window, cx| {
+        let recovery = cx.new(|cx| ConfigRecoveryPanel::new(fixture.store.clone(), cx));
+        fixture.workspace.update(cx, |workspace, _cx| {
+            workspace.configuration_recovery = Some(recovery);
+            assert!(
+                !workspace.snippet_save_callback_current(panel_id, generation, epoch, false),
+                "configuration recovery must keep the draft callback blocked"
+            );
+            workspace.configuration_recovery = None;
+        });
+        window.render_frame(cx);
+    })
+    .checked("preserve draft while configuration recovery owns the gate");
 }
 
 #[gpui_kit::test]

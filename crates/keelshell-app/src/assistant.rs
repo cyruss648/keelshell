@@ -1,7 +1,8 @@
 //! Explicit-context AI panel. It can propose text, never run a terminal command.
 use std::{
+    collections::HashMap,
     sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use gpui_kit::base::ElementExt;
@@ -89,6 +90,7 @@ pub enum AssistantEvent {
         session_id: String,
         review_id: Uuid,
         reviewed_at: std::time::Instant,
+        response_revision: u64,
     },
     SaveKnowledge {
         review_id: Uuid,
@@ -187,13 +189,17 @@ enum PreparedAssistantRequest {
     Local(PreparedLocalAsk),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct ReviewedCommandSuggestion {
     command: String,
     target: String,
     session_id: String,
     review_id: Uuid,
     reviewed_at: std::time::Instant,
+    response_revision: u64,
 }
+
+const MAX_PENDING_SNIPPET_REVIEWS: usize = 32;
 
 struct LocalRequestProgress {
     revision: u64,
@@ -449,6 +455,8 @@ pub struct AssistantPanel {
     suggestions: Vec<String>,
     diagnostic_plan: Option<DiagnosticPlan>,
     request_revision: u64,
+    response_revision: u64,
+    pending_snippet_reviews: HashMap<Uuid, ReviewedCommandSuggestion>,
     response_target: Option<(String, String)>,
     local_progress: Option<LocalRequestProgress>,
     knowledge_preview: Option<KnowledgePreview>,
@@ -459,6 +467,14 @@ pub struct AssistantPanel {
 }
 
 impl AssistantPanel {
+    /// Return the monotonic revision of the currently displayed AI response.
+    ///
+    /// Workspace uses this value to reject a reviewed snippet after a newer
+    /// response or an explicit request invalidation has replaced the source.
+    pub(crate) fn response_revision(&self) -> u64 {
+        self.response_revision
+    }
+
     /// Open the assistant without collecting context or contacting a provider.
     pub fn new(
         profiles: &AiProfileCatalog,
@@ -537,6 +553,8 @@ impl AssistantPanel {
             suggestions: Vec::new(),
             diagnostic_plan: None,
             request_revision: 0,
+            response_revision: 0,
+            pending_snippet_reviews: HashMap::new(),
             response_target: None,
             local_progress: None,
             knowledge_preview: None,
@@ -1101,6 +1119,7 @@ impl AssistantPanel {
     fn invalidate_request(&mut self, cx: &mut Context<Self>) {
         self.stop_agent(cx);
         self.request_revision = self.request_revision.wrapping_add(1);
+        self.invalidate_response_reviews();
         if let Some(cancellation) = self.cancellation.take() {
             cancellation.cancel();
         }
@@ -1440,6 +1459,7 @@ impl AssistantPanel {
         self.cancellation = Some(cancellation.clone());
         self.busy = true;
         self.status = Message::new("正在等待模型服务回复…", "Waiting for provider…");
+        self.invalidate_response_reviews();
         self.response.clear();
         self.suggestions.clear();
         self.diagnostic_plan = None;
@@ -1621,6 +1641,7 @@ impl AssistantPanel {
         self.cancellation = None;
         match result {
             Ok(text) => {
+                self.invalidate_response_reviews();
                 self.response_target = Some(target);
                 // A response may reflect a credential from another configuration.
                 // Revision admission precedes redaction, so obsolete results never
@@ -1643,6 +1664,7 @@ impl AssistantPanel {
                 }
             }
             Err(error) => {
+                self.invalidate_response_reviews();
                 if let Some(run) = &mut self.agent.run {
                     run.fail();
                     let run_id = run.id();
@@ -1653,6 +1675,32 @@ impl AssistantPanel {
             }
         }
         cx.notify();
+    }
+
+    fn invalidate_response_reviews(&mut self) {
+        self.response_revision = self.response_revision.wrapping_add(1);
+        self.pending_snippet_reviews.clear();
+    }
+
+    fn remember_snippet_review(&mut self, reviewed: ReviewedCommandSuggestion) {
+        let now = Instant::now();
+        self.pending_snippet_reviews.retain(|_, binding| {
+            now.checked_duration_since(binding.reviewed_at)
+                .is_none_or(|age| age < crate::snippet_editor::AI_REVIEW_LIFETIME)
+        });
+        self.pending_snippet_reviews
+            .insert(reviewed.review_id, reviewed);
+        while self.pending_snippet_reviews.len() > MAX_PENDING_SNIPPET_REVIEWS {
+            let Some(oldest_id) = self
+                .pending_snippet_reviews
+                .iter()
+                .min_by_key(|(_, binding)| binding.reviewed_at)
+                .map(|(review_id, _)| *review_id)
+            else {
+                break;
+            };
+            self.pending_snippet_reviews.remove(&oldest_id);
+        }
     }
 
     fn review_proposal(
@@ -1675,6 +1723,7 @@ impl AssistantPanel {
             session_id,
             review_id,
             reviewed_at,
+            response_revision: self.response_revision,
         })
     }
 
@@ -1733,13 +1782,17 @@ impl AssistantPanel {
 
     fn save_suggestion(&mut self, index: usize, cx: &mut Context<Self>) {
         match self.reviewed_suggestion(index, cx) {
-            Ok(reviewed) => cx.emit(AssistantEvent::SaveSuggestion {
-                command: reviewed.command,
-                target: reviewed.target,
-                session_id: reviewed.session_id,
-                review_id: reviewed.review_id,
-                reviewed_at: reviewed.reviewed_at,
-            }),
+            Ok(reviewed) => {
+                self.remember_snippet_review(reviewed.clone());
+                cx.emit(AssistantEvent::SaveSuggestion {
+                    command: reviewed.command,
+                    target: reviewed.target,
+                    session_id: reviewed.session_id,
+                    review_id: reviewed.review_id,
+                    reviewed_at: reviewed.reviewed_at,
+                    response_revision: reviewed.response_revision,
+                })
+            }
             Err(error) => self.status = error,
         }
         cx.notify();
@@ -1817,16 +1870,45 @@ impl AssistantPanel {
 
     fn save_diagnostic_step(&mut self, index: usize, cx: &mut Context<Self>) {
         match self.reviewed_diagnostic_step(index, cx) {
-            Ok(reviewed) => cx.emit(AssistantEvent::SaveSuggestion {
-                command: reviewed.command,
-                target: reviewed.target,
-                session_id: reviewed.session_id,
-                review_id: reviewed.review_id,
-                reviewed_at: reviewed.reviewed_at,
-            }),
+            Ok(reviewed) => {
+                self.remember_snippet_review(reviewed.clone());
+                cx.emit(AssistantEvent::SaveSuggestion {
+                    command: reviewed.command,
+                    target: reviewed.target,
+                    session_id: reviewed.session_id,
+                    review_id: reviewed.review_id,
+                    reviewed_at: reviewed.reviewed_at,
+                    response_revision: reviewed.response_revision,
+                })
+            }
             Err(error) => self.status = error,
         }
         cx.notify();
+    }
+
+    /// Consume one exact, in-process binding for a reviewed snippet event.
+    ///
+    /// The binding is removed before the comparison result is returned. This
+    /// makes duplicate events, stale responses and cross-field combinations
+    /// one-shot failures that require a fresh human review.
+    pub(crate) fn consume_snippet_review(
+        &mut self,
+        command: &str,
+        target: &str,
+        session_id: &str,
+        review_id: Uuid,
+        reviewed_at: std::time::Instant,
+        response_revision: u64,
+    ) -> bool {
+        let Some(binding) = self.pending_snippet_reviews.remove(&review_id) else {
+            return false;
+        };
+        self.response_revision == response_revision
+            && binding.response_revision == response_revision
+            && binding.command == command
+            && binding.target == target
+            && binding.session_id == session_id
+            && binding.reviewed_at == reviewed_at
     }
 
     fn context_capture_ready(&self) -> bool {

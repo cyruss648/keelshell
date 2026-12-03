@@ -217,6 +217,11 @@ impl Workspace {
         self.modal_scope.generation
     }
 
+    #[cfg(test)]
+    pub(super) fn set_pane_input_generation_for_test(&mut self, generation: u64) {
+        self.modal_scope.generation = generation;
+    }
+
     fn surface_challenge(&self) -> Option<uuid::Uuid> {
         self.keyboard_interactive
             .as_ref()

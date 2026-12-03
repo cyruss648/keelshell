@@ -1,15 +1,18 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use super::{
-    AssistantEvent, AssistantPanel, AssistantWorkflowStep, PreparedAssistantRequest, shell_blocks,
+    AssistantEvent, AssistantPanel, AssistantWorkflowStep, MAX_PENDING_SNIPPET_REVIEWS,
+    PreparedAssistantRequest, ReviewedCommandSuggestion, shell_blocks,
 };
-use crate::{ai_settings::EphemeralCredentials, i18n::set_language};
+use crate::{
+    ai_settings::EphemeralCredentials, i18n::set_language, snippet_editor::AI_REVIEW_LIFETIME,
+};
 use gpui_kit::{
     AnyWindowHandle, AppContext, Bounds, Entity, InputEvent as _, TestAppContext, WindowBounds,
     WindowOptions, point, px, size,
     test::{TestAppContextExt, TestWindowExt},
 };
-use keelshell_ai::RequestCancellation;
+use keelshell_ai::{AiError, RequestCancellation};
 use keelshell_core::{
     AiApiStyle, AiAuthentication, AiPreset, AiProfileCatalog, Language, NamedAiProfile,
 };
@@ -810,6 +813,262 @@ fn mount_with_size(
     .unwrap_or_else(|error| panic!("assistant fixture: {error}"));
     cx.run_until_parked();
     fixture
+}
+
+#[gpui_kit::test]
+fn reviewed_snippet_binding_is_one_shot_and_matches_every_review_field(cx: &mut TestAppContext) {
+    let (_, panel) = mount(cx);
+    panel.update(cx, |panel, _| {
+        let reviewed_at = Instant::now();
+        let review_id = uuid::Uuid::new_v4();
+        let suggestion = ReviewedCommandSuggestion {
+            command: "printf reviewed".into(),
+            target: "ops@server.example:22".into(),
+            session_id: "session-A".into(),
+            review_id,
+            reviewed_at,
+            response_revision: panel.response_revision,
+        };
+        panel
+            .pending_snippet_reviews
+            .insert(review_id, suggestion.clone());
+
+        assert!(panel.consume_snippet_review(
+            &suggestion.command,
+            &suggestion.target,
+            &suggestion.session_id,
+            suggestion.review_id,
+            suggestion.reviewed_at,
+            suggestion.response_revision,
+        ));
+        assert!(!panel.consume_snippet_review(
+            &suggestion.command,
+            &suggestion.target,
+            &suggestion.session_id,
+            suggestion.review_id,
+            suggestion.reviewed_at,
+            suggestion.response_revision,
+        ));
+
+        for (command, target, session_id, reviewed_at, response_revision) in [
+            (
+                "printf wrong-command",
+                suggestion.target.as_str(),
+                suggestion.session_id.as_str(),
+                suggestion.reviewed_at,
+                suggestion.response_revision,
+            ),
+            (
+                suggestion.command.as_str(),
+                "ops@other.example:22",
+                suggestion.session_id.as_str(),
+                suggestion.reviewed_at,
+                suggestion.response_revision,
+            ),
+            (
+                suggestion.command.as_str(),
+                suggestion.target.as_str(),
+                "session-B",
+                suggestion.reviewed_at,
+                suggestion.response_revision,
+            ),
+            (
+                suggestion.command.as_str(),
+                suggestion.target.as_str(),
+                suggestion.session_id.as_str(),
+                suggestion.reviewed_at + Duration::from_millis(1),
+                suggestion.response_revision,
+            ),
+        ] {
+            panel
+                .pending_snippet_reviews
+                .insert(review_id, suggestion.clone());
+            assert!(!panel.consume_snippet_review(
+                command,
+                target,
+                session_id,
+                review_id,
+                reviewed_at,
+                response_revision,
+            ));
+            assert!(!panel.consume_snippet_review(
+                &suggestion.command,
+                &suggestion.target,
+                &suggestion.session_id,
+                review_id,
+                suggestion.reviewed_at,
+                suggestion.response_revision,
+            ));
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn reviewed_snippet_bindings_expire_and_remain_bounded(cx: &mut TestAppContext) {
+    let (_, panel) = mount(cx);
+    panel.update(cx, |panel, _| {
+        let now = Instant::now();
+        let expired_id = uuid::Uuid::new_v4();
+        panel.pending_snippet_reviews.insert(
+            expired_id,
+            ReviewedCommandSuggestion {
+                command: "printf expired".into(),
+                target: "ops@server.example:22".into(),
+                session_id: "session-expired".into(),
+                review_id: expired_id,
+                reviewed_at: now
+                    .checked_sub(AI_REVIEW_LIFETIME + Duration::from_secs(1))
+                    .unwrap_or(now),
+                response_revision: panel.response_revision,
+            },
+        );
+
+        let mut review_ids = Vec::with_capacity(MAX_PENDING_SNIPPET_REVIEWS + 1);
+        for index in 0..=MAX_PENDING_SNIPPET_REVIEWS {
+            let review_id = uuid::Uuid::new_v4();
+            review_ids.push(review_id);
+            panel.remember_snippet_review(ReviewedCommandSuggestion {
+                command: format!("printf {index}"),
+                target: "ops@server.example:22".into(),
+                session_id: format!("session-{index}"),
+                review_id,
+                reviewed_at: now
+                    .checked_sub(Duration::from_millis(
+                        (MAX_PENDING_SNIPPET_REVIEWS - index) as u64,
+                    ))
+                    .unwrap_or(now),
+                response_revision: panel.response_revision,
+            });
+        }
+
+        assert!(!panel.pending_snippet_reviews.contains_key(&expired_id));
+        assert_eq!(
+            panel.pending_snippet_reviews.len(),
+            MAX_PENDING_SNIPPET_REVIEWS
+        );
+        assert!(!panel.pending_snippet_reviews.contains_key(&review_ids[0]));
+        assert!(
+            panel.pending_snippet_reviews.contains_key(
+                review_ids
+                    .last()
+                    .unwrap_or_else(|| panic!("newest review id"))
+            )
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn reviewed_snippet_binding_rejects_old_response_revision_and_new_response_after_invalidation(
+    cx: &mut TestAppContext,
+) {
+    let (_, panel) = mount(cx);
+    panel.update(cx, |panel, cx| {
+        let reviewed_at = Instant::now();
+        let review_id = uuid::Uuid::new_v4();
+        let suggestion = ReviewedCommandSuggestion {
+            command: "printf reviewed".into(),
+            target: "ops@server.example:22".into(),
+            session_id: "session-A".into(),
+            review_id,
+            reviewed_at,
+            response_revision: panel.response_revision,
+        };
+        panel
+            .pending_snippet_reviews
+            .insert(review_id, suggestion.clone());
+        panel.response_revision = panel.response_revision.wrapping_add(1);
+        assert!(!panel.consume_snippet_review(
+            &suggestion.command,
+            &suggestion.target,
+            &suggestion.session_id,
+            suggestion.review_id,
+            suggestion.reviewed_at,
+            suggestion.response_revision,
+        ));
+
+        let next_review_id = uuid::Uuid::new_v4();
+        let next_review = ReviewedCommandSuggestion {
+            review_id: next_review_id,
+            response_revision: panel.response_revision,
+            ..suggestion
+        };
+        panel
+            .pending_snippet_reviews
+            .insert(next_review_id, next_review.clone());
+        panel.invalidate_request(cx);
+        assert!(!panel.consume_snippet_review(
+            &next_review.command,
+            &next_review.target,
+            &next_review.session_id,
+            next_review.review_id,
+            next_review.reviewed_at,
+            next_review.response_revision,
+        ));
+    });
+}
+
+#[gpui_kit::test]
+fn starting_a_new_request_invalidates_pending_snippet_reviews_before_reply(
+    cx: &mut TestAppContext,
+) {
+    let (_, panel) = mount(cx);
+    panel.update(cx, |panel, cx| {
+        let mut loopback = profile("Loopback");
+        loopback.endpoint = "http://127.0.0.1:1/v1/chat/completions".into();
+        panel.set_profile(Some(loopback), None, cx);
+        panel.prepare(cx);
+        assert!(panel.prepared.is_some());
+
+        let reviewed_at = Instant::now();
+        let review_id = uuid::Uuid::new_v4();
+        let suggestion = ReviewedCommandSuggestion {
+            command: "printf stale".into(),
+            target: panel.host.clone(),
+            session_id: panel.session_id.clone(),
+            review_id,
+            reviewed_at,
+            response_revision: panel.response_revision,
+        };
+        panel.pending_snippet_reviews.insert(review_id, suggestion);
+        let previous_revision = panel.response_revision;
+
+        panel.send(cx);
+
+        assert_ne!(panel.response_revision, previous_revision);
+        assert!(panel.pending_snippet_reviews.is_empty());
+        panel.invalidate_request(cx);
+    });
+}
+
+#[gpui_kit::test]
+fn failed_reply_invalidates_pending_snippet_reviews(cx: &mut TestAppContext) {
+    let (_, panel) = mount(cx);
+    panel.update(cx, |panel, cx| {
+        let reviewed_at = Instant::now();
+        let review_id = uuid::Uuid::new_v4();
+        panel.pending_snippet_reviews.insert(
+            review_id,
+            ReviewedCommandSuggestion {
+                command: "printf stale".into(),
+                target: panel.host.clone(),
+                session_id: panel.session_id.clone(),
+                review_id,
+                reviewed_at,
+                response_revision: panel.response_revision,
+            },
+        );
+        let previous_revision = panel.response_revision;
+
+        panel.finish_request(
+            panel.request_revision,
+            (panel.host.clone(), panel.session_id.clone()),
+            Err(AiError::Transport),
+            cx,
+        );
+
+        assert_ne!(panel.response_revision, previous_revision);
+        assert!(panel.pending_snippet_reviews.is_empty());
+    });
 }
 
 #[gpui_kit::test]

@@ -1,10 +1,10 @@
 //! Explicit bilingual UI messages. Remote content is kept outside translations.
 
-use std::fmt::Display;
+use std::{cell::Cell, fmt::Display, rc::Rc};
 
 use gpui_kit::{
-    App, Global, InteractiveElement, ParentElement, Role, StatefulInteractiveElement, Styled,
-    TestSupportExt, div,
+    AnyTooltip, App, Global, InteractiveElement, ParentElement, Role, StatefulInteractiveElement,
+    Styled, TestSupportExt, base::ElementExt, component::tooltip::Tooltip, div,
 };
 use keelshell_core::Language;
 
@@ -27,17 +27,17 @@ pub fn t(cx: &App, zh: &'static str, en: &'static str) -> &'static str {
     }
 }
 
-/// A tooltip whose visible content follows the live application language.
+/// A managed tooltip whose visible content follows the live application language.
 ///
-/// Kit's string tooltip retains the translation captured by its hover request.
-/// The public GPUI tooltip builder instead owns a Kit tooltip whose element
-/// reads Locale on every render, including while the pointer stays in place.
-/// Use this once per element, without another string or builder tooltip.
+/// The public GPUI tooltip builder owns a Kit tooltip whose element reads
+/// `Locale` on every render, including while the pointer stays in place. This
+/// is the default for application controls and keeps the standard tooltip
+/// lifecycle provided by GPUI Kit.
 pub(crate) trait LocalizedTooltipExt: InteractiveElement {
     /// Attach both complete translations without capturing the current locale.
     fn localized_tooltip(mut self, zh: &'static str, en: &'static str) -> Self {
         self.interactivity().tooltip(move |window, cx| {
-            gpui_kit::component::tooltip::Tooltip::element(move |_, cx| {
+            Tooltip::element(move |_, cx| {
                 let label = t(cx, zh, en);
                 div()
                     .id("localized-tooltip-content")
@@ -54,6 +54,87 @@ pub(crate) trait LocalizedTooltipExt: InteractiveElement {
 }
 
 impl<E: InteractiveElement> LocalizedTooltipExt for E {}
+
+/// A localized tooltip registered from the element's prepaint phase.
+///
+/// GPUI Kit normally manages tooltip overlays at the window root. A custom
+/// native window frame or an input boundary can intercept that managed event
+/// path. This opt-in variant uses the element's resolved bounds to register
+/// the same tooltip directly and is reserved for controls that need that
+/// boundary-safe behavior.
+pub(crate) trait LocalizedPrepaintTooltipExt: InteractiveElement + ParentElement {
+    /// Attach a live bilingual tooltip using the element's resolved bounds.
+    fn localized_prepaint_tooltip(self, zh: &'static str, en: &'static str) -> Self;
+}
+
+#[derive(Default)]
+struct PrepaintTooltipState {
+    hovered: Cell<bool>,
+    pointer: Cell<Option<gpui_kit::Point<gpui_kit::Pixels>>>,
+}
+
+fn apply_prepaint_tooltip<E: InteractiveElement + ParentElement>(
+    element: E,
+    zh: &'static str,
+    en: &'static str,
+) -> E {
+    element.on_prepaint(move |bounds, window, cx| {
+        let state = window.use_keyed_state("localized-prepaint-tooltip", cx, |_, _| {
+            PrepaintTooltipState::default()
+        });
+        // Hit testing is not available during prepaint, so use the
+        // resolved bounds and the window pointer position. The headless
+        // window-border host can briefly report the origin while it
+        // replays a frame. Preserve the last valid pointer through that
+        // transient value and clear only after observing a real leave.
+        let mouse_position = window.mouse_position();
+        if mouse_position != Default::default() {
+            if bounds.contains(&mouse_position) {
+                state.update(cx, |state, _| {
+                    state.pointer.set(Some(mouse_position));
+                    state.hovered.set(true);
+                });
+            } else {
+                state.update(cx, |state, _| {
+                    state.pointer.set(None);
+                    state.hovered.set(false);
+                });
+            }
+        }
+        if !state.read(cx).hovered.get() || window.last_input_was_keyboard() {
+            return;
+        }
+        let mouse_position = state
+            .read(cx)
+            .pointer
+            .get()
+            .unwrap_or_else(|| window.mouse_position());
+        let tooltip = Tooltip::element(move |_, cx| {
+            let label = t(cx, zh, en);
+            div()
+                .id("localized-tooltip-content")
+                .role(Role::Tooltip)
+                .aria_label(label)
+                .max_w(gpui_kit::px(420.))
+                .child(label)
+                .test_support()
+        })
+        .build(window, cx);
+        window.set_tooltip(AnyTooltip {
+            view: tooltip,
+            mouse_position,
+            check_visible_and_update: Rc::new(move |_, window, cx| {
+                state.read(cx).hovered.get() && !window.last_input_was_keyboard()
+            }),
+        });
+    })
+}
+
+impl<E: InteractiveElement + ParentElement> LocalizedPrepaintTooltipExt for E {
+    fn localized_prepaint_tooltip(self, zh: &'static str, en: &'static str) -> Self {
+        apply_prepaint_tooltip(self, zh, en)
+    }
+}
 
 /// An owned status retaining both translations so it can change language later.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -111,10 +192,13 @@ pub fn set_language(language: Language, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{LocalizedTooltipExt, Message, language, set_language, t};
+    use super::{
+        LocalizedPrepaintTooltipExt, LocalizedTooltipExt, Message, language, set_language, t,
+    };
     use gpui_kit::{
-        AppContext, Bounds, Context, IntoElement, ParentElement, Render, Styled, TestAppContext,
-        Window, WindowBounds, WindowOptions,
+        AppContext, Bounds, Context, InteractiveElement, IntoElement, ParentElement, Render,
+        ScrollHandle, StatefulInteractiveElement, Styled, TestAppContext, Window, WindowBounds,
+        WindowOptions,
         component::button::{Button, ButtonVariants},
         div, point, px, size,
         test::TestWindowExt,
@@ -130,6 +214,64 @@ mod tests {
                     .ghost()
                     .label("SSH")
                     .localized_tooltip("新建 SSH 会话", "New SSH session"),
+            )
+        }
+    }
+
+    struct WrappedTooltipFixture {
+        scroll: ScrollHandle,
+    }
+
+    impl Render for WrappedTooltipFixture {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(
+                div()
+                    .id("wrapped-parent")
+                    .size_full()
+                    .focusable()
+                    .role(gpui_kit::accesskit::Role::Tab)
+                    .aria_selected(true)
+                    .h(px(34.))
+                    .w(px(420.))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .rounded(px(6.))
+                    .px_3()
+                    .cursor_pointer()
+                    .hover(|style| style.bg(gpui_kit::rgb(0x202020)))
+                    .active(|style| style.bg(gpui_kit::rgb(0x303030)))
+                    .on_click(|_, _, _| {})
+                    .child(
+                        div()
+                            .id("wrapped-tabs")
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .overflow_x_scroll()
+                            .track_scroll(&self.scroll)
+                            .child(
+                                div()
+                                    .id("wrapped-session-tab")
+                                    .h(px(34.))
+                                    .w(px(184.))
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .child(
+                                        Button::new("wrapped-live-locale-tooltip")
+                                            .ghost()
+                                            .compact()
+                                            .label("SSH")
+                                            .localized_prepaint_tooltip(
+                                                "新建 SSH 会话",
+                                                "New SSH session",
+                                            )
+                                            .on_click(|_, _, _| {}),
+                                    ),
+                            ),
+                    ),
             )
         }
     }
@@ -184,6 +326,88 @@ mod tests {
             })
             .unwrap_or_else(|error| panic!("translate still-hovered tooltip: {error}"));
         }
+    }
+
+    #[gpui_kit::test]
+    fn wrapped_button_tooltip_retranslates_without_pointer_movement(cx: &mut TestAppContext) {
+        let (window, _) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            set_language(Language::En, cx);
+            gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                        point(px(0.), px(0.)),
+                        size(px(640.), px(400.)),
+                    ))),
+                    ..Default::default()
+                },
+                cx,
+                |_, cx| {
+                    cx.new(|_| WrappedTooltipFixture {
+                        scroll: ScrollHandle::new(),
+                    })
+                },
+            )
+            .unwrap_or_else(|error| panic!("wrapped tooltip test window: {error}"))
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.hover("wrapped-live-locale-tooltip", cx);
+        })
+        .unwrap_or_else(|error| panic!("hover wrapped localized button: {error}"));
+        cx.run_until_parked();
+        cx.dispatcher.advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("localized-tooltip-content").label(),
+                Some("New SSH session")
+            );
+        })
+        .unwrap_or_else(|error| panic!("show wrapped hovered tooltip: {error}"));
+    }
+
+    #[gpui_kit::test]
+    fn wrapped_button_tooltip_survives_a_second_frame_before_hover(cx: &mut TestAppContext) {
+        let (window, _) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            set_language(Language::En, cx);
+            gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                        point(px(0.), px(0.)),
+                        size(px(640.), px(400.)),
+                    ))),
+                    ..Default::default()
+                },
+                cx,
+                |_, cx| {
+                    cx.new(|_| WrappedTooltipFixture {
+                        scroll: ScrollHandle::new(),
+                    })
+                },
+            )
+            .unwrap_or_else(|error| panic!("second-frame tooltip test window: {error}"))
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.simulate_next_frame(cx);
+            window.render_frame(cx);
+            window.hover("wrapped-live-locale-tooltip", cx);
+        })
+        .unwrap_or_else(|error| panic!("hover second-frame localized button: {error}"));
+        cx.run_until_parked();
+        cx.dispatcher.advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("localized-tooltip-content").label(),
+                Some("New SSH session")
+            );
+        })
+        .unwrap_or_else(|error| panic!("show second-frame hovered tooltip: {error}"));
     }
 
     #[gpui_kit::test]

@@ -305,6 +305,8 @@ enum AfterSave {
     },
     SnippetSaved {
         panel: EntityId,
+        modal_generation: u64,
+        configuration_epoch: u64,
     },
     SnippetDeleted {
         id: uuid::Uuid,
@@ -798,17 +800,38 @@ impl Workspace {
                     session_id,
                     review_id,
                     reviewed_at,
-                } => view.open_ai_snippet_editor(
-                    ReviewedCommandSource {
+                    response_revision,
+                } => {
+                    let source = ReviewedCommandSource {
                         original_command: command.clone(),
                         target: target.clone(),
                         session_id: session_id.clone(),
                         review_id: *review_id,
                         reviewed_at: *reviewed_at,
-                    },
-                    window,
-                    cx,
-                ),
+                        response_revision: *response_revision,
+                    };
+                    if !view.open_ai_snippet_editor(source, window, cx) {
+                        return;
+                    }
+                    let accepted = panel.update(cx, |panel, _| {
+                        panel.consume_snippet_review(
+                            command,
+                            target,
+                            session_id,
+                            *review_id,
+                            *reviewed_at,
+                            *response_revision,
+                        )
+                    });
+                    if !accepted {
+                        view.close_snippet_modal(window, cx);
+                        view.status = Message::new(
+                            "AI 审核结果已过期、重复或不一致，未打开片段编辑器；请重新审核。",
+                            "The AI review was stale, duplicated or inconsistent. The snippet editor was not opened. Review it again.",
+                        );
+                        cx.notify();
+                    }
+                }
                 AssistantEvent::Suggestion {
                     command,
                     session_id,
@@ -2633,12 +2656,38 @@ impl Workspace {
                                 crate::design::apply_settings(&view.state.settings, Some(window), cx);
                                 view.status = Message::new("外观偏好已保存", "Appearance preference saved");
                             }
-                            AfterSave::SnippetSaved { panel } => {
-                                if view.snippet_editor.as_ref().is_some_and(|editor| editor.entity_id() == panel) {
-                                    view.snippet_editor = None; view.snippet_subscription = None;
+                            AfterSave::SnippetSaved {
+                                panel,
+                                modal_generation,
+                                configuration_epoch,
+                            } => {
+                                if view.snippet_save_callback_current(
+                                    panel,
+                                    modal_generation,
+                                    configuration_epoch,
+                                    true,
+                                ) {
+                                    view.snippet_editor = None;
+                                    view.snippet_subscription = None;
+                                    view.status = Message::new(
+                                        "命令片段已保存",
+                                        "Command snippet saved",
+                                    );
+                                    view.focus_current_surface(window, cx);
+                                } else {
+                                    view.release_stale_snippet_save(
+                                        panel,
+                                        Message::new(
+                                            "片段已保存，但当前编辑器状态已变化；草稿已保留，请核对后继续。",
+                                            "The snippet was saved, but the editor state changed. The draft was retained for review.",
+                                        ),
+                                        cx,
+                                    );
+                                    view.status = Message::new(
+                                        "命令片段已保存；当前编辑器状态已变化，草稿已保留。",
+                                        "Command snippet saved; the current editor state changed, so its draft was retained.",
+                                    );
                                 }
-                                view.status = Message::new("命令片段已保存", "Command snippet saved");
-                                view.focus_current_surface(window, cx);
                             }
                             AfterSave::SnippetDeleted { id } => {
                                 if view.snippet_delete.as_ref().is_some_and(|snippet| snippet.id == id) { view.snippet_delete = None; }
@@ -2807,8 +2856,39 @@ impl Workspace {
                         if let AfterSave::BatchAudit { records } = &after {
                             view.pending_batch_audits.extend(records.iter().cloned());
                         }
-                        if matches!(&after, AfterSave::SnippetSaved { .. }) && let Some(panel) = &view.snippet_editor {
-                            panel.update(cx, |panel, cx| panel.set_error(Message::detail("保存失败，草稿已保留；配置冲突时请重启后重试", "Save failed; draft preserved. Restart after a configuration conflict", &error), cx));
+                        if let AfterSave::SnippetSaved {
+                            panel,
+                            modal_generation,
+                            configuration_epoch,
+                        } = &after
+                            && view.snippet_save_callback_current(
+                                *panel,
+                                *modal_generation,
+                                *configuration_epoch,
+                                false,
+                            )
+                            && let Some(panel) = &view.snippet_editor
+                        {
+                            panel.update(cx, |panel, cx| {
+                                panel.set_error(
+                                    Message::detail(
+                                        "保存失败，草稿已保留；配置冲突时请重启后重试",
+                                        "Save failed; draft preserved. Restart after a configuration conflict",
+                                        &error,
+                                    ),
+                                    cx,
+                                )
+                            });
+                        } else if let AfterSave::SnippetSaved { panel, .. } = &after {
+                            view.release_stale_snippet_save(
+                                *panel,
+                                Message::detail(
+                                    "保存结果已过期，草稿已解锁并保留",
+                                    "The save result is stale; the draft was unlocked and retained",
+                                    &error,
+                                ),
+                                cx,
+                            );
                         }
                         let organization_failure = Message::detail(
                             "保存失败，草稿已保留；如配置已被修改，请重启后重试",
@@ -2993,16 +3073,65 @@ impl Workspace {
         message: Message,
         cx: &mut Context<Self>,
     ) {
-        let AfterSave::SnippetSaved { panel } = after else {
+        let AfterSave::SnippetSaved { panel, .. } = after else {
             return;
         };
-        if let Some(editor) = self
-            .snippet_editor
-            .as_ref()
-            .filter(|editor| editor.entity_id() == *panel)
+        if self.snippet_editor_matches(*panel)
+            && let Some(editor) = self.snippet_editor.as_ref()
         {
             editor.update(cx, |editor, cx| editor.set_error(message, cx));
         }
+    }
+
+    fn snippet_editor_matches(&self, panel: EntityId) -> bool {
+        self.snippet_editor
+            .as_ref()
+            .is_some_and(|editor| editor.entity_id() == panel)
+    }
+
+    fn release_stale_snippet_save(
+        &self,
+        panel: EntityId,
+        message: Message,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(editor) = self
+            .snippet_editor
+            .as_ref()
+            .filter(|editor| editor.entity_id() == panel)
+        {
+            editor.update(cx, |editor, cx| editor.set_error(message, cx));
+        }
+    }
+
+    fn snippet_editor_callback_current(&self, panel: EntityId, modal_generation: u64) -> bool {
+        self.snippet_editor_matches(panel) && self.pane_input_generation() == modal_generation
+    }
+
+    fn snippet_save_callback_current(
+        &self,
+        panel: EntityId,
+        modal_generation: u64,
+        configuration_epoch: u64,
+        success: bool,
+    ) -> bool {
+        let expected_epoch = if success {
+            configuration_epoch.wrapping_add(1)
+        } else {
+            configuration_epoch
+        };
+        self.snippet_editor_callback_current(panel, modal_generation)
+            && self.configuration_epoch == expected_epoch
+            && self.closing.is_none()
+            && self.close_review.is_none()
+            && !self.state_reloading
+            && !self.configuration_invalidated
+            && self.configuration_recovery.is_none()
+            && self.vault_settings.is_none()
+            && self.profile_sync.is_none()
+            && self.configuration_gate.lock().is_ok_and(|gate| {
+                gate.available() && (!success || gate.current(self.state.snapshot, expected_epoch))
+            })
     }
 
     fn import_openssh_connections(&mut self, window: &mut Window, cx: &mut Context<Self>) {

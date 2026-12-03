@@ -1,6 +1,6 @@
 //! Remote workspace composition: compact tabs, host monitor, terminal, command bar, files.
 use super::*;
-use crate::i18n::LocalizedTooltipExt;
+use crate::i18n::{LocalizedPrepaintTooltipExt, LocalizedTooltipExt};
 use gpui_kit::{
     assets::IconName,
     base::FocusTrapElement,
@@ -22,7 +22,7 @@ impl SessionTabStatus {
     pub(crate) fn from_terminal(terminal: &TerminalView) -> Self {
         if terminal.end_reason().is_some() {
             Self::Ended
-        } else if terminal.is_open() {
+        } else if terminal.session_tab_connected() {
             Self::Connected
         } else {
             Self::Pending
@@ -61,6 +61,7 @@ impl SessionTabProjection {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn apply_session_status_dot_style<E: gpui_kit::Styled>(
     element: &mut E,
     projection: &SessionTabProjection,
@@ -636,13 +637,7 @@ impl Workspace {
                 _ => visual.warning,
             };
         }
-        // Starting and inactive terminals also have no end reason. Success
-        // requires the same current readiness check that gates terminal input.
-        if terminal.read(cx).is_open() {
-            visual.success
-        } else {
-            visual.warning
-        }
+        SessionTabProjection::from_terminal(terminal.read(cx)).color(visual)
     }
 
     // Finish each child behind a call boundary so debug builder temporaries
@@ -681,6 +676,14 @@ impl Workspace {
             let terminal_view = terminal.read(cx);
             let projection = SessionTabProjection::from_terminal(terminal_view);
             let tab_status = projection.status;
+            // Both tab indicators must use one effective color. Live sessions
+            // follow the fresh lifecycle projection, while restored tabs keep
+            // their missing-profile state visible.
+            let status_color = if self.restored_tabs.contains_key(&terminal_id) {
+                self.session_status_color(Some(terminal), cx)
+            } else {
+                projection.color(visual)
+            };
             let status_description = format!(
                 "{}: {}",
                 t(cx, "状态", "Status"),
@@ -693,7 +696,7 @@ impl Workspace {
                 .h(px(7.))
                 .flex_shrink_0()
                 .rounded_full();
-            apply_session_status_dot_style(&mut status_dot, &projection, visual);
+            status_dot.style().background = Some(rgb(status_color).into());
             let session_title = self.session_title(terminal_id, cx);
             tabs = tabs.child(
                 div()
@@ -783,7 +786,7 @@ impl Workspace {
                             .test_support()
                             .size(px(6.))
                             .rounded(px(3.))
-                            .bg(rgb(self.session_status_color(Some(terminal), cx))),
+                            .bg(rgb(status_color)),
                     )
                     .when(tab_status == SessionTabStatus::Ended, |tab| {
                         tab.child(
@@ -795,26 +798,21 @@ impl Workspace {
                         )
                     })
                     .child(
-                        div()
-                            .id(("close-tab-tooltip", index))
-                            .test_support()
+                        Button::new(("close-tab", index))
+                            .ghost()
+                            .compact()
                             .flex_shrink_0()
-                            .localized_tooltip("关闭 SSH 会话", "Close SSH session")
-                            .child(
-                                Button::new(("close-tab", index))
-                                    .ghost()
-                                    .compact()
-                                    .label("×")
-                                    .accessibility_label(format!(
-                                        "{}: {}",
-                                        t(cx, "关闭 SSH 会话", "Close SSH session"),
-                                        session_title,
-                                    ))
-                                    .on_click(cx.listener(move |view, _, window, cx| {
-                                        cx.stop_propagation();
-                                        view.close_session_tab(terminal_id, window, cx);
-                                    })),
-                            ),
+                            .localized_prepaint_tooltip("关闭 SSH 会话", "Close SSH session")
+                            .label("×")
+                            .accessibility_label(format!(
+                                "{}: {}",
+                                t(cx, "关闭 SSH 会话", "Close SSH session"),
+                                session_title,
+                            ))
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                cx.stop_propagation();
+                                view.close_session_tab(terminal_id, window, cx);
+                            })),
                     ),
             );
         }

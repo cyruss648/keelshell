@@ -1,4 +1,4 @@
-# KeelShell 当前交接 — 2026-12-02
+# KeelShell 当前交接 — 2026-12-03
 
 完整产品、FILE-05/M4、三平台原生桌面与发行仍进行中。
 本页维护当前入口；先读[路线](ROADMAP.md)，再查对应精确记录。
@@ -17,21 +17,28 @@ SHA-256 分别为 `a8287b43bd112ffa569bae6fe0dc1021e0341819e15b45425d5061048bbab
 `43c37301daf54260c50baead08b71ff49140bd4c96a0d45b3f82aa7b453d82d8`。
 更早历史从对应归档及 Git 查阅，不再整段追加历史成绩。
 
-## 2026-12-02 最新接续
+## 2026-12-03 最新接续
 
-当前交接工作树的源码基线为 `8013011`，工作区还包含待提交的 AI 审核命令片段保存、
-workspace 依赖集中化和对应测试变更。Rust/Cargo 实测为 `1.100.1`，仓库没有
-`rust-version`、`rust-toolchain.toml` 或其它工具链 pin，因此 Cargo 默认使用当前开发
-环境或 CI 提供的工具链。直接 registry 依赖继续只使用 `x.y`，Cargo.lock 保留解析出的
-patch 版本。
+当前交接工作树最后一个已提交源码基线为 `4499c16`，工作区还包含待提交的 AI 审核
+绑定一次性消费、保存回调上下文校验、标签栏生命周期投影、tooltip 入口、传输关闭门禁、
+worker 失败终态、尾部输出排空、审核绑定回收和对应测试变更。
+`8013011` 是本批状态文档的前一个基线。Rust/Cargo 实测为 `1.100.1`，workspace
+现在集中声明最低 Rust 版本 `1.100`，六个成员 crate 通过 workspace 继承。项目没有
+`rust-toolchain.toml` 或其它精确 toolchain pin，因此 Cargo 继续使用当前开发环境或
+CI 提供的工具链。直接 registry 依赖继续只使用 `x.y`，Cargo.lock 保留解析出的 patch
+版本。精确配置与读回见[ADR0166](adr/0166-workspace-rust-msrv.md)及[测试记录](testing/records/2026-12-03-rust-1-100-msrv.md)。
 
 AI 助手的 shell 建议和诊断计划步骤现在统一通过 `AssistantEvent::SaveSuggestion` 进入
 片段保存流程。事件携带审核后的命令正文、target、session identity、review ID 和
-`reviewed_at`。Workspace 在打开草稿和最终保存前重新检查活动会话、会话状态、target、
+`reviewed_at`。Workspace 在打开草稿和最终保存前重新检查 response revision、活动会话、会话状态、target、
 审核有效期和配置写入状态。已审核命令正文在编辑器中锁定，第一次保存点击只进入二次
 确认，配置冲突或失败会保留完整草稿。保存结果只写普通本地片段，不写入 session、
-target、凭据、AI 上下文或 review 状态。当前专项已通过命令审核目标 5 项、片段编辑器
-11 项和 AI 片段保存 6 项，完整门禁与独立复核仍待绑定最终提交。
+target、凭据、AI 上下文或 review 状态。审核事件现在绑定 response revision，并在消费
+前核对命令、target、session、review ID、reviewed_at 和 revision，消费后立即删除绑定。
+保存回调绑定 editor identity、modal generation 和 configuration epoch，迟到结果不能关闭
+替换后的编辑器。当前续接专项为命令审核目标 1 项、片段编辑器 11 项、AI 片段保存 10 项、
+审核绑定 3 项、session tabs 9 项和 tooltip i18n 5 项通过。传输关闭门禁、生命周期、
+ZModem 和 SSH bridge 专项、修复后的完整门禁与最终独立复核均已完成，P0–P3 发现为 0。
 
 workspace 依赖策略已经集中到根 `Cargo.toml` 的 `[workspace.dependencies]`。成员 crate
 中的直接依赖均通过 `workspace = true` 继承，`scripts/check.py --policy-only`、
@@ -43,8 +50,26 @@ workspace 依赖策略已经集中到根 `Cargo.toml` 的 `[workspace.dependenci
 不会自动重试。`workspace::tests::windows::` 为 `19 passed / 0 failed`，受影响包严格
 Clippy 通过，详见[ADR0164](adr/0164-window-close-review-surface.md)和
 [测试记录](testing/records/2026-12-02-window-close-review.md)。
-本批完整 `scripts/check.py`、独立非作者复核、真实 SSH/Podman 长流程、macOS 多窗口、
-Windows/Linux 桌面、IME、VoiceOver、签名、公证和安装验收仍开放。
+本批独立非作者复核、真实 SSH/Podman 长流程、macOS 多窗口、Windows/Linux 桌面、
+IME、VoiceOver、签名、公证和安装验收仍开放。
+
+本次续接已按 `docs/testing/SHARED_TARGET.md` 清理当前应用包的共享 target 产物，
+以 Rust/Cargo 1.100.1 重新进入验证。上一轮完整门禁发现 `remote_only` 架构守护测试
+把根 workspace 中供其他 crate 使用的 `nix` 误判成 session 的本地终端后端依赖；
+修正为检查 session 实际依赖和根表中的禁用 `portable-pty` 后，第二轮
+`python3 -B scripts/check.py` 已 exit 0。随后独立复核检查了 closed lifecycle producer
+在前台 poll 前的普通 terminal 输入路径，确认既有 `end_reason()` 已经让 `is_open()`
+和 `try_write()` fail closed。此前添加的等价 `lifecycle_end_published()` 判断已移除，
+并保留对应回归测试。复核同时保留 `try_write()` 检查到发送之间的并发时间窗作为未关闭
+边界。该 529/3 和 1422/0/2 结果属于 TransportGate 修复前源码，不能代签当前工作树。
+当前修复后的 lifecycle 回归 4 项、审核绑定回归 1 项、SSH bridge 15 项、ZModem
+关闭控制 1 项和 worker 启动错误显示 1 项均已通过，详见
+[传输关闭门禁记录](testing/records/2026-12-03-transport-close-gate-and-review-binding.md)。
+修复后的完整门禁已完成所有阶段，workspace 测试解析为 `3505 passed / 0 failed / 68 ignored`，
+其中 `keelshell-app` 为 `1428 passed / 0 failed / 2 ignored`，Python 工具测试为
+`529 passed / 3 skipped`。随后用独立日志回执重新运行完整门禁，`scripts/check.py`
+返回 `0`。独立复核以当前工作树有效内容为对象，P0–P3 均为 0，没有发现阻断合并的
+问题。当前只剩提交、远端读回和按用户交接要求完成 main 整合与资源清理。
 
 MCP 完整文件审核固定目标栏增量已经完成源码实现、专项回归和工程门禁复核。
 固定栏显示审阅标题、完整安全化连接名称、审核状态和规范远端路径；
@@ -357,8 +382,9 @@ Python 主 discovery 各 293 run，skipped 为 34／2／2；包装与 helper 独
 - AI 上下文发送与命令／文件动作分别显式审核，不能自主执行；host key 变化 fail closed。
   凭据默认短暂驻留，显式保存只用 OS store 或认证加密 vault，不写明文或主密码。
 - 保留 UNKNOWN、quarantine、pending mutation 与 close hold，不自动重放未知写入。
-- 直接 registry 依赖只用 x.y，Cargo.lock 保留 patch；不 pin toolchain、不设 rust-version。
-  本机已观察 Rust/Cargo1.100.1；zip锁9.6.1、声明9.6，uuid锁1.29.3、声明1.29。
+- 直接 registry 依赖只用 x.y，Cargo.lock 保留 patch；workspace 集中声明最低 Rust
+  `1.100`，不 pin 精确 toolchain。本机已观察 Rust/Cargo1.100.1；zip锁9.6.1、
+  声明9.6，uuid锁1.29.3、声明1.29。
   2026-11-17本批最新完整官方metadata快照37包／113声明全部通过；
   前批部分失败保留，不扩大到间接依赖、Actions或未来版本。
 - 用户已授权及时普通提交／推送和 tag Releases、本地 Podman 联调；不含覆盖安装或遥测。

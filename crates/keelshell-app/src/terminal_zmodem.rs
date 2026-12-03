@@ -181,8 +181,15 @@ impl TerminalView {
     }
 
     pub(super) fn retry_zmodem_resume(&mut self) {
+        if !self.is_open() {
+            self.zmodem.pending_resumes.clear();
+            return;
+        }
         while let Some(id) = self.zmodem.pending_resumes.pop_front() {
-            match self.outgoing.try_send(TerminalCommand::ResumeInput(id)) {
+            match self
+                .transport_closed
+                .try_send(&self.outgoing, TerminalCommand::ResumeInput(id))
+            {
                 Ok(()) => {}
                 Err(mpsc::TrySendError::Full(_)) => {
                     self.zmodem.pending_resumes.push_front(id);
@@ -443,7 +450,7 @@ impl TerminalView {
     }
 
     fn zmodem_control(&mut self, control: ZmodemControl, cx: &mut Context<Self>) {
-        let Some(current) = self.zmodem.current.as_mut() else {
+        let Some(current) = self.zmodem.current.as_ref() else {
             return;
         };
         if matches!(current.stage, Stage::Ended | Stage::Cancelling) {
@@ -470,10 +477,13 @@ impl TerminalView {
         }
         let cancelling = matches!(control, ZmodemControl::Cancel { .. });
         match self
-            .outgoing
-            .try_send(TerminalCommand::Zmodem(Box::new(control)))
+            .transport_closed
+            .try_send(&self.outgoing, TerminalCommand::Zmodem(Box::new(control)))
         {
             Ok(()) => {
+                let Some(current) = self.zmodem.current.as_mut() else {
+                    return;
+                };
                 current.stage = if cancelling {
                     Stage::Cancelling
                 } else {
@@ -483,12 +493,18 @@ impl TerminalView {
                 current.feedback = Message::new("正在处理本次操作…", "Processing this operation…");
             }
             Err(mpsc::TrySendError::Full(_)) => {
+                let Some(current) = self.zmodem.current.as_mut() else {
+                    return;
+                };
                 current.feedback = Message::new(
                     "终端操作队列已满，本次操作未提交；请稍后重新点击。",
                     "The terminal operation queue is full. This action was not submitted; try again.",
                 );
             }
             Err(mpsc::TrySendError::Disconnected(_)) => {
+                let Some(current) = self.zmodem.current.as_mut() else {
+                    return;
+                };
                 current.feedback = Message::new(
                     "终端连接已关闭，本次操作未提交。",
                     "The terminal connection is closed. This action was not submitted.",

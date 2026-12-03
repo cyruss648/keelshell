@@ -45,6 +45,10 @@ impl InputQueue {
         self.writes.is_empty() && self.resize.is_none() && self.controls.is_empty()
     }
 
+    pub fn write_bytes(&self) -> usize {
+        self.bytes
+    }
+
     pub fn pop(&mut self) -> Option<TerminalCommand> {
         if let Some(control) = self.controls.pop_front() {
             return Some(control);

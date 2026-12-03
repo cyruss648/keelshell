@@ -18,21 +18,24 @@ fn assert_indicator_color(
     expected: u32,
     scene: &str,
 ) {
-    let indicator = window.find(id);
+    let id = id.into();
+    let indicator = window.find(id.clone());
     assert!(
         indicator.visible(),
-        "{scene}: connection indicator is visible"
+        "{scene} ({id:?}): connection indicator is visible"
     );
     let bounds = indicator.bounds().scale(window.scale_factor());
     let quad = window
         .painted_quads()
         .into_iter()
         .find(|quad| quad.bounds == bounds)
-        .unwrap_or_else(|| panic!("{scene}: no painted connection indicator at {bounds:?}"));
+        .unwrap_or_else(|| {
+            panic!("{scene} ({id:?}): no painted connection indicator at {bounds:?}")
+        });
     assert_eq!(
         quad.background,
         gpui_kit::Background::from(rgb(expected)),
-        "{scene}: painted connection state"
+        "{scene} ({id:?}): painted connection state"
     );
 }
 
@@ -66,6 +69,7 @@ fn connection_indicators_follow_lifecycle_and_active_tab_in_all_themes(cx: &mut 
             false,
         ),
     ] {
+        let ended = matches!(&state, TransportState::Ended(_));
         source.send_replace(state);
         panes[0].terminal.update(cx, |terminal, cx| {
             terminal.status = message;
@@ -91,6 +95,8 @@ fn connection_indicators_follow_lifecycle_and_active_tab_in_all_themes(cx: &mut 
                         );
                         let expected = if connected {
                             visual.success
+                        } else if ended {
+                            visual.muted
                         } else {
                             visual.warning
                         };
@@ -103,7 +109,19 @@ fn connection_indicators_follow_lifecycle_and_active_tab_in_all_themes(cx: &mut 
                         );
                         assert_indicator_color(
                             window,
+                            ("session-status-dot", 0usize),
+                            expected,
+                            &scene,
+                        );
+                        assert_indicator_color(
+                            window,
                             ("session-tab-status", 1usize),
+                            visual.success,
+                            &scene,
+                        );
+                        assert_indicator_color(
+                            window,
+                            ("session-status-dot", 1usize),
                             visual.success,
                             &scene,
                         );

@@ -43,6 +43,7 @@ pub(crate) struct ReviewedCommandSource {
     pub(crate) session_id: String,
     pub(crate) review_id: Uuid,
     pub(crate) reviewed_at: Instant,
+    pub(crate) response_revision: u64,
 }
 
 /// A reviewed AI source cannot be admitted into the snippet save flow when one
@@ -57,6 +58,8 @@ pub(crate) enum ReviewedCommandSourceIssue {
     EmptySession,
     InvalidSession,
     MissingReviewId,
+    ResponseChanged,
+    FutureTimestamp,
     Expired,
     SessionUnavailable,
     TargetChanged,
@@ -89,6 +92,9 @@ impl ReviewedCommandSource {
         }
         if self.review_id.is_nil() {
             return Some(ReviewedCommandSourceIssue::MissingReviewId);
+        }
+        if self.reviewed_at > now {
+            return Some(ReviewedCommandSourceIssue::FutureTimestamp);
         }
         if now
             .checked_duration_since(self.reviewed_at)

@@ -1,4 +1,4 @@
-# 当前开发路线 — 2026-12-02
+# 当前开发路线 — 2026-12-03
 
 完整产品继续开发，FILE-05/M4、原生桌面和六目标发行仍开放。
 先读[当前交接](HANDOFF.md)，按[能力台账](product/CAPABILITIES.md)和各批精确记录接续。
@@ -8,15 +8,16 @@
 SHA-256 为 `43c37301daf54260c50baead08b71ff49140bd4c96a0d45b3f82aa7b453d82d8`；
 历史状态不覆盖当前授权或精确源码回执。
 
-## 2026-12-02 当前批次
+## 2026-12-03 当前批次
 
 - MCP 文件审核固定目标栏已实现，覆盖固定目标身份、审核状态、规范远端路径、长路径横向检查、长 diff 纵向检查和固定底部操作区。
 - 窗口关闭审核已补齐关闭意图、聚合范围、稳定窗口序号、主机上下文、会话／文件草稿摘要和未知清理提示。19 项窗口专项与受影响包严格 Clippy 已通过，见[ADR0164](adr/0164-window-close-review-surface.md)和[测试记录](testing/records/2026-12-02-window-close-review.md)。
 - `workspace::tests::mcp::first_proposal` 专项 5/0/0 通过，测试矩阵覆盖三主题、Light/Dark、中文/英文、900×580 和 1440×900。
-- AI shell 建议和诊断计划步骤已统一为 `SaveSuggestion` 审核事件。Workspace 在打开草稿和最终保存前重新核对 session、target、审核有效期和配置状态，编辑器锁定审核正文并要求二次确认。专项回归为命令审核目标 5 项、片段编辑器 11 项、AI 片段保存 6 项通过。
+- `TransportGate` 已贯通终端命令入队、SSH bridge 关闭检查、生命周期投影和 ZModem 的恢复与控制命令。worker 创建失败会保留原始启动错误并发布 `ConnectionClosed(Unknown)`，已确认 shell 终态后继续排空尾部输出，审核绑定会清理过期记录并限制为 32 项。生命周期回归 4 项、审核绑定回收 1 项、SSH bridge 15 项、ZModem 关闭控制 1 项和 worker 启动错误显示 1 项均已通过，见[ADR0165](adr/0165-transport-close-gate-and-review-binding-bounds.md)和[专项记录](testing/records/2026-12-03-transport-close-gate-and-review-binding.md)。
+- AI shell 建议和诊断计划步骤已统一为 `SaveSuggestion` 审核事件。审核绑定按 response revision 一次性消费，Workspace 在打开草稿和最终保存前重新核对 response revision、session、target、审核有效期和配置状态，保存回调继续绑定 editor identity、modal generation 和 configuration epoch，编辑器锁定审核正文并要求二次确认。当前续接专项为命令审核目标 1 项、片段编辑器 11 项、AI 片段保存 10 项、审核绑定 3 项、session tabs 9 项和 tooltip i18n 5 项通过。
 - 直接依赖已经集中到根 `Cargo.toml` 的 `[workspace.dependencies]`，成员 crate 统一使用 `workspace = true`。策略测试、元数据检查和 Rust/Cargo 1.100.1 下的 focused gate 已通过。
 - 首次完整门禁的 1405/4/2 失败原件继续保留，四个失败属于既有 scheduled 测试的时间／输出竞态。随后最终统一门禁已 `exit0/reaped`，Rust 工作区 1409/0/2、Python 526 run/3 skipped，格式化、严格 Clippy、依赖政策及 readiness、observer、small-stack controller 全部通过，见[本批测试记录](testing/records/2026-11-17-mcp-pinned-file-target.md)。
-- 当前新增源码的独立复核和完整 `scripts/check.py` 尚未绑定最终整合提交。原生新固定目标栏的完整待审提案证据、AI 真实供应商和三平台原生编辑器流程尚未形成。完整产品、三平台原生桌面、FILE-05/M4、发行和跨平台辅助技术验收继续开放。
+- 上一轮完整门禁发现 `remote_only` 架构守护测试误读根 workspace 依赖，已修正为区分 package 实际依赖和 workspace 集中声明。修复前源码的第二轮 `scripts/check.py` 为 exit 0，Python 529 通过/3 跳过、应用 1422 通过/0 失败/2 忽略。当前 TransportGate、审核绑定回收和 workspace Rust 最低版本声明源码的完整门禁已返回 0，workspace 为 `3505 passed / 0 failed / 68 ignored`，应用为 `1428 passed / 0 failed / 2 ignored`，三个 controller 阶段均完成。独立复核 P0–P3 均为 0。原生新固定目标栏的完整待审提案证据、AI 真实供应商和三平台原生编辑器流程尚未形成。完整产品、三平台原生桌面、FILE-05/M4、发行和跨平台辅助技术验收继续开放。
 
 ## 产品与工程约束
 
@@ -26,8 +27,9 @@ SHA-256 为 `43c37301daf54260c50baead08b71ff49140bd4c96a0d45b3f82aa7b453d82d8`�
   新主题只扩展 registry、Palette、组件形状与 chrome token，业务视图不按 theme ID 分支。
 - AI 上下文发送与每项命令／文件动作分别显式审核，模型不能自主执行；host key 变化 fail closed。
 - 凭据默认短暂驻留；显式持久化使用 OS 凭据库或认证加密 vault，普通配置与日志不保存凭据。
-- 所有直接 registry 依赖要求仅用 `x.y`，Cargo.lock 保留 patch 解析；不 pin Rust 工具链、不设 `rust-version`，
-  默认使用当前开发环境／CI 提供的受支持工具链，本机版本观察不转成产品 MSRV。
+- 所有直接 registry 依赖要求仅用 `x.y`，Cargo.lock 保留 patch 解析；workspace 集中声明
+  Rust 最低版本 `1.100`，不 pin 精确 Rust 工具链，默认使用当前开发环境／CI 提供的
+  受支持工具链。
 - 代码门禁、非作者复核、真实联调、原生桌面和发行安装分别验收；编译、模拟、headless 不代签 native。
 - 共享 target 同时只允许一个构建任务；切换源码归属遵循[共享 target 合同](testing/SHARED_TARGET.md)。
 

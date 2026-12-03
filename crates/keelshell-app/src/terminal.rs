@@ -2,9 +2,9 @@
 use std::{
     ops::Range,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, SyncSender},
+        mpsc::{self, Receiver, SyncSender, TrySendError},
     },
     time::{Duration, Instant},
 };
@@ -43,6 +43,60 @@ use output::{FRAME_ANSI_EVENTS, FRAME_BYTES, FRAME_TRANSPORT_EVENTS, OutputQueue
 pub(crate) use zmodem::Safety as ZmodemSafety;
 
 actions!(terminal, [QuitTerminalApp]);
+
+/// Coordinates terminal command admission with the transport's close marker.
+///
+/// The lock closes the check-to-send gap on the bounded command queue. The
+/// bridge still performs its own close checks before protocol and SSH writes.
+pub(crate) struct TransportGate {
+    closed: AtomicBool,
+    send_lock: Mutex<()>,
+}
+
+#[derive(Default)]
+struct InputFlushReport {
+    accepted_write_bytes: usize,
+    closed: bool,
+    discarded: bool,
+}
+
+impl Default for TransportGate {
+    fn default() -> Self {
+        Self {
+            closed: AtomicBool::new(false),
+            send_lock: Mutex::new(()),
+        }
+    }
+}
+
+impl TransportGate {
+    pub(crate) fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn close(&self) {
+        let _guard = match self.send_lock.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        self.closed.store(true, Ordering::Release);
+    }
+
+    fn try_send(
+        &self,
+        outgoing: &SyncSender<TerminalCommand>,
+        command: TerminalCommand,
+    ) -> Result<(), TrySendError<TerminalCommand>> {
+        let _guard = match self.send_lock.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if self.is_closed() {
+            return Err(TrySendError::Disconnected(command));
+        }
+        outgoing.try_send(command)
+    }
+}
 
 /// Register an owned transport thread; the closure must close its session before returning.
 pub fn spawn_transport_worker(
@@ -143,12 +197,14 @@ pub struct TerminalView {
     output: OutputQueue,
     outgoing: SyncSender<TerminalCommand>,
     cancelled: Arc<AtomicBool>,
+    transport_closed: Arc<TransportGate>,
     completion: Option<workers::Completion>,
     completion_seen: bool,
     pending: InputQueue,
     exited: bool,
     started: bool,
     input_error: Option<String>,
+    startup_error: Option<Message>,
     bounds: Option<Bounds<Pixels>>,
     cell_width: f32,
     line_height: f32,
@@ -245,12 +301,14 @@ impl TerminalView {
             output: OutputQueue::default(),
             outgoing,
             cancelled,
+            transport_closed: Arc::new(TransportGate::default()),
             completion: None,
             completion_seen: false,
             pending: InputQueue::default(),
             exited: true,
             started: false,
             input_error: None,
+            startup_error: None,
             bounds: None,
             cell_width: font_size * 0.61,
             line_height: font_size * 1.5,
@@ -279,6 +337,26 @@ impl TerminalView {
 
     pub(crate) fn attach_transport_target(&mut self, target: String) {
         self.transport_target = Some(target);
+    }
+
+    pub(crate) fn attach_transport_closed(&mut self, closed: Arc<TransportGate>) {
+        self.transport_closed = closed;
+    }
+
+    /// Preserve a worker-registration diagnostic as the terminal's visible
+    /// startup result even though its lifecycle also ends with an unknown
+    /// connection cause.
+    pub(crate) fn attach_transport_start_error(&mut self, error: String) {
+        let message = Message::detail(
+            "远程终端启动失败",
+            "Remote terminal failed to start",
+            &error,
+        );
+        self.startup_error = Some(message.clone());
+        self.input_error = Some(error);
+        self.started = true;
+        self.exited = true;
+        self.status = message;
     }
 
     fn poll(&mut self, cx: &mut Context<Self>) {
@@ -398,18 +476,35 @@ impl TerminalView {
     }
 
     fn flush_input(&mut self) {
+        let _ = self.flush_input_report();
+    }
+
+    fn flush_input_report(&mut self) -> InputFlushReport {
         if !self.is_open() {
-            return;
+            self.pending = InputQueue::default();
+            self.composition.clear();
+            return InputFlushReport {
+                closed: true,
+                ..Default::default()
+            };
         }
+        let mut report = InputFlushReport::default();
         if self.zmodem_input_blocked() {
             self.pending.clear_writes();
+            report.discarded = true;
         }
         for _ in 0..64 {
             let Some(command) = self.pending.pop() else {
                 break;
             };
-            match self.outgoing.try_send(command) {
-                Ok(()) => {}
+            let write_bytes = match &command {
+                TerminalCommand::Write(bytes) => bytes.len(),
+                TerminalCommand::Resize(_, _)
+                | TerminalCommand::Zmodem(_)
+                | TerminalCommand::ResumeInput(_) => 0,
+            };
+            match self.transport_closed.try_send(&self.outgoing, command) {
+                Ok(()) => report.accepted_write_bytes += write_bytes,
                 Err(mpsc::TrySendError::Full(command)) => {
                     self.pending.retry(command);
                     break;
@@ -421,10 +516,12 @@ impl TerminalView {
                         "Terminal transport closed; pending input was not sent",
                     );
                     self.exited = true;
+                    report.closed = true;
                     break;
                 }
             }
         }
+        report
     }
     fn enqueue(&mut self, bytes: Vec<u8>, scroll: bool) {
         if self.zmodem_input_blocked() {
@@ -484,12 +581,14 @@ impl TerminalView {
     }
     pub(crate) fn is_open(&self) -> bool {
         !self.cancelled.load(Ordering::Acquire)
+            && !self.transport_closed.is_closed()
             && !self.exited
             && self.lifecycle_ready()
             && self.end_reason().is_none()
     }
 
     pub(crate) fn revoke_window_input(&mut self) {
+        self.transport_closed.close();
         self.cancelled.store(true, Ordering::Release);
         self.pending = InputQueue::default();
         self.composition = Composition::default();
@@ -509,12 +608,18 @@ impl TerminalView {
                 "Terminal is closed; command was not accepted",
             ));
         }
+        let pending_before = self.pending.write_bytes();
+        let accepted_bytes = bytes.len();
         self.pending
             .write(bytes)
             .map_err(|_| input_capacity_message())?;
         self.emulator.bottom();
-        self.flush_input();
-        if !self.is_open() {
+        let report = self.flush_input_report();
+        let newly_accepted = report
+            .accepted_write_bytes
+            .saturating_sub(pending_before)
+            .min(accepted_bytes);
+        if newly_accepted == 0 && (report.closed || report.discarded || !self.is_open()) {
             Err(Message::new(
                 "输入入队时连接已关闭，请检查执行结果后再重试",
                 "Transport closed while queueing input; inspect before retrying",
@@ -984,6 +1089,7 @@ fn input_capacity_message() -> Message {
 
 impl Drop for TerminalView {
     fn drop(&mut self) {
+        self.transport_closed.close();
         self.cancelled.store(true, Ordering::Release);
     }
 }

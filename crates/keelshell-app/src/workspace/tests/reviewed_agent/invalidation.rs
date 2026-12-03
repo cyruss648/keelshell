@@ -592,10 +592,12 @@ async fn independent_agent_closed_lifecycle_producer_blocks_paused_write_without
         assert!(f.workspace.read(cx).agent_backend_current_for_test());
         drop(signal);
         // Keep this foreground turn occupied: neither the 16ms terminal poll,
-        // its observer, nor the 200ms workspace maintenance can process End.
+        // its observer, nor the 200ms workspace maintenance can update the
+        // visible terminal status. The closed watch is still an immediate
+        // input and backend authority boundary.
         assert!(
-            panes[0].terminal.read(cx).is_open(),
-            "producer closure is not yet published by Terminal.poll"
+            !panes[0].terminal.read(cx).is_open(),
+            "producer closure must reject terminal input before Terminal.poll"
         );
         assert_ne!(
             panes[0].terminal.read(cx).status,

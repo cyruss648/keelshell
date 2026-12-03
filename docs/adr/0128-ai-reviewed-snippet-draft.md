@@ -29,10 +29,17 @@ AI 助手可以在用户明确捕获的终端内容上生成 shell 建议，也�
 - 原始 session identity；
 - 一次性 `review_id`；
 - 创建审核票据后的 `reviewed_at`。
+- 生成该回复的 `response_revision`。
 
 `AssistantPanel` 不直接写 `StateStore`。审核 ticket 的有效期由
-`AI_REVIEW_LIFETIME` 约束。回复、target、session 或审核 ticket 发生变化时，旧候选
-不能继续进入保存流程。
+`AI_REVIEW_LIFETIME` 约束。每个 `review_id` 在事件消费前绑定完整的命令、target、
+session、时间戳和 response revision，消费时立即删除绑定。回复、target、session 或
+审核 ticket 发生变化时，旧候选不能继续进入保存流程，重复事件和字段交叉组合也不能
+再次消费。
+
+绑定通过统一的有界 helper 入队。插入前会清理已经超过
+`AI_REVIEW_LIFETIME` 的记录，进程内最多保留 32 项，超出时删除最早记录。这个上限
+只管理待消费的内存状态，不持久化审核票据，也不改变每次保存仍需显式审核的流程。
 
 ### 2. Workspace 是第二次授权边界
 
@@ -45,15 +52,18 @@ Workspace 收到事件后重新确认：
 - configuration gate 没有进入保存、重新加载、恢复、失效或关闭边界；
 - 当前 modal scope 仍允许打开 `SnippetEditor`。
 
-草稿打开后，最终保存再次执行相同的 session、target、审核时间和配置状态检查。目标
-切换、会话关闭、配置状态失效、操作范围替换和迟到事件都 fail closed，并保留可见的
-双语错误。
+草稿打开后，最终保存再次执行相同的 session、target、回复 revision、审核时间和配置
+状态检查。目标切换、会话关闭、回复 revision 变化、配置状态失效、操作范围替换和
+迟到事件都 fail closed，并保留可见的双语错误。保存回调额外绑定编辑器 identity、
+modal generation 和保存前 configuration epoch。成功结果只接受预期的单次 epoch 推进，
+失败结果要求原编辑器和原 modal 仍在，closing、reload、writer、maintenance、
+configuration recovery 或失效状态都会阻止旧回调关闭或修改当前编辑器。
 
 ### 3. 审核命令正文在片段编辑器中锁定
 
-`ReviewedCommandSource` 保存原始审核正文、target、session、review ID 和
-`reviewed_at`。`SnippetEditor::new_reviewed_draft` 将审核正文设置为 disabled，并保留
-一份正文快照作为不变量检查。
+`ReviewedCommandSource` 保存原始审核正文、target、session、review ID、`reviewed_at`
+和 `response_revision`。`SnippetEditor::new_from_reviewed_command` 将审核正文设置为
+disabled，并保留一份正文快照作为不变量检查。
 
 名称、说明和标签可以编辑。审核正文不能通过编辑器直接修改后保存。若内部状态与
 审核快照不一致，保存被拒绝，并要求用户取消当前草稿后回到助手重新审核命令。重新
@@ -107,17 +117,35 @@ StateStore 的阻塞 I/O 继续由 Workspace 后台 executor 处理。UI 线程�
 
 当前专项记录覆盖：
 
-- `command_review_target`，5 项通过；
+- `workspace::tests::ai_command_review_target`，1 项通过；
 - `snippet_editor`，11 项通过；
-- `ai_snippet_save`，6 项通过；
+- `ai_snippet_save`，10 项通过；
+- 审核绑定，3 项通过；
+- `session_tabs`，9 项通过；
+- tooltip i18n，5 项通过；
+- `keelshell-session` `remote_only`，6 项通过；
 - `cargo check -p keelshell-app --tests --locked`；
 - `cargo clippy --locked -p keelshell-app --bin keelshell-app --tests -- -D warnings`；
 - `cargo fmt --all -- --check`；
 - Python 工具测试 529 项通过、3 项跳过；
 - workspace 依赖策略、`scripts/test_check.py` 和 `cargo metadata --locked`。
 
-当前本机实测 Rust/Cargo 为 `1.100.1`。项目没有 `rust-version` 或工具链 pin，因此该
-版本表示本次验证环境，不构成最低支持版本声明。
+当前本机实测 Rust/Cargo 为 `1.100.1`。workspace 已集中声明最低 Rust 版本 `1.100`，
+项目没有精确工具链 pin，因此该记录允许在当前及后续满足最低版本的工具链上复现。
+
+第一轮完整门禁发现 `remote_only` 守护测试把根 workspace 中供其他 crate 使用的 `nix`
+误判为 session 的实际依赖。测试已改为分别检查 session manifest 的实际依赖和根表中
+禁止出现的 `portable-pty`。TransportGate 和审核绑定回收修复之前的第二轮完整
+`scripts/check.py` 已 exit 0，覆盖 Python 工具、格式、workspace 严格 Clippy、workspace
+测试、doctest、readiness、observer 和 small-stack controller。该结果不能代签当前修复。
+
+独立复核随后检查了 closed lifecycle producer 在前台 poll 前的普通 terminal 输入路径，
+确认既有 `end_reason()` 已经让 `is_open()` 和 `try_write()` fail closed。此前添加的
+等价 `lifecycle_end_published()` 判断已移除，并保留普通输入回归测试。复核同时记录
+`try_write()` 检查到发送之间的并发时间窗，该边界仍需单独设计和验证。
+
+传输关闭门禁、worker 失败终态和尾部输出排空的当前修复见
+[ADR-0165](0165-transport-close-gate-and-review-binding-bounds.md)及其专项记录。
 
 真实供应商请求、完整 Agent 客户端流程、真实 SSH/Podman 长流程、macOS/Windows/Linux
 原生窗口、IME、辅助技术、签名、公证、安装升级、发布制品和最终产品验收仍需单独记录。

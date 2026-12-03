@@ -1,5 +1,5 @@
 //! Production bridge exercised with real SSH and bounded UI byte queues.
-use super::{TransportState, run};
+use super::{TransportGate, TransportState, run};
 use crate::terminal::TerminalCommand;
 use keelshell_session::zmodem::{ZmodemControl, ZmodemUiEvent};
 use keelshell_session::{SessionEvent, ShellEnd, SshAuth, SshOptions, SshSession};
@@ -448,9 +448,18 @@ async fn zmodem_bridge_rejects_queued_input_and_requires_exact_post_cancel_hando
         // Keep the raw terminal's only UI slot full throughout cancellation.
         let (output, incoming) = mpsc::sync_channel(1);
         let cancelled = Arc::new(AtomicBool::new(false));
+        let transport_closed = Arc::new(TransportGate::default());
         let (lifecycle, mut state) = watch::channel(TransportState::Starting);
         let (worker, driver) = tokio::join!(
-            super::run_with_protocol(session.clone(), receiver, output, cancelled.clone(), lifecycle, protocol),
+            super::run_with_protocol(
+                session.clone(),
+                receiver,
+                output,
+                cancelled.clone(),
+                transport_closed,
+                lifecycle,
+                protocol,
+            ),
             async {
                 ready(&mut state).await?;
                 let ZmodemUiEvent::UploadRequested { id } = transfer_event(
@@ -503,6 +512,7 @@ async fn zmodem_detected_during_flow_control_stops_the_inflight_ordinary_write()
         let (commands, receiver) = mpsc::sync_channel(4);
         let (output, _incoming) = mpsc::sync_channel(32);
         let cancelled = Arc::new(AtomicBool::new(false));
+        let transport_closed = Arc::new(TransportGate::default());
         let (lifecycle, mut state) = watch::channel(TransportState::Starting);
         let (worker, driver) = tokio::join!(
             super::run_with_protocol(
@@ -510,6 +520,7 @@ async fn zmodem_detected_during_flow_control_stops_the_inflight_ordinary_write()
                 receiver,
                 output,
                 cancelled,
+                transport_closed,
                 lifecycle,
                 protocol
             ),
@@ -693,7 +704,12 @@ async fn due_farewell_with_queued_completion(
         let (_commands, receiver) = mpsc::sync_channel(4);
         let (output, incoming) = mpsc::sync_channel(16);
         let cancelled = AtomicBool::new(false);
+        let transport_closed = TransportGate::default();
         let (lifecycle, _) = watch::channel(TransportState::Ready);
+        let signals = super::TransportSignals {
+            transport_closed: &transport_closed,
+            lifecycle: &lifecycle,
+        };
         super::pump(
             &mut shell,
             &session,
@@ -701,7 +717,7 @@ async fn due_farewell_with_queued_completion(
             &receiver,
             &output,
             &cancelled,
-            &lifecycle,
+            &signals,
         )
         .await?;
         let events = protocol.safety.take_events()?;
@@ -824,6 +840,8 @@ async fn retained_tail_reaches_real_ui_after_worker_cleanup(
         let (_commands, receiver) = mpsc::sync_channel(4);
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_stop = cancelled.clone();
+        let transport_closed = Arc::new(TransportGate::default());
+        let worker_closed = transport_closed.clone();
         let (lifecycle, mut state) = watch::channel(TransportState::Starting);
         let (result, drained) = tokio::join!(
             super::run_with_protocol(
@@ -831,6 +849,7 @@ async fn retained_tail_reaches_real_ui_after_worker_cleanup(
                 receiver,
                 output,
                 worker_stop,
+                worker_closed,
                 lifecycle,
                 protocol,
             ),

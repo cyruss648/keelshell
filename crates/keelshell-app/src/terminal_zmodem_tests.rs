@@ -379,6 +379,49 @@ fn zmodem_preoffer_handoffs_survive_backpressure_and_stale_ids(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
+fn zmodem_resume_is_discarded_after_transport_close(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    let id = Uuid::new_v4();
+
+    h.terminal.update(cx, |view, _| {
+        view.zmodem.pending_resumes.push_back(id);
+        view.transport_closed.close();
+        view.retry_zmodem_resume();
+        assert!(view.zmodem.pending_resumes.is_empty());
+    });
+    assert!(
+        h.commands.try_iter().all(
+            |command| !matches!(command, TerminalCommand::ResumeInput(resume) if resume == id)
+        ),
+        "a closed transport must not receive a stale Zmodem resume"
+    );
+}
+
+#[gpui_kit::test]
+fn zmodem_control_is_rejected_after_transport_close(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    let id = Uuid::new_v4();
+    let review = Uuid::new_v4();
+    h.review(id, review, 1, cx);
+
+    h.terminal.update(cx, |view, cx| {
+        view.transport_closed.close();
+        view.zmodem_control(
+            ZmodemControl::Confirm {
+                transfer: id,
+                review,
+            },
+            cx,
+        );
+    });
+
+    assert!(
+        h.controls().is_empty(),
+        "a closed transport must reject a retained Zmodem control callback"
+    );
+}
+
+#[gpui_kit::test]
 fn zmodem_stale_terminal_ids_cannot_end_or_unlock_the_current_offer(cx: &mut TestAppContext) {
     let h = Harness::new(cx);
     let old = Uuid::new_v4();

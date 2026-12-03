@@ -141,6 +141,7 @@ fn reviewed_ai_source_validation_is_bounded_and_monotonic() {
         session_id: "session-A".into(),
         review_id: Uuid::new_v4(),
         reviewed_at: now,
+        response_revision: 1,
     };
     assert_eq!(valid.content_issue(now), None);
 
@@ -179,11 +180,20 @@ fn reviewed_ai_source_validation_is_bounded_and_monotonic() {
         Some(ReviewedCommandSourceIssue::MissingReviewId)
     );
 
-    source = valid;
+    source = valid.clone();
     source.reviewed_at = now - AI_REVIEW_LIFETIME - Duration::from_millis(1);
     assert_eq!(
         source.content_issue(now),
         Some(ReviewedCommandSourceIssue::Expired)
+    );
+
+    source = ReviewedCommandSource {
+        reviewed_at: now + Duration::from_millis(1),
+        ..valid
+    };
+    assert_eq!(
+        source.content_issue(now),
+        Some(ReviewedCommandSourceIssue::FutureTimestamp)
     );
 }
 

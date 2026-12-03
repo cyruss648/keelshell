@@ -12,7 +12,9 @@ use keelshell_session::{
 use tokio::runtime::Runtime;
 use tokio::sync::watch;
 
-use crate::terminal::{TerminalCommand, TerminalView, TransportState, spawn_transport_worker};
+use crate::terminal::{
+    TerminalCommand, TerminalView, TransportGate, TransportState, spawn_transport_worker,
+};
 
 #[path = "ssh_bridge_zmodem.rs"]
 mod zmodem;
@@ -32,34 +34,45 @@ pub fn open(
     let (output, incoming) = mpsc::sync_channel(128);
     let (outgoing, commands) = mpsc::sync_channel(128);
     let cancelled = Arc::new(AtomicBool::new(false));
+    let transport_closed = Arc::new(TransportGate::default());
     let worker_stop = cancelled.clone();
-    let failure_output = output.clone();
+    let worker_closed = transport_closed.clone();
     let protocol = Protocol::new(session.clone(), target.clone());
     let safety = protocol.safety.clone();
     let (lifecycle, state) = watch::channel(TransportState::Starting);
+    let worker_lifecycle = lifecycle.clone();
+    let mut startup_error = None;
     let started = spawn_transport_worker("keelshell-ssh-shell", cancelled.clone(), move || {
         runtime.block_on(run_with_protocol(
             session,
             commands,
             output,
             worker_stop,
-            lifecycle,
+            worker_closed,
+            worker_lifecycle,
             protocol,
         ))
     });
     if let Err(error) = started {
-        // TerminalView supplies the translated error label; preserve this
-        // operating-system diagnostic without translating a host or title.
-        let _ = failure_output.try_send(SessionEvent::Error(error.to_string()));
+        startup_error = Some(error.to_string());
         cancelled.store(true, Ordering::Release);
+        publish_end(
+            &transport_closed,
+            &lifecycle,
+            ShellEnd::ConnectionClosed(ConnectionEnd::Unknown),
+        );
     }
     cx.new(|cx| {
         let mut view = TerminalView::from_transport(
             title, font_size, history, incoming, outgoing, cancelled, cx,
         );
         view.attach_transport_target(target);
+        view.attach_transport_closed(transport_closed);
         view.attach_zmodem_safety(safety);
         view.attach_lifecycle(state);
+        if let Some(error) = startup_error {
+            view.attach_transport_start_error(error);
+        }
         view
     })
 }
@@ -73,7 +86,17 @@ async fn run(
     lifecycle: watch::Sender<TransportState>,
 ) -> Result<(), String> {
     let protocol = Protocol::new(session.clone(), "controlled SSH fixture".into());
-    run_with_protocol(session, commands, output, cancelled, lifecycle, protocol).await
+    let transport_closed = Arc::new(TransportGate::default());
+    run_with_protocol(
+        session,
+        commands,
+        output,
+        cancelled,
+        transport_closed,
+        lifecycle,
+        protocol,
+    )
+    .await
 }
 
 async fn run_with_protocol(
@@ -81,23 +104,31 @@ async fn run_with_protocol(
     commands: Receiver<TerminalCommand>,
     output: SyncSender<SessionEvent>,
     cancelled: Arc<AtomicBool>,
+    transport_closed: Arc<TransportGate>,
     lifecycle: watch::Sender<TransportState>,
     mut protocol: Protocol,
 ) -> Result<(), String> {
     let startup = tokio::select! {
-        _ = cancellation(&cancelled) => { lifecycle.send_replace(TransportState::Ended(ShellEnd::Cancelled)); return Ok(()); },
+        _ = cancellation(&cancelled) => {
+            publish_end(&transport_closed, &lifecycle, ShellEnd::Cancelled);
+            return Ok(());
+        },
         result = session.start_shell(30, 100) => result,
     };
     let mut shell = match startup {
         Ok(shell) => shell,
         Err(error) => {
-            lifecycle.send_replace(TransportState::Ended(connection_end(&session)));
+            publish_end(&transport_closed, &lifecycle, connection_end(&session));
             let message = error.to_string();
             let _ = output.try_send(SessionEvent::Error(message.clone()));
             return Err(message);
         }
     };
     lifecycle.send_replace(TransportState::Ready);
+    let signals = TransportSignals {
+        transport_closed: transport_closed.as_ref(),
+        lifecycle: &lifecycle,
+    };
     let mut result = pump(
         &mut shell,
         &session,
@@ -105,7 +136,7 @@ async fn run_with_protocol(
         &commands,
         &output,
         &cancelled,
-        &lifecycle,
+        &signals,
     )
     .await;
     let protocol_result = protocol.fail();
@@ -116,7 +147,7 @@ async fn run_with_protocol(
             connection_end(&session)
         }
     });
-    lifecycle.send_replace(TransportState::Ended(reason));
+    publish_end(&transport_closed, &lifecycle, reason);
     // Channel cleanup and retained terminal output share a bounded deadline,
     // independent of cancellation. Failure recovery can append ordinary bytes
     // after pump has stopped; retain ownership until delivery or explicit error.
@@ -171,16 +202,19 @@ async fn pump(
     commands: &Receiver<TerminalCommand>,
     output: &SyncSender<SessionEvent>,
     cancelled: &AtomicBool,
-    lifecycle: &watch::Sender<TransportState>,
+    signals: &TransportSignals<'_>,
 ) -> Result<(), String> {
     let mut completion_seen = false;
     loop {
         if cancelled.load(Ordering::Acquire) {
             return Ok(());
         }
+        if signals.transport_closed.is_closed() && !completion_seen {
+            return Ok(());
+        }
 
         if !completion_seen && let Some(reason) = shell.completion() {
-            lifecycle.send_replace(TransportState::Ended(reason));
+            publish_end(signals.transport_closed, signals.lifecycle, reason);
             completion_seen = true;
         }
         if drain_output(shell, session, protocol, output).await? {
@@ -191,7 +225,7 @@ async fn pump(
         // queued OO/tail first and never let a due timer retire that lease
         // while its unsuccessful or unknown end is already observable.
         if !completion_seen && let Some(reason) = shell.completion() {
-            lifecycle.send_replace(TransportState::Ended(reason));
+            publish_end(signals.transport_closed, signals.lifecycle, reason);
             completion_seen = true;
         }
         if completion_seen {
@@ -208,7 +242,7 @@ async fn pump(
                 ShellWrite::Protocol(&bytes),
                 output,
                 cancelled,
-                lifecycle,
+                signals,
             )
             .await?
             {
@@ -229,6 +263,9 @@ async fn pump(
         let mut resize = None;
         let mut write = None;
         for _ in 0..128 {
+            if signals.transport_closed.is_closed() {
+                return Ok(());
+            }
             match commands.try_recv() {
                 Ok(TerminalCommand::Resize(rows, cols)) => resize = Some((rows, cols)),
                 Ok(TerminalCommand::Write(bytes)) => {
@@ -240,6 +277,9 @@ async fn pump(
                     }
                 }
                 Ok(TerminalCommand::Zmodem(control)) => {
+                    if signals.transport_closed.is_closed() {
+                        return Ok(());
+                    }
                     tokio::select! {
                         biased;
                         _ = cancellation(cancelled) => return Ok(()),
@@ -247,7 +287,12 @@ async fn pump(
                     }
                     break;
                 }
-                Ok(TerminalCommand::ResumeInput(id)) => protocol.resume_input(id),
+                Ok(TerminalCommand::ResumeInput(id)) => {
+                    if signals.transport_closed.is_closed() {
+                        return Ok(());
+                    }
+                    protocol.resume_input(id);
+                }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return Ok(()),
             }
@@ -258,7 +303,7 @@ async fn pump(
                 biased;
                 _ = cancellation(cancelled) => return Ok(()),
                 reason = shell_end(&mut completion) => {
-                    lifecycle.send_replace(TransportState::Ended(reason));
+                    publish_end(signals.transport_closed, signals.lifecycle, reason);
                     completion_seen = true;
                     continue;
                 },
@@ -273,7 +318,7 @@ async fn pump(
                 ShellWrite::Ordinary(&bytes),
                 output,
                 cancelled,
-                lifecycle,
+                signals,
             )
             .await?
             {
@@ -347,6 +392,11 @@ enum WriteOutcome {
     Stopped,
 }
 
+struct TransportSignals<'a> {
+    transport_closed: &'a TransportGate,
+    lifecycle: &'a watch::Sender<TransportState>,
+}
+
 async fn write_and_drain(
     shell: &mut SshShell,
     session: &SshSession,
@@ -354,8 +404,11 @@ async fn write_and_drain(
     write: ShellWrite<'_>,
     output: &SyncSender<SessionEvent>,
     cancelled: &AtomicBool,
-    lifecycle: &watch::Sender<TransportState>,
+    signals: &TransportSignals<'_>,
 ) -> Result<WriteOutcome, String> {
+    if cancelled.load(Ordering::Acquire) || signals.transport_closed.is_closed() {
+        return Ok(WriteOutcome::Stopped);
+    }
     let (ShellWrite::Ordinary(bytes) | ShellWrite::Protocol(bytes)) = write;
     let writer = shell.writer();
     let writing = async {
@@ -371,12 +424,12 @@ async fn write_and_drain(
             biased;
             _ = cancellation(cancelled) => return Ok(WriteOutcome::Stopped),
             reason = shell_end(&mut completion) => {
-                lifecycle.send_replace(TransportState::Ended(reason));
+                publish_end(signals.transport_closed, signals.lifecycle, reason);
                 return Ok(WriteOutcome::ShellEnded);
             },
             result = &mut writing => {
                 if let Some(reason) = shell.completion() {
-                    lifecycle.send_replace(TransportState::Ended(reason));
+                    publish_end(signals.transport_closed, signals.lifecycle, reason);
                     return Ok(WriteOutcome::ShellEnded);
                 }
                 return result.map(|()| WriteOutcome::Written).map_err(|error| error.to_string());
@@ -402,6 +455,15 @@ async fn cancellation(cancelled: &AtomicBool) {
     while !cancelled.load(Ordering::Acquire) {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
+}
+
+fn publish_end(
+    transport_closed: &TransportGate,
+    lifecycle: &watch::Sender<TransportState>,
+    reason: ShellEnd,
+) {
+    transport_closed.close();
+    lifecycle.send_replace(TransportState::Ended(reason));
 }
 
 async fn shell_end(completion: &mut watch::Receiver<Option<ShellEnd>>) -> ShellEnd {
