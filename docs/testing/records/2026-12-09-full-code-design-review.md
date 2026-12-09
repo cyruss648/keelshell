@@ -4,7 +4,7 @@
 
 - 工作区：`/Users/hdh/work/develop/projects/keelshell`
 - 起始提交：`c6f2eb80c6c4e178feef6bde66c4186d8a7fb8c8`，local、tracking、`origin/main` 一致，工作区干净。
-- 本轮改动后提交：提交完成后读回并补录。
+- 本轮改动后提交：`f7225a609d18cf632be789f186e1cf4d361c4a4b`，本地、tracking 与 `origin/main` 已读回一致。
 - 评审方式：四个独立只读 agent 并行覆盖 core/session、app/AI/MCP/platform、需求与 ADR 矩阵、测试覆盖缺口；主会话逐条复核并修复确认问题。
 - 规模：6 个 crate，633 个 `.rs`，约 327,135 行 Rust；测试属性约 3,590 项，Python `test_*` 函数约 535 项（本轮门禁精确计数见下）。
 
