@@ -24,6 +24,12 @@ SHA-256 为 `43c37301daf54260c50baead08b71ff49140bd4c96a0d45b3f82aa7b453d82d8`�
 - Windows CDB 诊断候选已整合到当前 `main`。`e62aea9` 固定 `-netsyms:no` 为单一参数，`f0e43e2` 增加固定词汇、有限计数和隐私边界解析回执。当前脚本专项为 `85 tests / 83 passed / 2 skipped`，整仓最终门禁为 `3505 passed / 0 failed / 68 ignored`、Python `542 tests / 3 skipped`。这些结果只覆盖离线脚本和受控 POSIX 进程，真实 Windows/CDB、原应用异常原因、三平台桌面和发行仍开放，详见[Windows CDB 整合记录](testing/records/2026-12-03-windows-cdb-main-integration.md)。
 - 最终交接清理已完成。基础仓库为 `/Users/hdh/work/develop/projects/keelshell`，本地和远端只保留 `main`，唯一 worktree 已切换到该分支。其它分支尖端已通过远端 `archive/2026-12-03/` tag 保留，KeelShell 专属 `target`、忽略 `work`、临时 worktree 和临时日志已回收，详见[最终交接清理记录](testing/records/2026-12-03-final-handoff-cleanup.md)。
 
+## 2026-12-09 全量评审修复
+
+- 四项只读评审完成：core/session 正确性、app/AI/MCP/platform 状态与异步边界、需求覆盖矩阵、测试覆盖缺口。P0 为零；确认并修复两项 P1/P2 实现问题：多窗口更新审核会在其余窗口完成清理前启动安装助手；SOCKS5 取消沿用握手截止时间，可能把已确认通道误判为未确认并断开共享 SSH。
+- 更新安装现在先进入 `InstallPending`，所有参与窗口完成清理后才启动 helper；helper 在替换目标文件前等待旧进程退出，启动失败时保留 staged 包并恢复审核状态。新增审核阶段测试与门禁 driver 顺序测试。
+- 当前分支的完整门禁、精确测试计数和剩余开放项以 `docs/testing/records/2026-12-09-full-code-design-review.md` 为准。三平台真实桌面、物理 `900×580`、IME/辅助技术、发行安装升级回滚、真实供应商/MCP、独立 peer Zmodem 和 FILE-05/M4 仍开放。
+
 ## 2026-12-09 原生编辑器补验
 
 - 当前 `main` `2383ff889c49f41775a148790ae9ec2285bcbb92` 的隔离 macOS arm64 包，在本机真实 OpenSSH/SFTP 夹具上完成三方合并采用、完整审核、原子保存、备份和目标读回。合并结果同时保留本地与独立远端修改，目标 23 字节的 SHA-256 与审核内容一致。

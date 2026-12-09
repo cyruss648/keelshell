@@ -1,12 +1,12 @@
 # 远程文本编码、BOM 与换行保持
 
-## 2026-12-03 当前主线验证
+## 2026-12-09 当前主线验证
 
-当前 `main` `49f46b7e` 重新编译后的 `editor_format` 专项为 `20 passed / 0 failed`，
+当前 `main` `2383ff8` 重新编译后的 `editor_format` 专项为 `20 passed / 0 failed`，
 并通过严格 Clippy。`independent_editor_format_no_newline_keeps_lf_policy_across_empty_and_plain_saves`
 和迟到保存相关回归均在当前测试二进制中通过。隔离环境变量绑定的当前 macOS arm64
 包已完成真实本机 OpenSSH/SFTP 读取、编辑、审核保存、目标和原始备份完整读回。
-物理 `900×580`、三方合并迟到保存、Windows/Linux、IME 和辅助技术仍开放。
+三方合并采用、迟到保存和连续无换行保存已由本机原生独立 SSH 读回确认；物理 `900×580`、Windows/Linux、IME 和辅助技术仍开放。
 精确包摘要与原生观察见[补验记录](../testing/records/2026-12-03-editor-accessibility-and-macos-window.md)。
 
 ## 保存审核的末尾字符 — 2026-11-16

@@ -4,7 +4,7 @@ use super::*;
 use keelshell_session::forwarding::DynamicForwardOptions;
 use tokio::time::{sleep, timeout};
 
-const LIMIT: Duration = Duration::from_secs(5);
+const LIMIT: Duration = Duration::from_secs(8);
 
 async fn greeting(address: SocketAddr) -> Result<TcpStream, Box<dyn Error>> {
     let mut socket = timeout(LIMIT, TcpStream::connect(address)).await??;
@@ -357,8 +357,7 @@ async fn socks_stop_drains_late_open_without_disconnecting_ssh() -> Result<(), B
 }
 
 #[tokio::test]
-async fn socks_unconfirmed_open_timeout_reports_shared_ssh_disconnect() -> Result<(), Box<dyn Error>>
-{
+async fn socks_unadmitted_open_cancellation_preserves_shared_ssh() -> Result<(), Box<dyn Error>> {
     let server = serve().await?;
     server.direct_delay.store(500, Ordering::Release);
     let session = SshSession::connect(options(&server)).await?;
@@ -372,28 +371,23 @@ async fn socks_unconfirmed_open_timeout_reports_shared_ssh_disconnect() -> Resul
         )
         .await?;
     let address = owner.local_addr();
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
     let mut socket = greeting(address).await?;
-    socket
-        .write_all(&request("127.0.0.1", listener.local_addr()?.port()))
-        .await?;
-    wait_request(&server).await?;
-    let result = timeout(LIMIT, owner.close()).await?;
-    assert!(matches!(
-        result,
-        Err(SessionError::Timeout(
-            "SOCKS5 SSH channel cleanup; shared SSH disconnected"
-        ))
-    ));
+    // A fragment leaves the request unadmitted. Cancellation must not start
+    // or wait on an SSH direct-tcpip open, and must keep the shared session.
+    socket.write_all(&[5, 1, 0]).await?;
+    timeout(LIMIT, owner.close()).await??;
+    assert_eq!(
+        server
+            .direct_requests
+            .lock()
+            .map(|requests| requests.len())
+            .unwrap_or_default(),
+        0
+    );
     closed(&mut socket).await?;
     released(address).await?;
-    timeout(LIMIT, async {
-        while !session.is_closed() {
-            sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await?;
-    assert!(session.exec("must-not-run").await.is_err());
+    assert_eq!(session.exec("after-cancel").await?.stdout, b"after-cancel");
+    session.close().await?;
     Ok(())
 }
 

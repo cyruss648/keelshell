@@ -202,6 +202,9 @@ enum PanelState {
     Downloading(ReleaseInfo),
     Ready(StagedUpdate),
     Installing,
+    /// The user reviewed installation; the helper starts after every
+    /// participating window confirms cleanup.
+    InstallPending(StagedUpdate),
     Failed,
 }
 
@@ -211,8 +214,6 @@ pub enum UpdatePanelEvent {
     Close,
     /// Request aggregate window review before the installer helper is started.
     ReviewInstall,
-    /// The user explicitly authorized installation and the helper took ownership.
-    Restart,
     /// Save the current policy draft through the workspace transaction.
     Preferences {
         /// Policy; the workspace supplies authoritative check metadata.
@@ -354,6 +355,7 @@ impl UpdatePanel {
                     | PanelState::Available(_)
                     | PanelState::UpToDate(_)
                     | PanelState::Ready(_)
+                    | PanelState::InstallPending(_)
                     | PanelState::Failed
             )
         {
@@ -452,11 +454,13 @@ impl UpdatePanel {
     }
 
     fn begin_check(&mut self, origin: RequestOrigin, cx: &mut Context<Self>) {
-        if matches!(self.state, PanelState::Installing)
-            || self
-                .request
-                .as_ref()
-                .is_some_and(|request| request.origin == RequestOrigin::Manual)
+        if matches!(
+            self.state,
+            PanelState::Installing | PanelState::InstallPending(_)
+        ) || self
+            .request
+            .as_ref()
+            .is_some_and(|request| request.origin == RequestOrigin::Manual)
         {
             return;
         }
@@ -716,7 +720,10 @@ impl UpdatePanel {
             }
             if !matches!(
                 self.state,
-                PanelState::Ready(_) | PanelState::Available(_) | PanelState::Installing
+                PanelState::Ready(_)
+                    | PanelState::Available(_)
+                    | PanelState::Installing
+                    | PanelState::InstallPending(_)
             ) {
                 self.clear_state();
                 self.status = if preferences.frequency == UpdateCheckFrequency::Disabled {
@@ -848,7 +855,10 @@ impl UpdatePanel {
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.state, PanelState::Installing) {
+        if matches!(
+            self.state,
+            PanelState::Installing | PanelState::InstallPending(_)
+        ) {
             return;
         }
         let active_request = self.request.is_some();
@@ -900,75 +910,103 @@ impl UpdatePanel {
         }
     }
 
-    /// Start the helper only after aggregate window consent. A failed start
-    /// leaves window authorities intact; its existing helper waits for exit.
+    /// Record aggregate window consent. The helper must not start until every
+    /// participating window has confirmed cleanup.
     pub(crate) fn install_reviewed(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let mut staged = match std::mem::replace(&mut self.state, PanelState::Installing) {
+        let staged = match std::mem::replace(&mut self.state, PanelState::Installing) {
             PanelState::Ready(staged) => staged,
             state => {
                 self.state = state;
                 return false;
             }
         };
-        if !matches!(self.state, PanelState::Installing) {
-            return false;
-        }
         let Some(target) = self.current_target.clone() else {
             self.fail(
                 "当前平台没有匹配的发布产物，无法自动安装。",
                 "No release asset matches this platform, so automatic installation is unavailable.",
                 cx,
             );
-            drop(staged);
             return false;
         };
-        let current_exe = match env::current_exe() {
-            Ok(path) => path,
-            Err(_) => {
-                self.fail(
-                    "无法定位当前程序，自动安装已停止。",
-                    "The current executable could not be located; automatic installation stopped.",
-                    cx,
-                );
-                drop(staged);
-                return false;
-            }
+        let Ok(current_exe) = env::current_exe() else {
+            self.fail(
+                "无法定位当前程序，自动安装已停止。",
+                "The current executable could not be located; automatic installation stopped.",
+                cx,
+            );
+            return false;
         };
-        let Some(install_root) = installation_root(&current_exe, &target) else {
+        let Some(_install_root) = installation_root(&current_exe, &target) else {
             self.fail(
                 "当前程序不是可替换的已安装版本，请从发布页手动安装。",
                 "This executable is not a replaceable installed package. Install manually from the release page.",
                 cx,
             );
-            drop(staged);
+            return false;
+        };
+        self.status = Message::new(
+            "安装已审核；等待所有窗口完成清理后启动安装助手。",
+            "Installation reviewed. The installer helper starts after every window finishes cleanup.",
+        );
+        self.state = PanelState::InstallPending(staged);
+        cx.notify();
+        let _ = window;
+        true
+    }
+
+    /// Start the reviewed helper after cleanup. The helper waits for this
+    /// process to exit before changing any destination file. A failed start
+    /// restores the reviewed state and leaves the staged package intact for
+    /// explicit retry.
+    pub(crate) fn start_reviewed_helper(&mut self, cx: &mut Context<Self>) -> bool {
+        let payload = match &self.state {
+            PanelState::InstallPending(staged) => staged.payload.clone(),
+            _ => {
+                return false;
+            }
+        };
+        let Some(target) = self.current_target.clone() else {
+            self.status = Message::new(
+                "当前平台没有匹配的发布产物，无法自动安装；请重新审核。",
+                "No release asset matches this platform. Automatic installation is unavailable; review again.",
+            );
+            return false;
+        };
+        let Ok(current_exe) = env::current_exe() else {
+            self.status = Message::new(
+                "无法定位当前程序，自动安装已停止；请重新审核。",
+                "The current executable could not be located. Automatic installation stopped; review again.",
+            );
+            return false;
+        };
+        let Some(install_root) = installation_root(&current_exe, &target) else {
+            self.status = Message::new(
+                "当前程序不是可替换的已安装版本，请从发布页手动安装。",
+                "This executable is not a replaceable installed package. Install manually from the release page.",
+            );
             return false;
         };
         self.status = Message::new(
             "正在启动安全安装助手；程序将关闭并在成功后重启。",
             "Starting the safe installer helper. The app will close and restart after a successful update.",
         );
-        let payload = staged.payload.clone();
-        let current_exe_for_helper = current_exe.clone();
-        let target_for_helper = target.clone();
-        match spawn_update_helper(
-            payload,
-            install_root,
-            current_exe_for_helper,
-            target_for_helper,
-        ) {
+        match spawn_update_helper(payload, install_root, current_exe, target) {
             Ok(()) => {
-                // The helper owns the extracted payload after this point. The
-                // old process exits before any destination file is changed.
+                // All windows completed cleanup; the helper now owns the
+                // payload and delays writes until this process exits.
+                let mut staged = match std::mem::replace(&mut self.state, PanelState::Installing) {
+                    PanelState::InstallPending(staged) => staged,
+                    state => {
+                        self.state = state;
+                        return false;
+                    }
+                };
                 staged.disarm_cleanup();
                 cx.notify();
-                let _ = window;
-                cx.emit(UpdatePanelEvent::Restart);
                 true
             }
             Err(error) => {
-                self.state = PanelState::Failed;
                 self.status = error.message();
-                drop(staged);
                 cx.notify();
                 false
             }
@@ -1443,6 +1481,10 @@ pub fn run_update_helper() -> bool {
         return true;
     };
     let relaunch = current_exe.clone();
+    // Wait until the reviewed process has actually exited. Its windows have
+    // already confirmed cleanup, so no user-owned work is aborted here.
+    let parent_pid = std::process::id();
+    wait_for_parent_exit(parent_pid, &current_exe);
     let result = apply_update(&source, &install_root, &current_exe, &target);
     let restart = result
         .as_ref()
@@ -1917,6 +1959,48 @@ fn spawn_update_helper(
     }
     result
 }
+
+/// Wait until the reviewed parent process has exited before replacing files.
+#[cfg(unix)]
+fn wait_for_parent_exit(parent_pid: u32, parent_executable: &Path) {
+    if parent_pid == 0 || parent_executable.as_os_str().is_empty() {
+        return;
+    }
+    let helper_name = env::current_exe()
+        .ok()
+        .and_then(|path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        })
+        .unwrap_or_default();
+    let marker = format!("keelshell-update-helper-{parent_pid}-");
+    if !helper_name.starts_with(&marker) {
+        return;
+    }
+    // Wait until the old image is no longer held open by the reviewed
+    // process. The helper itself runs from a private copy outside the
+    // installation tree, so opening the target for write is a safe gate.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < deadline {
+        if fs::OpenOptions::new()
+            .write(true)
+            .open(parent_executable)
+            .is_ok()
+        {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[cfg(windows)]
+fn wait_for_parent_exit(_parent_pid: u32, _parent_executable: &Path) {
+    // Windows denies exclusive replacement of a running executable. The
+    // existing bounded `Busy` retry in `apply_update` is the platform gate.
+}
+
+#[cfg(not(any(unix, windows)))]
+fn wait_for_parent_exit(_parent_pid: u32, _parent_executable: &Path) {}
 
 fn apply_update(
     payload: &Path,

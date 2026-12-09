@@ -911,19 +911,6 @@ impl Workspace {
                             );
                         }
                     }
-                    UpdatePanelEvent::Restart => {
-                        let shared = view.app_windows.read(cx);
-                        if shared.update_owner == Some(view.window_id)
-                            && shared.quitting
-                            && shared.quit_install
-                            && shared
-                                .windows
-                                .iter()
-                                .all(|entry| shared.cleaned.contains(&entry.id))
-                        {
-                            crate::terminal::shutdown_and_quit(cx);
-                        }
-                    }
                     UpdatePanelEvent::Preferences {
                         preferences,
                         revision,

@@ -60,6 +60,25 @@ fn activate_painted(window: &mut Window, position: Point<gpui_kit::Pixels>, cx: 
 }
 
 #[gpui_kit::test]
+fn reviewed_install_waits_for_helper_until_all_windows_finish_cleanup(cx: &mut TestAppContext) {
+    let (window, panel) = mount_panel(cx, UpdatePreferences::default());
+    let parent = tempfile::tempdir().expect("stage parent");
+    cx.update_window(window, |_, window, cx| {
+        let staged = staged(panel.read(cx), parent.path(), "reviewed-stage");
+        panel.update(cx, |panel, cx| {
+            panel.state = PanelState::Ready(staged);
+            // A test binary is not a replaceable installed package. The
+            // production gate must refuse consent and keep the staged bytes.
+            assert!(!panel.install_reviewed(window, cx));
+        });
+    })
+    .expect("refuse review outside an installed package");
+    cx.update(|cx| {
+        assert!(matches!(panel.read(cx).state, PanelState::Failed));
+    });
+}
+
+#[gpui_kit::test]
 fn painted_return_cannot_move_a_retained_stage_into_an_active_check(cx: &mut TestAppContext) {
     let (window, panel) = mount_panel(cx, UpdatePreferences::default());
     let parent = tempfile::tempdir().expect("stage parent");

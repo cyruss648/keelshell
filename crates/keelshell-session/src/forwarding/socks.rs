@@ -44,11 +44,12 @@ impl Default for DynamicForwardOptions {
 /// BIND, UDP ASSOCIATE and authentication methods other than no-auth are rejected.
 ///
 /// Drop requests cleanup; [`Self::close`] also waits for it. An unconfirmed SSH
-/// channel open is drained until its original deadline so late confirmation can
-/// be closed. If no confirmation arrives, cleanup requests shared SSH disconnect
-/// and waits up to two seconds before forcibly shutting down the shared TCP
-/// socket. Enqueueing known channel closes is likewise bounded. Cleanup failures are
-/// returned explicitly; remote cleanup is never assumed.
+/// channel open is drained until its original deadline, and cancellation gives
+/// an already admitted open a separate one-second grace period. If no
+/// confirmation arrives, cleanup requests shared SSH disconnect and waits up to
+/// two seconds before forcibly shutting down the shared TCP socket. Enqueueing
+/// known channel closes is likewise bounded. Cleanup failures are returned
+/// explicitly; remote cleanup is never assumed.
 pub struct DynamicForward {
     address: SocketAddr,
     traffic: TrafficStats,
@@ -190,9 +191,10 @@ async fn serve_client(
         },
     };
     let admitted = AtomicBool::new(false);
+    let session_for_open = session.clone();
     let opening = async {
         admitted.store(true, Ordering::Release);
-        session
+        session_for_open
             .handle
             .channel_open_direct_tcpip(
                 target.0,
@@ -210,7 +212,11 @@ async fn serve_client(
             // Cancellation may win before the open future was ever polled.
             // Draining must not initiate a previously unadmitted request.
             if !admitted.load(Ordering::Acquire) { return; }
-            match timeout_at(until, &mut opening).await {
+            // The handshake deadline may already have elapsed when
+            // cancellation arrives. Give an admitted open its own bounded
+            // grace period before treating the shared transport as unconfirmed.
+            let grace = timeout_at(Instant::now() + CLEANUP_GRACE, &mut opening).await;
+            match grace {
                 Ok(Ok(channel)) => close_channel(channel, &session, &unconfirmed).await,
                 Ok(Err(_)) => {},
                 Err(_) => disconnect_unconfirmed(&session, &unconfirmed).await,
@@ -382,6 +388,8 @@ async fn reply(socket: &mut TcpStream, code: u8) -> io::Result<()> {
         reject(socket, &response).await
     }
 }
+
+const CLEANUP_GRACE: Duration = Duration::from_secs(1);
 
 const REJECT_DRAIN_BYTES: usize = 4096;
 const REJECT_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);

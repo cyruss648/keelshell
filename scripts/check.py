@@ -71,12 +71,12 @@ def dependency_policy():
         visit(data)
     print("Dependency version policy: passed", flush=True)
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--policy-only", action="store_true", help="Validate manifest dependency versions only")
     parser.add_argument("--fresh-dependencies", action="store_true",
                         help="Check official latest stable registry versions before the deterministic gate (requires network)")
-    options = parser.parse_args()
+    options = parser.parse_args(argv)
     dependency_policy()
     if options.fresh_dependencies:
         subprocess.run([sys.executable, str(ROOT / "scripts/check_dependencies.py")],

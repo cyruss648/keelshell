@@ -460,27 +460,19 @@ impl Workspace {
         }
         let intent = review.intent;
         let ids = expected_ids;
-        if intent != CloseIntent::Window {
-            self.app_windows.update(cx, |shared, _| {
-                shared.begin_aggregate_cleanup(&ids, intent);
-            });
-        }
         if intent == CloseIntent::Install {
             let updater = self.update_service.clone();
             if !updater.update(cx, |panel, cx| panel.install_reviewed(window, cx)) {
-                self.app_windows.update(cx, |shared, _| {
-                    shared.quitting = false;
-                    shared.quit_install = false;
-                    shared.cleanup_attempt = None;
-                    shared.cleanup_intent = None;
-                    shared.cleanup_participants.clear();
-                    shared.cleanup_aborted = false;
-                });
                 self.close_review = None;
                 self.focus_current_surface(window, cx);
                 cx.notify();
                 return;
             }
+        }
+        if intent != CloseIntent::Window {
+            self.app_windows.update(cx, |shared, _| {
+                shared.begin_aggregate_cleanup(&ids, intent);
+            });
         }
         // Validate the entire set before changing any window. All participating
         // views revoke authority in this foreground turn, before workers run.
@@ -768,7 +760,30 @@ impl Workspace {
         );
         if quitting {
             if all_clean {
-                crate::terminal::shutdown_and_quit(cx);
+                if self.app_windows.read(cx).quit_install {
+                    let updater = self.update_service.clone();
+                    if updater.update(cx, |panel, cx| panel.start_reviewed_helper(cx)) {
+                        crate::terminal::shutdown_and_quit(cx);
+                    } else {
+                        self.app_windows.update(cx, |shared, _| {
+                            shared.quitting = false;
+                            shared.quit_install = false;
+                            shared.cleanup_attempt = None;
+                            shared.cleanup_intent = None;
+                            shared.cleanup_participants.clear();
+                            shared.cleaned.clear();
+                            shared.cleanup_aborted = false;
+                        });
+                        self.close_review = None;
+                        self.status = Message::new(
+                            "安装助手启动失败；请重新审核。",
+                            "The installer helper failed to start; review again.",
+                        );
+                        cx.notify();
+                    }
+                } else {
+                    crate::terminal::shutdown_and_quit(cx);
+                }
             }
         } else if last {
             crate::terminal::shutdown_and_quit(cx);

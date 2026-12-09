@@ -1,9 +1,8 @@
 # ADR 0122：编辑器格式策略与迟到读回组合回归
 
 - 日期：2026-11-08
-- 状态：组合回归与完整工程门禁已通过；源码已固定为
-  `9134cfaa771057a0f246ead47479be3706248415`；首次独立复核的 P2 文档状态问题已
-  修订，第二次独立复核为 `APPROVE`（P0/P1/P2/P3 均为 0），精确包待完成
+- 状态：组合回归、完整工程门禁和本机 macOS arm64 原生验收已通过；源码后续未改动相关实现，精确包回执见
+  `docs/testing/records/2026-12-09-native-ssh-editor-merge-save.md`；Windows/Linux 原生仍开放
 - 范围：无换行文本连续保存、合并采用后的保存、较新草稿与成功读回的时序
 - 关联：[远程文本格式](../product/REMOTE_TEXT_FORMAT.md)、
   [远程文本合并](../product/TEXT_CONFLICT_MERGE.md)、

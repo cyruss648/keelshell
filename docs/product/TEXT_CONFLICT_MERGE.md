@@ -1,8 +1,8 @@
 # 远程文本合并与差异应用 / Remote text merge and patch
 
-## 2026-12-03 当前主线验证
+## 2026-12-09 当前主线验证
 
-当前 `main` `49f46b7e` 重新编译后的 `review_viewport` 为 `12 passed / 0 failed`，
+当前 `main` `2383ff8` 重新编译后的 `review_viewport` 为 `12 passed / 0 failed`，
 `conflict_merge` 为 `35 passed / 0 failed`，覆盖合并采用、完整保存审核、迟到新草稿、
 固定动作区、内联滚动和最小支持尺寸的 GPUI 路径。历史 inline 底部动作源码阻断已
 关闭。隔离环境变量绑定的当前包已完成真实 SSH/SFTP 编辑、完整保存审核、原子发布和
