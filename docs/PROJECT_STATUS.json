@@ -4,15 +4,15 @@
     "name": "KeelShell",
     "repository": "https://github.com/cyruss648/keelshell",
     "branch": "main",
-    "revision": "3f1545d227fb6a7249a1cc3ebd62a78e194940af",
-    "revision_short": "3f1545d",
-    "updated_at": "2026-12-03T22:51:12+08:00",
+    "revision": "2383ff889c49f41775a148790ae9ec2285bcbb92",
+    "revision_short": "2383ff8",
+    "updated_at": "2026-12-09T20:35:00+08:00",
     "timezone": "Asia/Shanghai"
   },
   "session": {
     "state": "in_progress",
-    "headline": "编辑器动作可达性与 macOS 多窗口补验已记录，产品验收继续进行",
-    "detail": "当前 main 已重新编译并通过编辑器 review_viewport 12/12、conflict_merge 35/35、editor_format 20/20 以及严格 Clippy。隔离 macOS arm64 包已完成主题、语言、两窗创建、退出审核和自然退出观察。物理 900×580、真实 SSH/SFTP 编辑闭环、Windows/Linux 桌面、辅助技术和发行安装仍开放。",
+    "headline": "原生 SSH 编辑器三方合并、迟到保存和换行策略闭环已记录，产品验收继续进行",
+    "detail": "当前 main 的隔离 macOS arm64 包在本机真实 OpenSSH/SFTP 夹具上完成三方合并采用、审核确认后迟到草稿保留、下一次保存基线重建，以及 seed 加 LF、空内容、无末尾 LF 普通文本的连续保存。所有目标与备份均独立读回相等。物理 900×580、Windows/Linux 桌面、辅助技术、签名安装和发行验收仍开放。",
     "started_at": "2026-11-07T14:05:09+08:00",
     "owner": "Codex local session",
     "next": "新主机或新 AI 会话读取交接文档后，从第一个未完成的产品验收阶段继续推进。"
@@ -24,6 +24,7 @@
       "本机实际使用 Rust/Cargo 1.100.1，workspace 集中声明最低 Rust 版本 1.100，仓库不固定精确 Rust 工具链，直接 registry 依赖继续集中在 workspace.dependencies 并使用 x.y 声明。",
       "当前续接专项为命令审核目标 1 项、片段编辑器 11 项、AI 片段保存 10 项、审核绑定 3 项、session tabs 9 项、tooltip i18n 5 项、生命周期回归 4 项、审核绑定回收 1 项、SSH bridge 15 项、ZModem 关闭控制 1 项和 worker 启动错误显示 1 项通过，相关源码已整合到 main。",
       "当前 main 的完整 scripts/check.py 历史结果为 3505 passed / 0 failed / 68 ignored，其中 keelshell-app 为 1428 passed / 0 failed / 2 ignored，Python 工具测试为 542 tests / 3 skipped。当前补验的编辑器专项为 12/12、35/35、20/20，严格 Clippy 和应用构建通过。三平台真实桌面、真实 SSH/Podman 长流程和发行验收仍开放。"
+      ,"2026-12-09 的原生闭环绑定 main 2383ff889c49f41775a148790ae9ec2285bcbb92：app 摘要为 bf6778fabfc42bd61454f6a39197990a0cfe58cddcabd7bdcc215fffccef5dc0，mcp 摘要为 ddadff6ff0be14e3e8d78dc7f3aacbe090365c12ca7f2af93fd5d2d803958b7c。三方合并、迟到草稿重建基线和连续无末尾 LF 保存均由独立 SSH 读回确认，详见 docs/testing/records/2026-12-09-native-ssh-editor-merge-save.md。"
     ]
   },
   "workstreams": [
@@ -91,15 +92,16 @@
       "title": "编辑器动作可达性",
       "priority": "P1",
       "status": "limited_native",
-      "stage": "源码修复已整合，当前专项通过，原生编辑闭环待验",
+      "stage": "源码已整合，当前包完成三方合并、迟到保存和换行策略原生闭环",
       "summary": "inline 编辑器底部动作和三方合并视口修复已在当前 main 重新编译验证。review_viewport 12/12、conflict_merge 35/35、editor_format 20/20 和严格 Clippy 均通过。",
-      "acceptance": "历史底部动作源码阻断已关闭，隔离环境变量绑定的当前 macOS 包已完成真实 SSH/SFTP 读取、编辑、审核保存、原子发布、目标和原始备份完整读回；三方合并采用、late-save 和连续零换行保存仍开放。",
+      "acceptance": "历史底部动作源码阻断已关闭，隔离环境变量绑定的当前 macOS 包已完成真实 SSH/SFTP 读取、编辑、三方合并采用、迟到草稿保留及下一次保存基线重建、连续无末尾 LF 保存、原子发布、目标和原始备份完整读回。",
       "evidence": [
         "docs/adr/0121-inline-merge-review-viewport.md",
         "docs/adr/0122-editor-format-and-late-readback-regressions.md",
         "docs/testing/records/2026-12-03-editor-accessibility-and-macos-window.md"
+        ,"docs/testing/records/2026-12-09-native-ssh-editor-merge-save.md"
       ],
-      "next": "使用当前隔离包和自有 SSH/SFTP 夹具完成三方合并采用、late-save 和连续无换行保存，再进入非作者复核和其他平台验收。"
+      "next": "继续物理紧凑窗、IME、辅助技术、Windows/Linux 原生和非作者复核。"
     },
     {
       "id": "platform-release",
@@ -126,7 +128,7 @@
     },
     "native": {
       "status": "limited",
-      "details": "当前隔离 macOS arm64 包在绑定 KEELSHELL_DATA_DIR 的启动方式下实际运行，取得真实 SSH 公钥认证、终端命令、SFTP 编辑器保存和目标/备份完整读回，以及此前的主题、语言和两窗观察。物理 900×580 未能通过当前控制器完成缩放，三方合并、late-save、Windows/Linux、IME 和辅助技术仍 HOLD。"
+      "details": "当前隔离 macOS arm64 包在绑定 KEELSHELL_DATA_DIR 的启动方式下实际运行，取得真实 SSH 公钥认证、终端命令、SFTP 三方合并采用、迟到草稿保留及下一次保存基线重建、连续无末尾 LF 保存、目标/备份完整读回，以及此前的主题、语言和两窗观察。物理 900×580 未能通过当前控制器完成缩放，Windows/Linux、IME 和辅助技术仍 HOLD。"
     },
     "release": {
       "status": "open",

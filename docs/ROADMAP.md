@@ -1,4 +1,4 @@
-# 当前开发路线 — 2026-12-03
+# 当前开发路线 — 2026-12-09
 
 完整产品继续开发，FILE-05/M4、原生桌面和六目标发行仍开放。
 先读[当前交接](HANDOFF.md)，按[能力台账](product/CAPABILITIES.md)和各批精确记录接续。
@@ -23,6 +23,14 @@ SHA-256 为 `43c37301daf54260c50baead08b71ff49140bd4c96a0d45b3f82aa7b453d82d8`�
 - main 整合后的首轮完整门禁发现磁盘监控选择器的两项布局回归，`98b4aea` 恢复固定高度后重新执行完整 `scripts/check.py`，workspace 为 `3505 passed / 0 failed / 68 ignored`，应用为 `1428 passed / 0 failed / 2 ignored`，Python 为 `529 passed / 3 skipped`，格式、严格 Clippy、依赖策略和三个 controller 全部通过。该提交已推送到远端 `main`。原生新固定目标栏的完整待审提案证据、AI 真实供应商和三平台原生编辑器流程尚未形成。完整产品、三平台原生桌面、FILE-05/M4、发行和跨平台辅助技术验收继续开放。
 - Windows CDB 诊断候选已整合到当前 `main`。`e62aea9` 固定 `-netsyms:no` 为单一参数，`f0e43e2` 增加固定词汇、有限计数和隐私边界解析回执。当前脚本专项为 `85 tests / 83 passed / 2 skipped`，整仓最终门禁为 `3505 passed / 0 failed / 68 ignored`、Python `542 tests / 3 skipped`。这些结果只覆盖离线脚本和受控 POSIX 进程，真实 Windows/CDB、原应用异常原因、三平台桌面和发行仍开放，详见[Windows CDB 整合记录](testing/records/2026-12-03-windows-cdb-main-integration.md)。
 - 最终交接清理已完成。基础仓库为 `/Users/hdh/work/develop/projects/keelshell`，本地和远端只保留 `main`，唯一 worktree 已切换到该分支。其它分支尖端已通过远端 `archive/2026-12-03/` tag 保留，KeelShell 专属 `target`、忽略 `work`、临时 worktree 和临时日志已回收，详见[最终交接清理记录](testing/records/2026-12-03-final-handoff-cleanup.md)。
+
+## 2026-12-09 原生编辑器补验
+
+- 当前 `main` `2383ff889c49f41775a148790ae9ec2285bcbb92` 的隔离 macOS arm64 包，在本机真实 OpenSSH/SFTP 夹具上完成三方合并采用、完整审核、原子保存、备份和目标读回。合并结果同时保留本地与独立远端修改，目标 23 字节的 SHA-256 与审核内容一致。
+- 同一包完成保存期间迟到草稿场景：成功保存审核版后，后续新草稿仍保留为未保存状态；下一次审核以成功保存的 23 字节读回为新基线，再按新草稿保存为 24 字节，两次目标与备份都由独立 SSH 读回。
+- 同一包连续完成 `seed` 加显式 LF、空内容和无末尾 LF 的 `plain` 三次保存，目标分别为 5、0、5 字节，末尾 LF 状态与审核文本一致，普通文本没有被自动补 LF。
+- 包内 `keelshell-app` SHA-256 为 `bf6778fabfc42bd61454f6a39197990a0cfe58cddcabd7bdcc215fffccef5dc0`，`keelshell-mcp` SHA-256 为 `ddadff6ff0be14e3e8d78dc7f3aacbe090365c12ca7f2af93fd5d2d803958b7c`。精确 AX、SSH 读回和开放边界见[2026-12-09 原生验收记录](testing/records/2026-12-09-native-ssh-editor-merge-save.md)。
+- 上述结果仅覆盖本机 macOS arm64 和当前夹具。物理 `900×580`、Windows/Linux 桌面、IME、VoiceOver/NVDA、签名安装、升级回滚和完整产品验收继续开放。
 
 ## 产品与工程约束
 
