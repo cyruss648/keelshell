@@ -41,6 +41,13 @@ P0 为零。确认并处理两项实现问题（1 项 P1、1 项 P2）、一项�
 - 独立 controller 专项：readiness error 11/11 passed；observer IO-error 原始成功、8 秒超时和 scratch 诊断回执全部通过；small-stack 在 `Codex CLI` 与 `Claude Code` 两种 adapter 下全部断言与场景组通过，全程未调用供应商 CLI 或模型。
 - 收尾一致性：`git diff --check` 与 `python3 -m json.tool docs/PROJECT_STATUS.json` 通过；提交后另读回本地、tracking 与 `origin/main` SHA。
 
+## 2026-12-10 CI 失败修复
+
+- GitHub `Quality` run `48337079148` 的 `native (windows-2025)` 在 `Rust quality gate` 失败；macOS job 被取消，Ubuntu job 成功，`Windows monitor integration` run `48337079147` 成功。
+- 失败测试为 `crates/keelshell-ai/tests/header_name_secrets_http.rs::snapshot_known_names_reject_all_nine_protocol_operations_without_http`。其夹具在关闭监听器后立即重绑同一 `127.0.0.1:0` 地址，Windows 返回 `Os { code: 10048, kind: AddrInUse }`。产品凭据拦截断言在此之前已经通过，错误来自夹具的端口释放确认方式。
+- 夹具现在对 `AddrInUse` 做 5 秒有界重试，其它 I/O 错误仍立即失败，最终仍要求地址可以重绑；没有放宽凭据发送前拦截、HTTP 零连接或监听器回收断言。
+- 本地复验：`cargo fmt --all --check`、`cargo clippy -p keelshell-ai --all-targets --locked -- -D warnings` 和 `cargo test -p keelshell-ai --test header_name_secrets_http --locked -- --test-threads=4` 均通过，测试 4/0/0。
+
 ## 需求覆盖与开放边界
 
 已由当前或绑定源码证据关闭：架构分层、依赖策略、AI 显式审核、凭据存储边界、host key fail closed、MCP 提案授权、编辑器原始字节与备份、三方合并采用、迟到保存、连续无末尾 LF 保存、命令面板不绕过审核、传输未知结果隔离、监控按项降级。

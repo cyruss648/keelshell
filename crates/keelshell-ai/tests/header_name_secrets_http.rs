@@ -10,13 +10,14 @@ use tokio::{
     net::{TcpListener, TcpStream},
     sync::oneshot,
     task::JoinHandle,
-    time::timeout,
+    time::{sleep, timeout},
 };
 use zeroize::Zeroizing;
 
 type TestResult = Result<(), Box<dyn Error>>;
 type FixtureResult = Result<Option<String>, Box<dyn Error + Send + Sync>>;
 const LIMIT: Duration = Duration::from_secs(3);
+const REBIND_DEADLINE: Duration = Duration::from_secs(5);
 const KNOWN: &str = "retained-metadata-secret";
 const ACTIVE: &str = "approved-header-value";
 const STYLES: [ProviderProtocol; 3] = [
@@ -128,8 +129,26 @@ impl Fixture {
                 return Err("fixture task bound".into());
             }
         };
-        let rebound = TcpListener::bind(self.address).await?;
-        drop(rebound);
+        // Windows can keep a just-closed loopback endpoint in a transient
+        // firewall/connection-tracking state. Wait for the endpoint to become
+        // reusable, but keep the release check bounded and fail if it never is.
+        let rebind = async {
+            loop {
+                match TcpListener::bind(self.address).await {
+                    Ok(rebound) => {
+                        drop(rebound);
+                        return Ok(());
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+                        sleep(Duration::from_millis(50)).await;
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        };
+        timeout(REBIND_DEADLINE, rebind)
+            .await
+            .map_err(|_| "fixture listener was not released")??;
         joined.map_err(|_| "fixture read/write failed".into())
     }
 }
