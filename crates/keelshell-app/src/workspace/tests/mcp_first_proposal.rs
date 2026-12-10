@@ -754,6 +754,12 @@ async fn file_proposal_scroll_matrix(
     cx: &mut TestAppContext,
 ) {
     let (h, actions, path) = full_grant_with_pending_files(record_count, long_target, cx).await;
+    // This matrix exercises many themes, sizes and wheel paths against one
+    // fixture. Hold only these proposal deadlines so the production 300-second
+    // approval window is not consumed by rendering before its action is tested.
+    h.fixture.workspace.update(cx, |view, _| {
+        view.mcp_test_hold_review_deadlines(&actions);
+    });
     let indices = match record_count {
         1 => vec![0],
         6 => vec![0, 5],

@@ -66,13 +66,18 @@ fn reviewed_install_waits_for_helper_until_all_windows_finish_cleanup(cx: &mut T
     cx.update_window(window, |_, window, cx| {
         let staged = staged(panel.read(cx), parent.path(), "reviewed-stage");
         panel.update(cx, |panel, cx| {
+            // Windows treats any absolute executable directory as an
+            // installation root. Use an unsupported target so the install
+            // gate is deterministic and platform independent; do not call
+            // start_reviewed_helper, which would copy or launch the test exe.
+            panel.current_target = Some("test-unsupported-target".into());
             panel.state = PanelState::Ready(staged);
-            // A test binary is not a replaceable installed package. The
-            // production gate must refuse consent and keep the staged bytes.
+            // The production gate must refuse consent for an unsupported
+            // target without starting the helper.
             assert!(!panel.install_reviewed(window, cx));
         });
     })
-    .expect("refuse review outside an installed package");
+    .expect("refuse review for an unsupported target");
     cx.update(|cx| {
         assert!(matches!(panel.read(cx).state, PanelState::Failed));
     });

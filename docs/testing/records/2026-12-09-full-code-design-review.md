@@ -47,6 +47,10 @@ P0 为零。确认并处理两项实现问题（1 项 P1、1 项 P2）、一项�
 - 失败测试为 `crates/keelshell-ai/tests/header_name_secrets_http.rs::snapshot_known_names_reject_all_nine_protocol_operations_without_http`。其夹具在关闭监听器后立即重绑同一 `127.0.0.1:0` 地址，Windows 返回 `Os { code: 10048, kind: AddrInUse }`。产品凭据拦截断言在此之前已经通过，错误来自夹具的端口释放确认方式。
 - 夹具现在对 `AddrInUse` 做 5 秒有界重试，其它 I/O 错误仍立即失败，最终仍要求地址可以重绑；没有放宽凭据发送前拦截、HTTP 零连接或监听器回收断言。
 - 本地复验：`cargo fmt --all --check`、`cargo clippy -p keelshell-ai --all-targets --locked -- -D warnings` 和 `cargo test -p keelshell-ai --test header_name_secrets_http --locked -- --test-threads=4` 均通过，测试 4/0/0。
+- 同一 `Quality` run 的 `native (ubuntu-24.04)` 在长时间全量矩阵的末尾出现 `saturated_pending_files_scroll_to_middle_and_last_clickable_reviews` 失败，注册路径中目标按钮已由 `PendingReview` 转为其它状态；该失败发生在 `1429 passed` 之后，属于共享 300 秒审核期限被大型 UI 矩阵耗尽的测试时长问题。矩阵现在只对夹具中的这些 proposal 延长测试期审核期限，生产 300 秒期限和过期检查不变，专项重新编译后 1/1 通过。
+- 本机首轮完整门禁另外暴露 traceroute 离线 Python 夹具在 0.75 秒版本探测预算下偶发超时；独立重复未稳定复现，原始日志 `/tmp/keelshell-ci-48438849070-check.log` 保留。随后恢复该文件到已提交字节，避免未经复核放宽生产夹具期限。
+- 最终候选的完整门禁 `python3 -B scripts/check.py` 已 `exit=0`，原始日志 `/tmp/keelshell-gate-final-r1.log`：Python 546/3 skipped、格式、workspace/all-targets 严格 Clippy、普通 Rust 3506/0/68 ignored（其中 `keelshell-app` 1429/0/2）、readiness/observer/small-stack 控制器均通过。
+- 修复提交 `2e7454d5db84b0b9b2f4a0afdfcce685de1b9478` 后的 `Quality` run `48438849070` 在 Windows `Rust quality gate` 再次发现测试平台假设失败：`reviewed_install_waits_for_helper_until_all_windows_finish_cleanup` 假定测试二进制在所有平台都不是可替换安装布局，但 `installation_root()` 对 `windows-msvc` 会把任何绝对可执行文件的父目录视为安装根目录，因而 `install_reviewed` 返回 `true`。该测试现显式设置不受支持的 target，使审核门禁在所有平台一致拒绝，并保持失败状态；测试不会调用 `start_reviewed_helper`，不会复制或启动测试二进制。
 
 ## 需求覆盖与开放边界
 

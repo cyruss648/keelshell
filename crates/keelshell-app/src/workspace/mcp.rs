@@ -661,6 +661,17 @@ impl Workspace {
             action.deadline = Instant::now() - Duration::from_secs(1);
         }
     }
+
+    /// Keep a controlled UI fixture review pending while a long matrix renders.
+    /// The production deadline check itself remains active.
+    #[cfg(test)]
+    pub(in crate::workspace) fn mcp_test_hold_review_deadlines(&mut self, ids: &[uuid::Uuid]) {
+        for action in &mut self.mcp.actions {
+            if ids.contains(&action.proposal.id()) {
+                action.deadline = Instant::now() + Duration::from_secs(3600);
+            }
+        }
+    }
     pub(in crate::workspace) fn mcp_test_late_success(
         &mut self,
         id: uuid::Uuid,
