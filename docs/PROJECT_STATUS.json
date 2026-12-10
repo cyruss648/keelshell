@@ -4,27 +4,27 @@
     "name": "KeelShell",
     "repository": "https://github.com/cyruss648/keelshell",
     "branch": "main",
-    "revision": "dd51d813988aa1b7342c0d53ded87f09f99657ee",
-    "revision_short": "dd51d813",
-    "updated_at": "2026-12-10T15:22:47+08:00",
+    "revision": "a86833958b7003903e47db1031889cd6939cfe3e",
+    "revision_short": "a8683395",
+    "updated_at": "2026-12-10T16:06:44+08:00",
     "timezone": "Asia/Shanghai"
   },
   "session": {
     "state": "in_progress",
-    "headline": "连接库工具栏语义分组待收口，自有连接 JSON 与 CI 夹具修复已完成",
-    "detail": "连接库成为空工作区入口，快速连接保留为工具栏和命令面板动作；当前工作树另将工具栏拆成连接动作与连接库数据两个语义组，待最终门禁和 CI 回执收口。自有连接 JSON 通过生产按钮导入导出并由真实本机 loopback SSH 完成认证；本机既有连接配置仅在测试素材准备阶段离线转换。macOS CI 的 AI 隔离子进程夹具 pipe EOF 与 try_wait 时序竞争由 dd51d813 修正，该基线三个 workflow 全部成功。",
+    "headline": "空工作区改为连接库优先，自有连接 JSON 往返、工具栏分组与 CI 夹具修复已完成",
+    "detail": "连接库成为空工作区入口，快速连接保留为工具栏和命令面板动作；连接库按钮按连接动作和连接库数据分组。自有连接 JSON 通过生产按钮导入导出并由真实本机 loopback SSH 完成认证；本机既有连接配置仅在测试素材准备阶段离线转换。提交后 macOS CI 的 AI 隔离子进程夹具出现 pipe EOF 与 try_wait 时序竞争，最终源码由 a86833958b7003903e47db1031889cd6939cfe3e 修正分类并通过完整门禁，三平台 Quality 与两条 Windows 专项全部成功。",
     "started_at": "2026-11-07T14:05:09+08:00",
     "owner": "Codex local session",
     "next": "新主机或新 AI 会话读取交接文档后，从第一个未完成的产品验收阶段继续推进。"
   },
   "summary": {
-    "headline": "main 已完成连接库入口与自有 JSON 往返，工作树工具栏分组待收口，产品目标仍在进行中",
+    "headline": "main 已完成连接库入口、工具栏分组与自有 JSON 往返，产品目标仍在进行中",
     "facts": [
-      "当前工作树将连接库六个按钮按连接动作和连接库数据分成两个带双语标签的语义组，按钮 ID、标签、tooltip、禁用条件、点击动作和持久化状态机保持不变；480×580、中英文元素路径测试覆盖六个按钮及两组归属。最终门禁与 CI 回执待提交后绑定精确提交。",
+      "当前功能源码与 CI 验收基线为 a86833958b7003903e47db1031889cd6939cfe3e；空工作区改为连接库优先，连接库六个按钮按连接动作和连接库数据分成两个带双语标签的语义组，按钮 ID、标签、tooltip、禁用条件、点击动作和持久化状态机保持不变。自有连接 JSON 使用离线转换的本机连接配置作为测试素材，生产端到端测试通过真实本机 loopback SSH 完成认证。源码修复提交的三个 workflow 已全部成功。",
       "已完成功能源码与 CI 验收基线为 dd51d813988aa1b7342c0d53ded87f09f99657ee；本机既有连接配置仅在测试素材准备阶段离线转换，生产端到端测试通过真实本机 loopback SSH 完成认证。源码修复提交的三个 workflow 已全部成功。",
       "本机实际使用 Rust/Cargo 1.100.1，workspace 集中声明最低 Rust 版本 1.100，仓库不固定精确 Rust 工具链，直接 registry 依赖继续集中在 workspace.dependencies 并使用 x.y 声明。",
       "当前续接专项为命令审核目标 1 项、片段编辑器 11 项、AI 片段保存 10 项、审核绑定 3 项、session tabs 9 项、tooltip i18n 5 项、生命周期回归 4 项、审核绑定回收 1 项、SSH bridge 15 项、ZModem 关闭控制 1 项和 worker 启动错误显示 1 项通过，相关源码已整合到 main。",
-      "dd51d813 基线的完整 scripts/check.py 门禁为 3508 passed / 0 failed / 68 ignored，其中 keelshell-app 为 1430 passed / 0 failed / 2 ignored，Python 工具测试为 546 tests / 3 skipped。当前工具栏分组源码的完整门禁已通过，计数与基线一致；三平台 Quality 与两条 Windows 专项待新提交触发后观察。480×580、中英文元素路径测试覆盖六个工具栏按钮及两组归属；格式、严格 Clippy、依赖策略和三个 controller 阶段均通过。",
+      "当前源码的完整 scripts/check.py 最终门禁为 3508 passed / 0 failed / 68 ignored，其中 keelshell-app 为 1430 passed / 0 failed / 2 ignored，Python 工具测试为 546 tests / 3 skipped。提交 a86833958b7003903e47db1031889cd6939cfe3e 的三平台 Quality run 48495570748 与两条 Windows 专项 48495570760、48495570762 全部成功。480×580、中英文元素路径测试覆盖六个工具栏按钮及两组归属；格式、严格 Clippy、依赖策略和三个 controller 阶段均通过。",
       "2026-12-09 的原生闭环绑定 main 2383ff889c49f41775a148790ae9ec2285bcbb92：app 摘要为 bf6778fabfc42bd61454f6a39197990a0cfe58cddcabd7bdcc215fffccef5dc0，mcp 摘要为 ddadff6ff0be14e3e8d78dc7f3aacbe090365c12ca7f2af93fd5d2d803958b7c。三方合并、迟到草稿重建基线和连续无末尾 LF 保存均由独立 SSH 读回确认，详见 docs/testing/records/2026-12-09-native-ssh-editor-merge-save.md。"
     ]
   },
@@ -158,6 +158,12 @@
     "secret_policy": "不写入凭据、主密码、私钥、nonce 或带访问权的 URL。"
   },
   "recent_commits": [
+    {
+      "sha": "a86833958b7003903e47db1031889cd6939cfe3e",
+      "short_sha": "a8683395",
+      "date": "2026-12-10T16:06:44+08:00",
+      "title": "Group connection library toolbar actions and validate compact layout"
+    },
     {
       "sha": "c0eb564525522900eee6a3c19138d444a7517b89",
       "short_sha": "c0eb5645",

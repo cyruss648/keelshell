@@ -155,9 +155,17 @@ integration` `48466410248`。这组回执绑定包含夹具修复的精确源码
 `compact_library_exposes_bilingual_toolbar_and_batch_semantics` 在 480×580、
 中英文下新增断言：两个子组的 Role 与标签正确，六个按钮（含快速连接）仍全部
 可见、标签正确并位于外层工具栏边界内；同时用 GPUI 元素路径分别验证按钮属于
-对应子组且不出现在另一个子组。按当前最终源码执行的 `cargo fmt --all --check`、
+对应子组且不出现在另一个子组。按最终源码执行的 `cargo fmt --all --check`、
 专项测试与 `cargo clippy -p keelshell-app --all-targets --locked -- -D warnings`
-均通过。本批最终完整门禁和精确提交待本文件末尾收口。
+均通过。
+
+最终提交 `a86833958b7003903e47db1031889cd6939cfe3e` 的完整
+`scripts/check.py` 退出码 0，Rust workspace `3508 passed / 0 failed /
+68 ignored`，其中应用 `1430 passed / 0 failed / 2 ignored`，Python
+`546 tests / 3 skipped`，三个 controller 阶段全部完成。推送到 `origin/main`
+后，`Quality` run `48495570748` 的 macOS、Ubuntu、Windows 三个 job 全部成功；
+`Windows monitor integration` run `48495570760` 与 `Windows OpenSSH monitor
+integration` run `48495570762` 也全部成功。本地、tracking 与远端回执见末尾。
 
 本机真实 loopback SSH 认证不等于用户 FinalShell 配置中生产服务器的连接测试。
 物理桌面窗口、Windows/Linux 原生矩阵、辅助技术和发行验收继续开放。
