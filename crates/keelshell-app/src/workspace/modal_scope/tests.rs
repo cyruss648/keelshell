@@ -152,6 +152,8 @@ fn nested_library_modals_remove_every_underlying_layer_and_trap_both_tab_directi
         window.press("escape", cx);
         frame(window, cx);
         assert_eq!(fixture.workspace.read(cx).active_modal(), None);
+        window.click("library-quick-connect", cx);
+        frame(window, cx);
         assert!(window.try_find("quick-connect").is_some());
     })
     .unwrap_or_else(|error| {
@@ -444,6 +446,8 @@ async fn every_root_modal_exposes_only_its_active_scope_in_both_languages_and_th
         cx.update_window(fixture.window, |_, window, cx| {
             frame(window, cx);
             assert!(window.try_find("workspace-modal-trap").is_none());
+            window.click("library-quick-connect", cx);
+            frame(window, cx);
             assert!(window.try_find("quick-connect").is_some());
         })
         .unwrap_or_else(|error| panic!("Escape closes only the active root scope: {error:?}"));

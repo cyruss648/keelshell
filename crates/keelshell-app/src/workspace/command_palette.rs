@@ -188,7 +188,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn open_quick_connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_quick_connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show_quick_connect = true;
         self.quick_connect
             .host

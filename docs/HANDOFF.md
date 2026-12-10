@@ -17,6 +17,18 @@ SHA-256 分别为 `a8287b43bd112ffa569bae6fe0dc1021e0341819e15b45425d5061048bbab
 `43c37301daf54260c50baead08b71ff49140bd4c96a0d45b3f82aa7b453d82d8`。
 更早历史从对应归档及 Git 查阅，不再整段追加历史成绩。
 
+## 2026-12-10 接续入口
+
+`main` `4bef3522d5224a497cbd30dd018de22d1a2c055f` 的 `Quality` run
+`48447290548` 已在 Windows、Ubuntu 和 macOS 三个 job 全部成功，之前的失败证据
+与修复边界见[全量评审记录](testing/records/2026-12-09-full-code-design-review.md)。
+当前工作树在 `4bef3522` 基础上把空工作区改为连接库优先，快速连接移到连接库
+工具栏和命令面板；自有 JSON 导入导出使用离线转换的本机连接配置作为测试素材，
+生产端到端测试通过真实本机 loopback SSH 完成认证。精确命令与边界见
+[2026-12-10 记录](testing/records/2026-12-10-landing-and-connection-json.md)。
+本批没有新增外部客户端格式导入功能，也不含其密码字段。提交后仍需以新源码
+重新观察 CI；物理桌面、完整主题语言矩阵和发行验收继续开放。
+
 ## 2026-12-09 全量评审与修复入口
 
 当前工作树在 `c6f2eb80c6c4e178feef6bde66c4186d8a7fb8c8` 基础上继续全量评审。

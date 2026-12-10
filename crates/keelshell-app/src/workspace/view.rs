@@ -92,18 +92,6 @@ impl Workspace {
         }
     }
 
-    fn responsive_quick_connect_height(viewport_height: Pixels) -> Pixels {
-        // The connection library keeps a filter row, two action bars, a compact
-        // folder tree and a footer outside its profile-list viewport. Reserve
-        // that chrome in short empty workspaces while keeping the full form
-        // available through the quick-connect scroll surface.
-        if viewport_height < px(680.) {
-            px(120.)
-        } else {
-            px(300.)
-        }
-    }
-
     fn session_strip(
         &self,
         tabs: AnyElement,
@@ -315,23 +303,12 @@ impl Workspace {
         }
     }
 
-    fn empty_workspace_body(
-        &self,
-        width: Pixels,
-        viewport_height: Pixels,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn empty_workspace_body(&self, width: Pixels, cx: &mut Context<Self>) -> AnyElement {
         div()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .h(Self::responsive_quick_connect_height(viewport_height))
-                    .flex_shrink_0()
-                    .child(self.quick_connect_surface_with_layout(viewport_height < px(680.), cx)),
-            )
             .child(
                 div()
                     .id("connection-library")
@@ -1898,7 +1875,6 @@ impl Workspace {
                     } else {
                         px(0.)
                     },
-                viewport.height,
                 cx,
             )
         } else {

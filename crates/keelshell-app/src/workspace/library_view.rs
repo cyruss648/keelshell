@@ -1022,6 +1022,7 @@ impl Workspace {
     fn library_import_toolbar(&self, stacked: bool, cx: &mut Context<Self>) -> AnyElement {
         let visual = crate::design::palette(cx);
         let new_label = t(cx, "新建连接", "New connection");
+        let quick_label = t(cx, "快速连接", "Quick connect");
         let import_json_label = t(cx, "导入 JSON", "Import JSON");
         let import_openssh_label = t(
             cx,
@@ -1054,6 +1055,22 @@ impl Workspace {
                     .disabled(self.saving)
                     .on_click(cx.listener(|view, _, window, cx| view.open_form(window, cx)))
                     .map(|button| self.retain_modal_button("new-connection", button, cx)),
+            )
+            .child(
+                Button::new("library-quick-connect")
+                    .compact()
+                    .icon(IconName::Plus)
+                    .when(!stacked, |button| button.label(quick_label))
+                    .accessibility_label(quick_label)
+                    .localized_tooltip(
+                        "不保存的一次性 SSH 连接",
+                        "One-time SSH connection without saving",
+                    )
+                    .disabled(self.saving)
+                    .on_click(
+                        cx.listener(|view, _, window, cx| view.open_quick_connect(window, cx)),
+                    )
+                    .map(|button| self.retain_modal_button("library-quick-connect", button, cx)),
             )
             .child(
                 Button::new("import-connections")

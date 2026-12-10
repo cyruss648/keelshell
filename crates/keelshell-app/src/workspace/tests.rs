@@ -352,15 +352,20 @@ fn first_launch_is_chinese_without_a_local_or_remote_terminal(cx: &mut TestAppCo
             Some("切换语言：中文或英文")
         );
         assert_eq!(window.find("new-session").label(), Some("新建 SSH 会话"));
-        assert_eq!(window.find("quick-host").label(), Some("主机或 IP 地址"));
-        assert_eq!(window.find("quick-port").label(), Some("端口"));
-        assert_eq!(window.find("quick-username").label(), Some("SSH 用户名"));
-        assert_eq!(window.find("quick-key").label(), Some("私钥路径（可选）"));
+        assert!(window.find("connection-library").visible());
+        assert!(window.find("library-quick-connect").visible());
+        assert!(window.try_find("quick-connect-surface").is_none());
         assert!(window.try_find(("session-tab", 0_usize)).is_none());
         assert!(window.try_find("run-command").is_none());
         i18n::set_language(Language::En, cx);
         window.render_frame(cx);
         assert_eq!(window.find("new-session").label(), Some("New SSH session"));
+        assert_eq!(
+            window.find("library-quick-connect").label(),
+            Some("Quick connect")
+        );
+        window.click("library-quick-connect", cx);
+        window.render_frame(cx);
         assert_eq!(
             window.find("quick-host").label(),
             Some("Host or IP address")
@@ -431,6 +436,7 @@ fn quick_connect_uses_the_ephemeral_route_and_does_not_save_a_profile(cx: &mut T
             workspace.quick_password = true;
         });
         window.render_frame(cx);
+        window.click("library-quick-connect", cx);
         window.click("quick-connect", cx);
         window.render_frame(cx);
         assert!(
@@ -497,10 +503,12 @@ fn quick_connect_remains_visible_with_saved_profiles(cx: &mut TestAppContext) {
     let fixture = mount(cx, vec![profile]);
     cx.update_window(fixture.window, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.try_find("quick-connect-surface").is_some());
+        assert!(window.try_find("quick-connect-surface").is_none());
+        assert!(window.find("library-quick-connect").visible());
+        assert!(window.find("connection-library").visible());
         assert_eq!(window.find("new-connection").label(), Some("新建连接"));
     })
-    .checked("keep one-time entry point beside the saved library");
+    .checked("keep the saved library primary with an explicit quick-connect action");
 }
 
 #[gpui_kit::test]
@@ -517,6 +525,7 @@ fn quick_connect_save_action_only_opens_the_persistent_editor(cx: &mut TestAppCo
                 .update(cx, |input, cx| input.set_value("operator", window, cx));
         });
         window.render_frame(cx);
+        window.click("library-quick-connect", cx);
         window.click("save-quick-profile", cx);
     })
     .checked("open the persistent connection editor explicitly");
@@ -2061,6 +2070,130 @@ async fn vault_successful_unlock_authenticates_over_real_loopback_ssh(cx: &mut T
         });
     })
     .checked("close authenticated fixture session");
+    server.abort();
+}
+
+#[gpui_kit::test]
+async fn derived_connection_json_imports_exports_and_connects_to_a_real_loopback_ssh(
+    cx: &mut TestAppContext,
+) {
+    use russh::keys::{HashAlg, PrivateKey, ssh_key::private::Ed25519Keypair};
+
+    let document = include_str!("../../../keelshell-core/tests/fixtures/derived_connections.json");
+    let mut derived = AppState::default();
+    derived
+        .import_connections(document)
+        .checked("import the KeelShell-format fixture derived from local connection settings");
+    let fixture = mount_state_sized(cx, derived, 1280., 840.);
+    let runtime = fixture
+        .workspace
+        .read_with(cx, |workspace, _| workspace.runtime.clone());
+    let listener = runtime
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .checked("bind an owned loopback SSH fixture");
+    let port = listener.local_addr().checked("fixture port").port();
+    let key = PrivateKey::from(Ed25519Keypair::from_seed(&[0x51; 32]));
+    let fingerprint = key.public_key().fingerprint(HashAlg::Sha256).to_string();
+    let config = Arc::new(russh::server::Config {
+        keys: vec![key],
+        auth_rejection_time: Duration::from_millis(1),
+        auth_rejection_time_initial: Some(Duration::from_millis(1)),
+        ..Default::default()
+    });
+    let authenticated = Arc::new(AtomicBool::new(false));
+    let seen = authenticated.clone();
+    let server = runtime.spawn(async move {
+        if let Ok(Ok((socket, _))) =
+            tokio::time::timeout(Duration::from_secs(20), listener.accept()).await
+            && let Ok(session) = russh::server::run_stream(
+                config,
+                socket,
+                VaultSshFixture {
+                    authenticated: seen,
+                },
+            )
+            .await
+        {
+            let _ = tokio::time::timeout(Duration::from_secs(20), session).await;
+        }
+    });
+    cx.update_window(fixture.window, |_, window, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string(document.to_owned()));
+        window.render_frame(cx);
+        window.click("import-connections", cx);
+    })
+    .checked("import derived JSON through the production connection-manager button");
+    cx.wait_for(fixture.window, Duration::from_secs(5), |_, cx| {
+        !fixture.workspace.read(cx).saving
+    })
+    .await;
+    fixture.workspace.read_with(cx, |workspace, _| {
+        assert_eq!(workspace.state.connections.len(), 5);
+        assert!(
+            workspace
+                .state
+                .connections
+                .iter()
+                .any(|connection| connection.host == "127.0.0.1" && connection.port == 10023)
+        );
+    });
+    let exported = cx
+        .update_window(fixture.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("export-connections", cx);
+            cx.read_from_clipboard().and_then(|item| item.text())
+        })
+        .checked("export through the production button");
+    let exported = exported.checked_option("exported JSON on the clipboard");
+    let parsed: serde_json::Value = serde_json::from_str(&exported).checked("valid export JSON");
+    assert_eq!(parsed["connections"].as_array().map(Vec::len), Some(5));
+    assert!(parsed["connections"].as_array().is_some_and(|rows| {
+        rows.iter()
+            .all(|row| row.get("credential_ref").is_none() && row.get("password").is_none())
+    }));
+    cx.update_window(fixture.window, |_, window, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string(document.to_owned()));
+        window.render_frame(cx);
+        window.click("import-connections", cx);
+    })
+    .checked("re-import must skip all duplicates");
+    cx.wait_for(fixture.window, Duration::from_secs(5), |_, cx| {
+        !fixture.workspace.read(cx).saving
+    })
+    .await;
+    fixture.workspace.read_with(cx, |workspace, _| {
+        assert_eq!(workspace.state.connections.len(), 5);
+    });
+
+    cx.update_window(fixture.window, |_, window, cx| {
+        fixture.workspace.update(cx, |workspace, cx| {
+            let connection = &mut workspace.state.connections[0];
+            connection.host = "127.0.0.1".into();
+            connection.port = port;
+            connection.username = "fixture-user".into();
+            let connection = connection.clone();
+            workspace.prepare_login(connection, None, window, cx);
+            let login = workspace.login.as_mut().checked_option("login prompt");
+            login.pin = Some(fingerprint);
+            login.secret.update(cx, |input, cx| {
+                input.set_value("ssh-fixture-secret-中文", window, cx)
+            });
+        });
+        window.render_frame(cx);
+        window.click("submit-login", cx);
+    })
+    .checked("connect an imported profile over a real loopback SSH server");
+    cx.wait_for(fixture.window, Duration::from_secs(20), |_, cx| {
+        !fixture.workspace.read(cx).tabs.is_empty()
+    })
+    .await;
+    assert!(authenticated.load(std::sync::atomic::Ordering::Acquire));
+    cx.update_window(fixture.window, |_, window, cx| {
+        fixture.workspace.update(cx, |workspace, cx| {
+            workspace.close_tab(&super::CloseTab, window, cx);
+        });
+    })
+    .checked("close the authenticated fixture session");
     server.abort();
 }
 

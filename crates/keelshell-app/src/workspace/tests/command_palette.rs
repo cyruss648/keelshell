@@ -9,13 +9,6 @@ fn contained(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
         && inner.bottom() <= outer.bottom()
 }
 
-fn overlaps(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
-    inner.origin.x < outer.right()
-        && inner.right() > outer.origin.x
-        && inner.origin.y < outer.bottom()
-        && inner.bottom() > outer.origin.y
-}
-
 fn open_palette(fixture: &Fixture, cx: &mut TestAppContext) {
     cx.update_window(fixture.window, |_, window, cx| {
         window.render_frame(cx);
@@ -56,52 +49,17 @@ fn compact_english_quick_connect_scroll_keeps_connect_action_reachable(cx: &mut 
         cx.update_window(fixture.window, |_, window, cx| {
             i18n::set_language(Language::En, cx);
             window.render_frame(cx);
+            let landing = window.find("connection-library").bounds();
+            assert!(
+                landing.size.height >= px(48.) && contained(landing, window.bounds()),
+                "480x{height}: landing library is not usable: {landing:?}"
+            );
+            window.click("library-quick-connect", cx);
+            window.render_frame(cx);
             let surface = window.find("quick-connect-surface").bounds();
             assert!(
                 contained(surface, window.bounds()),
                 "480x{height}: quick-connect surface escaped compact window: {surface:?}"
-            );
-            let library = window.find("connection-table-scroll");
-            assert!(
-                library.visible()
-                    && library.bounds().size.height >= px(48.)
-                    && contained(library.bounds(), window.bounds()),
-                "480x{height}: quick-connect surface consumed the connection library viewport: surface={surface:?}, library={:?}, connection-library={:?}, command-column={:?}, session-strip={:?}, tool-tabs={:?}, window={:?}",
-                library.bounds(),
-                window.find("connection-library").bounds(),
-                window.find("command-column").bounds(),
-                window.find("session-strip").bounds(),
-                window.find("workspace-tool-tabs").bounds(),
-                window.bounds()
-            );
-            let rows = window.find("connection-rows");
-            assert!(
-                rows.visible()
-                    && rows.role() == Some(gpui_kit::Role::List)
-                    && contained(rows.bounds(), library.bounds()),
-                "480x{height}: connection rows are not reachable inside the library viewport: rows={:?}, library={:?}",
-                rows.bounds(),
-                library.bounds()
-            );
-            let first_row = window.find(("connection-row", 0_usize));
-            assert!(
-                first_row.visible() && overlaps(first_row.bounds(), rows.bounds()),
-                "480x{height}: first saved connection has no visible list intersection: row={:?}, rows={:?}",
-                first_row.bounds(),
-                rows.bounds()
-            );
-            window.scroll(
-                "connection-rows",
-                gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-60.))),
-                cx,
-            );
-            window.render_frame(cx);
-            let saved_connect = window.find(("connect", 0_usize));
-            assert!(
-                saved_connect.visible() && contained(saved_connect.bounds(), rows.bounds()),
-                "480x{height}: saved connection Connect action is not reachable after list scroll: action={:?}, rows={:?}",
-                saved_connect.bounds(),
-                rows.bounds()
             );
             let before_connect = window.find("quick-connect").bounds();
             window.scroll(
@@ -115,11 +73,6 @@ fn compact_english_quick_connect_scroll_keeps_connect_action_reachable(cx: &mut 
                 surface,
                 "480x{height}: quick-connect wheel changed the compact surface bounds"
             );
-            assert_eq!(
-                window.find("connection-table-scroll").bounds(),
-                library.bounds(),
-                "480x{height}: quick-connect wheel changed the sibling connection library bounds"
-            );
             let connect = window.find("quick-connect");
             assert!(
                 connect.visible() && contained(connect.bounds(), surface),
@@ -128,8 +81,11 @@ fn compact_english_quick_connect_scroll_keeps_connect_action_reachable(cx: &mut 
             );
             assert_eq!(connect.label(), Some("Connect"));
             i18n::set_language(Language::ZhCn, cx);
+            window.press("escape", cx);
+            window.render_frame(cx);
+            assert!(!fixture.workspace.read(cx).show_quick_connect);
         })
-        .checked("compact English quick-connect scroll reaches Connect");
+        .checked("compact quick-connect modal keeps Connect reachable");
     }
 }
 

@@ -8,6 +8,12 @@
 SHA-256 为 `43c37301daf54260c50baead08b71ff49140bd4c96a0d45b3f82aa7b453d82d8`；
 历史状态不覆盖当前授权或精确源码回执。
 
+## 2026-12-10 当前批次
+
+- 空工作区入口调整为连接库优先，快速连接从首页内联表单移到连接库工具栏和命令面板。入口层级变化保留一次性连接语义、Escape 关闭、双语标签和无字面颜色约束。
+- 连接 JSON 往返加入由本机连接配置离线转换的 KeelShell schema v1 测试夹具；领域往返、生产按钮剪贴板导入导出、重复跳过、无秘密字段和真实本机 loopback SSH 认证专项通过。没有新增外部客户端格式读取或密码解密功能。
+- 本批精确计数、CI 基线和边界见[2026-12-10 记录](testing/records/2026-12-10-landing-and-connection-json.md)。完整门禁、独立复核、提交和推送后的 CI 结果待同记录收口。
+
 ## 2026-12-03 当前批次
 
 - 当前主线重新编译后的编辑器专项已通过：`review_viewport` `12/12`、`conflict_merge` `35/35`、`editor_format` `20/20`，严格 Clippy 和应用构建通过。隔离 macOS arm64 包完成三主题中的 Graphite/Lavender 观察、中英文切换、两窗创建、退出审核和自然退出；物理 `900×580`、真实 SSH/SFTP 编辑闭环、Windows/Linux 桌面和发行安装仍开放，见[补验记录](testing/records/2026-12-03-editor-accessibility-and-macos-window.md)。

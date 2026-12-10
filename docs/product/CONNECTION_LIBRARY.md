@@ -43,5 +43,26 @@ automatic reconnection. Permanent cleanup removes profiles and folder membership
 while encrypted vault entries, other profiles' shared references and host trust
 records remain. Review credential maintenance separately in vault management.
 
+连接库工具栏同时提供 KeelShell 自有 JSON 的“导入 JSON”和“导出 JSON”。导入从
+系统剪贴板读取 schema v1 文档，先完整校验候选，再原子保存本机配置和文件夹树；
+重复档案按 ID 与规范路线跳过，失败不修改原连接库。导出写入剪贴板，保留活动
+连接、文件夹树和目录归属，排除回收站、最近历史、主机信任和所有凭据引用。它
+不读取、转换或解密其它应用的私有配置格式；外部数据须先由用户整理成 KeelShell
+自己的 JSON。导入后的档案仍是普通本机连接，首次连接按当前认证配置和主机密钥
+规则完成显式审核。
+
+The library toolbar also exposes KeelShell's own **Import JSON** and **Export JSON**
+actions. Import reads a schema v1 document from the system clipboard, validates the
+complete candidate, then saves local profiles and folders atomically; IDs and
+normalized routes identify duplicates, and a failed import leaves the library
+unchanged. Export writes the clipboard, keeping active profiles, folders and folder
+membership while excluding trash, recent history, host trust and all credential
+references. Other applications' private formats are neither read nor decrypted;
+external data must first be arranged into KeelShell JSON. Imported profiles remain
+ordinary local connections and use the current authentication and host-key review
+path on first connect.
+
 实现和验收边界见 [ADR 0045](../adr/0045-reviewed-connection-library-transactions.md)
-与 [测试记录](../testing/records/2026-10-05-connection-library-bulk.md)。
+与 [测试记录](../testing/records/2026-10-05-connection-library-bulk.md)；本次自有
+格式往返与真实本机 SSH 验证见
+[2026-12-10 记录](../testing/records/2026-12-10-landing-and-connection-json.md)。

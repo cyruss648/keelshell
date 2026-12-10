@@ -1,0 +1,124 @@
+{
+  "schema_version": 1,
+  "connections": [
+    {
+      "id": "607dde6f-b9e6-571d-87e5-5265e5ee8cd1",
+      "name": "172.18.0.23 root",
+      "group": "公司/京东云",
+      "host": "127.0.0.1",
+      "port": 10023,
+      "username": "root",
+      "auth": {
+        "type": "password"
+      },
+      "tags": [],
+      "favorite": false
+    },
+    {
+      "id": "3019b4f1-f3fa-5e2e-9ca6-d4385dba9c0c",
+      "name": "172.18.0.19 root",
+      "group": "公司/京东云",
+      "host": "127.0.0.1",
+      "port": 10026,
+      "username": "root",
+      "auth": {
+        "type": "password"
+      },
+      "tags": [],
+      "favorite": false
+    },
+    {
+      "id": "f574dd95-fd8d-576c-9273-25a7bc56181b",
+      "name": "172.18.0.11 root",
+      "group": "公司/京东云",
+      "host": "127.0.0.1",
+      "port": 10024,
+      "username": "root",
+      "auth": {
+        "type": "password"
+      },
+      "tags": [],
+      "favorite": false
+    },
+    {
+      "id": "9f7409ef-a417-51d7-913a-66801b06bf38",
+      "name": "172.18.0.23 steer",
+      "group": "公司/京东云",
+      "host": "127.0.0.1",
+      "port": 10023,
+      "username": "steer",
+      "auth": {
+        "type": "password"
+      },
+      "tags": [],
+      "favorite": false
+    },
+    {
+      "id": "88659a99-f157-50ed-ba3c-efdb870351ca",
+      "name": "172.18.0.5 root",
+      "group": "公司/京东云",
+      "host": "127.0.0.1",
+      "port": 10025,
+      "username": "root",
+      "auth": {
+        "type": "password"
+      },
+      "tags": [],
+      "favorite": false
+    }
+  ],
+  "folders": [
+    {
+      "id": "3d38fc80-cfce-50a5-a879-232425efda6a",
+      "name": "公司",
+      "parent_id": null
+    },
+    {
+      "id": "768fbe5f-4e82-52be-b6dd-1eaf66c329de",
+      "name": "京东云",
+      "parent_id": "3d38fc80-cfce-50a5-a879-232425efda6a"
+    },
+    {
+      "id": "decfefd8-cd04-563e-9d64-f7c45ded317e",
+      "name": "数据库",
+      "parent_id": "3d38fc80-cfce-50a5-a879-232425efda6a"
+    },
+    {
+      "id": "89383e12-3f1c-524f-9c2b-bbf053a634d5",
+      "name": "steer",
+      "parent_id": "3d38fc80-cfce-50a5-a879-232425efda6a"
+    },
+    {
+      "id": "c8ba9cbc-0b2e-55eb-b108-0385b4111261",
+      "name": "开发环境",
+      "parent_id": "3d38fc80-cfce-50a5-a879-232425efda6a"
+    },
+    {
+      "id": "cc596dac-ac53-5fdf-af19-c657ec62a2c8",
+      "name": "大前台",
+      "parent_id": "3d38fc80-cfce-50a5-a879-232425efda6a"
+    },
+    {
+      "id": "a71b976b-3e4b-5310-a721-2653b4ebdc99",
+      "name": "自营",
+      "parent_id": "3d38fc80-cfce-50a5-a879-232425efda6a"
+    },
+    {
+      "id": "dd749e2c-bf3a-5455-ade2-8d4b7f16284c",
+      "name": "交易员版本",
+      "parent_id": "a71b976b-3e4b-5310-a721-2653b4ebdc99"
+    },
+    {
+      "id": "4223779c-4381-50f9-b5a1-500aef26fb24",
+      "name": "投组版本",
+      "parent_id": "a71b976b-3e4b-5310-a721-2653b4ebdc99"
+    }
+  ],
+  "connection_folders": {
+    "607dde6f-b9e6-571d-87e5-5265e5ee8cd1": "768fbe5f-4e82-52be-b6dd-1eaf66c329de",
+    "3019b4f1-f3fa-5e2e-9ca6-d4385dba9c0c": "768fbe5f-4e82-52be-b6dd-1eaf66c329de",
+    "f574dd95-fd8d-576c-9273-25a7bc56181b": "768fbe5f-4e82-52be-b6dd-1eaf66c329de",
+    "9f7409ef-a417-51d7-913a-66801b06bf38": "768fbe5f-4e82-52be-b6dd-1eaf66c329de",
+    "88659a99-f157-50ed-ba3c-efdb870351ca": "768fbe5f-4e82-52be-b6dd-1eaf66c329de"
+  }
+}
