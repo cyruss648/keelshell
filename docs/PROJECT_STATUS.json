@@ -4,9 +4,9 @@
     "name": "KeelShell",
     "repository": "https://github.com/cyruss648/keelshell",
     "branch": "main",
-    "revision": "a920837035524a7734e0d8fb6365f7b2bec0d86c",
-    "revision_short": "a920837",
-    "updated_at": "2026-12-10T12:45:00+08:00",
+    "revision": "badf667c797b152eb491633214bbaa4ae5fb2d0e",
+    "revision_short": "badf667",
+    "updated_at": "2026-12-10T13:05:00+08:00",
     "timezone": "Asia/Shanghai"
   },
   "session": {
@@ -20,7 +20,7 @@
   "summary": {
     "headline": "main 已完成连接库入口与自有 JSON 往返，产品目标仍在进行中",
     "facts": [
-      "当前 HEAD 为 a920837035524a7734e0d8fb6365f7b2bec0d86c，包含源码修复 dd51d813988aa1b7342c0d53ded87f09f99657ee 和后续纯证据文档提交；空工作区改为连接库优先，自有连接 JSON 使用离线转换的本机连接配置作为测试素材，生产端到端测试通过真实本机 loopback SSH 完成认证。源码修复提交的三个 workflow 已全部成功，纯文档提交没有新增源码，GitHub 未为它们列出新的 workflow run。",
+      "当前功能源码基线为 dd51d813988aa1b7342c0d53ded87f09f99657ee；当前 HEAD 为 badf667c797b152eb491633214bbaa4ae5fb2d0e，两者之间只有证据文档提交。空工作区改为连接库优先，自有连接 JSON 使用离线转换的本机连接配置作为测试素材，生产端到端测试通过真实本机 loopback SSH 完成认证。源码修复提交的三个 workflow 已全部成功，后续纯文档提交没有新增源码，也不改变已验证的产品行为。",
       "本机实际使用 Rust/Cargo 1.100.1，workspace 集中声明最低 Rust 版本 1.100，仓库不固定精确 Rust 工具链，直接 registry 依赖继续集中在 workspace.dependencies 并使用 x.y 声明。",
       "当前续接专项为命令审核目标 1 项、片段编辑器 11 项、AI 片段保存 10 项、审核绑定 3 项、session tabs 9 项、tooltip i18n 5 项、生命周期回归 4 项、审核绑定回收 1 项、SSH bridge 15 项、ZModem 关闭控制 1 项和 worker 启动错误显示 1 项通过，相关源码已整合到 main。",
       "当前源码的完整 scripts/check.py 最终门禁为 3508 passed / 0 failed / 68 ignored，其中 keelshell-app 为 1430 passed / 0 failed / 2 ignored，Python 工具测试为 546 tests / 3 skipped。修复提交 dd51d813 的三平台 Quality 与两条 Windows 专项全部成功；格式、严格 Clippy、依赖策略和三个 controller 阶段均通过。",
