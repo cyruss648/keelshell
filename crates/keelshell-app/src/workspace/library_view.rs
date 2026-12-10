@@ -1031,20 +1031,19 @@ impl Workspace {
         );
         let sync_label = t(cx, "加密同步", "Encrypted sync");
         let export_label = t(cx, "导出 JSON", "Export JSON");
-        div()
-            .id("library-actions-toolbar")
+        let connect_actions_label = t(cx, "连接动作", "Connection actions");
+        let library_data_label = t(cx, "连接库数据", "Connection library data");
+        let connect_actions = div()
+            .id("library-connect-actions")
             .test_support()
             .role(Role::Group)
-            .aria_label(t(cx, "连接库操作", "Connection library actions"))
-            .min_h(px(46.))
-            .when(stacked, |toolbar| toolbar.px_2().py_1().gap_1())
-            .when(!stacked, |toolbar| toolbar.px_3().py_2().gap_2())
-            .flex_shrink_0()
+            .aria_label(connect_actions_label)
             .flex()
             .flex_wrap()
             .items_center()
-            .border_b_1()
-            .border_color(rgb(visual.border))
+            .gap_2()
+            .when(!stacked, |group| group.gap_3())
+            .when(stacked, |group| group.gap_1())
             .child(
                 Button::new("new-connection")
                     .compact()
@@ -1071,7 +1070,18 @@ impl Workspace {
                         cx.listener(|view, _, window, cx| view.open_quick_connect(window, cx)),
                     )
                     .map(|button| self.retain_modal_button("library-quick-connect", button, cx)),
-            )
+            );
+        let library_data = div()
+            .id("library-data-actions")
+            .test_support()
+            .role(Role::Group)
+            .aria_label(library_data_label)
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .when(!stacked, |group| group.gap_3())
+            .when(stacked, |group| group.gap_1())
             .child(
                 Button::new("import-connections")
                     .compact()
@@ -1121,7 +1131,23 @@ impl Workspace {
                     .localized_tooltip("导出 JSON", "Export JSON")
                     .on_click(cx.listener(|view, _, _, cx| view.export_connections(cx)))
                     .map(|button| self.retain_modal_button("export-connections", button, cx)),
-            )
+            );
+        div()
+            .id("library-actions-toolbar")
+            .test_support()
+            .role(Role::Group)
+            .aria_label(t(cx, "连接库操作", "Connection library actions"))
+            .min_h(px(46.))
+            .when(stacked, |toolbar| toolbar.px_2().py_1().gap_1())
+            .when(!stacked, |toolbar| toolbar.px_3().py_2().gap_2())
+            .flex_shrink_0()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .border_b_1()
+            .border_color(rgb(visual.border))
+            .child(connect_actions)
+            .child(library_data)
             .child(
                 div()
                     .flex_1()

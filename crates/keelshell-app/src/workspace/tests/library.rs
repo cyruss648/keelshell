@@ -504,6 +504,7 @@ fn compact_library_exposes_bilingual_toolbar_and_batch_semantics(cx: &mut TestAp
         let actions = match language {
             Language::ZhCn => [
                 ("new-connection", "新建连接"),
+                ("library-quick-connect", "快速连接"),
                 ("import-connections", "导入 JSON"),
                 ("import-openssh", "从剪贴板导入 SSH 配置"),
                 ("profile-sync-open", "加密同步"),
@@ -511,6 +512,7 @@ fn compact_library_exposes_bilingual_toolbar_and_batch_semantics(cx: &mut TestAp
             ],
             Language::En => [
                 ("new-connection", "New connection"),
+                ("library-quick-connect", "Quick connect"),
                 ("import-connections", "Import JSON"),
                 ("import-openssh", "Import SSH config from clipboard"),
                 ("profile-sync-open", "Encrypted sync"),
@@ -521,13 +523,25 @@ fn compact_library_exposes_bilingual_toolbar_and_batch_semantics(cx: &mut TestAp
             .update_window(fixture.window, |_, window, cx| {
                 i18n::set_language(language, cx);
                 window.render_frame(cx);
-                let manager = window.within("connection-manager-dialog");
+                let mut manager = window.within("connection-manager-dialog");
                 let toolbar = manager.find("library-actions-toolbar");
+                let connect_actions = manager.find("library-connect-actions");
+                let data_actions = manager.find("library-data-actions");
                 let batch = manager.find("library-bulk-toolbar");
                 assert_eq!(
                     toolbar.role(),
                     Some(gpui_kit::Role::Group),
                     "{language:?}: connection toolbar role"
+                );
+                assert_eq!(
+                    connect_actions.role(),
+                    Some(gpui_kit::Role::Group),
+                    "{language:?}: connection action group role"
+                );
+                assert_eq!(
+                    data_actions.role(),
+                    Some(gpui_kit::Role::Group),
+                    "{language:?}: library data group role"
                 );
                 assert_eq!(
                     batch.role(),
@@ -550,6 +564,22 @@ fn compact_library_exposes_bilingual_toolbar_and_batch_semantics(cx: &mut TestAp
                     }),
                     "{language:?}: batch toolbar label"
                 );
+                assert_eq!(
+                    connect_actions.label(),
+                    Some(match language {
+                        Language::ZhCn => "连接动作",
+                        Language::En => "Connection actions",
+                    }),
+                    "{language:?}: connection action group label"
+                );
+                assert_eq!(
+                    data_actions.label(),
+                    Some(match language {
+                        Language::ZhCn => "连接库数据",
+                        Language::En => "Connection library data",
+                    }),
+                    "{language:?}: library data group label"
+                );
                 for &(id, label) in &actions {
                     let button = manager.find(id);
                     assert!(
@@ -562,6 +592,48 @@ fn compact_library_exposes_bilingual_toolbar_and_batch_semantics(cx: &mut TestAp
                         button.label(),
                         Some(label),
                         "{language:?}: {id} accessibility label"
+                    );
+                }
+                let (connect_ids, data_ids): (Vec<_>, Vec<_>) = actions
+                    .iter()
+                    .map(|(id, _)| *id)
+                    .partition(|id| *id == "new-connection" || *id == "library-quick-connect");
+                assert_eq!(
+                    connect_ids.len(),
+                    2,
+                    "{language:?}: connection action count"
+                );
+                assert_eq!(data_ids.len(), 4, "{language:?}: library data action count");
+                for id in connect_ids {
+                    assert!(
+                        manager
+                            .within("library-connect-actions")
+                            .try_find(id)
+                            .is_some(),
+                        "{language:?}: {id} escaped connection action group"
+                    );
+                    assert!(
+                        manager
+                            .within("library-data-actions")
+                            .try_find(id)
+                            .is_none(),
+                        "{language:?}: {id} leaked into the library data group"
+                    );
+                }
+                for id in data_ids {
+                    assert!(
+                        manager
+                            .within("library-data-actions")
+                            .try_find(id)
+                            .is_some(),
+                        "{language:?}: {id} escaped library data group"
+                    );
+                    assert!(
+                        manager
+                            .within("library-connect-actions")
+                            .try_find(id)
+                            .is_none(),
+                        "{language:?}: {id} leaked into the connection action group"
                     );
                 }
                 assert!(

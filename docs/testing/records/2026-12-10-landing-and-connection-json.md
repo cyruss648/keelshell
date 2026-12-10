@@ -137,8 +137,27 @@ observer IO-error 和 small-stack controller 三个独立阶段全部通过。�
 `Quality` `48466410242`（Windows、macos-26、ubuntu-24.04、windows-2025 三个
 job）、`Windows monitor integration` `48466410204` 和 `Windows OpenSSH monitor
 integration` `48466410248`。这组回执绑定包含夹具修复的精确源码提交。
-之后只追加证据文档，不新增源码；最终本地、tracking 和 `origin/main` 一致。
-当前 HEAD 的 `--policy-only` 依赖政策、`git diff --check` 和 JSON 格式检查通过。
+之后先追加证据文档，当前本地、tracking 和 `origin/main` 一致；本批末尾另有
+未提交的连接库工具栏分组切片，其最终门禁和 CI 回执单独收口。
+上述 `dd51d813` HEAD 的 `--policy-only` 依赖政策、`git diff --check` 和 JSON
+格式检查通过。
+
+## 连接库工具栏信息层级
+
+`library_import_toolbar` 仍把六个动作和搜索框放在同一行，紧凑窗口里新建、
+一次性连接、导入、导出和加密同步同时竞争注意力。本次将按钮保留在原有
+`library-actions-toolbar` 中，同时拆为两个带 Role::Group 和双语 aria 标签的
+子组：`library-connect-actions` 收纳“新建连接/快速连接”，
+`library-data-actions` 收纳“导入 JSON/从剪贴板导入 SSH 配置/加密同步/导出 JSON”。
+按钮 ID、双语 Accessibility 标签、tooltip、禁用条件、点击动作和生产状态机均未
+改变；没有新增主题 ID 分支或字面颜色。
+
+`compact_library_exposes_bilingual_toolbar_and_batch_semantics` 在 480×580、
+中英文下新增断言：两个子组的 Role 与标签正确，六个按钮（含快速连接）仍全部
+可见、标签正确并位于外层工具栏边界内；同时用 GPUI 元素路径分别验证按钮属于
+对应子组且不出现在另一个子组。按当前最终源码执行的 `cargo fmt --all --check`、
+专项测试与 `cargo clippy -p keelshell-app --all-targets --locked -- -D warnings`
+均通过。本批最终完整门禁和精确提交待本文件末尾收口。
 
 本机真实 loopback SSH 认证不等于用户 FinalShell 配置中生产服务器的连接测试。
 物理桌面窗口、Windows/Linux 原生矩阵、辅助技术和发行验收继续开放。
