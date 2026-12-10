@@ -828,13 +828,12 @@ async fn controller() {
 
         let fixture = Fixture::new(kind, true);
         let approved = fixture.review("cwd", None).await;
-        assert_eq!(
-            LocalAgentClient
-                .ask(approved, credential(), &RequestCancellation::new())
-                .await
-                .unwrap_err(),
-            LocalAgentError::UnsupportedVersion
-        );
+        let reply = LocalAgentClient
+            .ask(approved, credential(), &RequestCancellation::new())
+            .await
+            .unwrap();
+        let answer: Value = serde_json::from_str(reply.text()).unwrap();
+        assert_child_cwd(&answer["cwd"], &fixture.selected);
         fixture.clean();
         fixture.close();
 

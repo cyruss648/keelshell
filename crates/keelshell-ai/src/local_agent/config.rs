@@ -22,28 +22,6 @@ impl LocalAgentKind {
             Self::ClaudeCode => "Claude Code",
         }
     }
-
-    pub(super) fn checked_versions(self) -> &'static [LocalAgentVersion] {
-        match self {
-            Self::Codex => &[
-                LocalAgentVersion(0, 160, 0),
-                LocalAgentVersion(0, 160, 1),
-                LocalAgentVersion(0, 175, 0),
-            ],
-            Self::ClaudeCode => &[LocalAgentVersion(2, 1, 285)],
-        }
-    }
-
-    pub(super) fn supports_version(self, version: LocalAgentVersion) -> bool {
-        self.checked_versions().contains(&version)
-    }
-
-    #[cfg(any(unix, test))]
-    pub(super) fn supports_version_text(self, version: &str) -> bool {
-        self.checked_versions()
-            .iter()
-            .any(|checked| checked.to_string() == version)
-    }
 }
 
 /// A strictly parsed three-component installed CLI version, without raw output.
@@ -51,6 +29,25 @@ impl LocalAgentKind {
 pub struct LocalAgentVersion(pub(super) u32, pub(super) u32, pub(super) u32);
 
 impl LocalAgentVersion {
+    /// Parse a strict three-component version without accepting build suffixes.
+    ///
+    /// The adapter does not restrict releases by number. This grammar only
+    /// prevents raw vendor output from entering control frames or log text.
+    pub(super) fn parse(version: &str) -> Option<Self> {
+        let mut fields = version.split('.');
+        let mut next = || {
+            fields.next().and_then(|field| {
+                (!field.is_empty()
+                    && (field.len() == 1 || !field.starts_with('0'))
+                    && field.bytes().all(|byte| byte.is_ascii_digit()))
+                .then(|| field.parse::<u32>().ok())
+                .flatten()
+            })
+        };
+        let parsed = Self(next()?, next()?, next()?);
+        fields.next().is_none().then_some(parsed)
+    }
+
     /// Major version component.
     pub fn major(self) -> u32 {
         self.0

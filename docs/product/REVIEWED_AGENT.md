@@ -29,7 +29,7 @@
 
 API 的 Chat Completions、Responses 和 Messages 沿用现有配置、凭据引用、请求头、代理及推理选项。每轮使用严格、拒绝未知字段的 JSON 决策协议；不兼容响应会停止，不猜测或拼接成可执行动作。
 
-Claude Code 和 Codex CLI 使用已准入的无工具单轮适配器。**Agent 的回合及 SSH 工具由 KeelShell 编排**；供应商 CLI 的项目 hooks、MCP、插件、技能与执行工具保持关闭，并继续检查实际版本、协议、环境及工作目录。该流程不是从提示词推断本地 CLI 被隔离，也不开放自动工具批准。当前精确版本及 API 密钥／订阅登录边界见[本地智能体](LOCAL_AGENTS.md)和[工作目录](LOCAL_AGENT_WORKING_DIRECTORY.md)。CLI 每轮启动自己的有界进程，由既有所有权与清理契约管理；不复用任意用户会话。
+Claude Code 和 Codex CLI 使用已准入的无工具单轮适配器。**Agent 的回合及 SSH 工具由 KeelShell 编排**；供应商 CLI 的项目 hooks、MCP、插件、技能与执行工具保持关闭，并继续检查严格版本格式、有效能力、协议、环境及工作目录。该流程不是从提示词推断本地 CLI 被隔离，也不开放自动工具批准。当前版本格式及 API 密钥／订阅登录边界见[本地智能体](LOCAL_AGENTS.md)和[工作目录](LOCAL_AGENT_WORKING_DIRECTORY.md)。CLI 每轮启动自己的有界进程，由既有所有权与清理契约管理；不复用任意用户会话。
 
 已核对[Claude Code 程序化接口](https://code.claude.com/docs/en/headless)及[Codex 非交互接口](https://learn.chatgpt.com/docs/non-interactive-mode)：前者的许可模式不能单独作为禁止所有读取的证明；因此本候选复用已验证的工具关闭适配器，在 KeelShell 内建立人工审批边界。供应商账户、模型质量、真实 CLI 新工作流及跨平台桌面需要各自原生证据。
 

@@ -13,7 +13,7 @@ mod bundle;
 /// Unix applications integrating selected directories must call this first in
 /// `main`, on their initial single thread. The only accepted invocation is one
 /// fixed flag and a bounded, strict control frame on stdin. Directory identities,
-/// exact checked CLI version, native executable hash and the fixed Ask policy are
+/// strictly parsed CLI version, native executable hash and the fixed Ask policy are
 /// verified before safe child-only `fchdir` and `exec`. No arbitrary argv, shell,
 /// environment mapping, model context or credential is accepted in that frame.
 /// Normal application invocations return `false` without reading stdin or files.
@@ -441,9 +441,6 @@ mod unix {
             version,
             diagnostics,
         } = request;
-        if !config.kind.supports_version(version) {
-            return Err(LocalAgentError::UnsupportedVersion);
-        }
         let frame = Frame {
             schema: 1,
             kind: match config.kind {
@@ -541,7 +538,7 @@ mod unix {
             "claude_code" => LocalAgentKind::ClaudeCode,
             _ => return Err(LocalAgentError::DirectoryUnsupported),
         };
-        if !kind.supports_version_text(&frame.version) {
+        if LocalAgentVersion::parse(&frame.version).is_none() {
             return Err(LocalAgentError::UnsupportedVersion);
         }
         let scratch = std::env::current_dir().map_err(|_| LocalAgentError::ScratchFailed)?;

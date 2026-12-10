@@ -56,7 +56,7 @@ pub enum LocalAskErrorKind {
     DirectoryValidationTimedOut,
     /// Reviewed executable changed.
     ExecutableChanged,
-    /// CLI version is outside the admitted set.
+    /// CLI reported an invalid version format.
     UnsupportedVersion,
     /// Required Ask isolation capabilities are unavailable.
     IsolationUnsupported,

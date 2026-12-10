@@ -1,8 +1,9 @@
 //! Explicit Ask-only CLI invocations with owned processes and bounded JSONL.
 //!
 //! Local CLIs still send context to an inference service. They are not an offline
-//! model or a local terminal. Only specifically checked versions are admitted;
-//! a new version requires a fresh capability and controlled-wire review.
+//! model or a local terminal. Releases are not restricted by version number; each
+//! invocation still checks strict version output, effective capabilities,
+//! isolation policy and the supported wire protocol.
 
 mod bootstrap;
 mod config;
@@ -87,8 +88,8 @@ pub enum LocalAgentError {
     /// The reviewed native CLI was moved, replaced or changed during admission.
     #[error("Local agent executable changed during admission; review again")]
     ExecutableChanged,
-    /// The CLI version is not within the specifically checked compatibility set.
-    #[error("Local agent version is outside the checked compatibility set")]
+    /// The CLI did not report a strict three-component version.
+    #[error("Local agent reported an invalid version format")]
     UnsupportedVersion,
     /// Required arguments or effective disabling flags are missing.
     #[error("Local agent cannot enforce the required Ask capability policy")]

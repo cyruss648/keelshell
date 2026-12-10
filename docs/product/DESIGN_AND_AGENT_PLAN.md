@@ -65,7 +65,7 @@ MCP 的开发范围是服务端和外部客户端接入；应用内 AI 不需要
 
 | 编号 | 目标 | 实现计划 | 完成标准 |
 | --- | --- | --- | --- |
-| AI-LOCAL-01 | 配置本地 Claude Code、Codex CLI | 与 API 供应商并列的命名配置；选择可执行文件、检测版本/能力、模型、独立工作目录、超时/回合预算与环境变量引用；先支持两种官方适配器 | 不装伪端点、不调用交互PTY；仅检测版本不请求模型；凭据/环境值不入metadata；未安装、未登录、协议不兼容与服务错误分别报告 |
+| AI-LOCAL-01 | 配置本地 Claude Code、Codex CLI | 与 API 供应商并列的命名配置；选择可执行文件、检测严格版本格式和能力、模型、独立工作目录、超时/回合预算与环境变量引用；先支持两种官方适配器 | 不装伪端点、不调用交互PTY；仅检测版本与能力不请求模型；不按具体版本号限制；凭据/环境值不入metadata；未安装、未登录、协议不兼容与服务错误分别报告 |
 | AI-LOCAL-02 | 应用内调用与可见过程 | Ask优先：审核选中上下文后发送，结构化事件呈现回答/步骤/错误/取消；随后接通受限Agent工具和审批事件 | 大输出、UTF-8分块、乱序/畸形事件、超时、取消、迟到结果及会话切换有回归；真实安装版本另做显式、隔离的请求验证 |
 | AI-LOCAL-03 | 进程所有权与授权 | 工作线程启动明确 executable+argv，问题走stdin；控制继承环境/工作目录/自动配置与hook；拥有子进程与后代清理；能力不足失败关闭 | 三平台分别验证取消/退出后无自有孤儿进程；不默认使用绕过审批/沙箱的开关；不能仅依据提示词承诺CLI不会访问其他本地数据 |
 | MCP-01 | 对外 MCP 服务 | 专用MCP服务模块/可执行入口；优先stdio，桥接正在运行的桌面应用及已授权SSH会话；版本协商与工具schema来自实现时锁定的官方SDK | 外部Claude Code/Codex可发现工具并调用真实受控会话；独立协议测试与原生应用桥接验收；不靠mock声称真实CLI互通 |
@@ -82,7 +82,7 @@ MCP 的开发范围是服务端和外部客户端接入；应用内 AI 不需要
 
 1. **设计基础**：明暗语义token、System设置与迁移、系统外观变化；形成主要工作区明暗基线和组件状态规范。
 2. **逐屏升级**：连接/终端/监控、文件与任务、AI配置/聊天、更新与凭据；同步修复可访问性和实际滚动/最小窗口问题。后续多步骤任务界面使用同一体系。
-3. **共享AI契约**：区分API与LocalAgent配置；统一上下文快照、取消、预算、步骤和操作提案；实现明确的版本能力探测。
+3. **共享AI契约**：区分API与LocalAgent配置；统一上下文快照、取消、预算、步骤和操作提案；实现不按版本号限制的严格版本格式与能力探测。
 4. **MCP服务端闭环**：stdio入口、应用桥接、授权策略、读取工具与应用端审核提案已接通。原实施顺序为先读取、再提案；当前供应商客户端与跨平台剩余验收见[对外接入指南](EXTERNAL_MCP.md)。
 5. **本地智能体**：Codex与Claude Code的Ask适配，然后受限Agent与应用端审批；不静默复用任意用户插件、hooks或工具配置。
 6. **完整验收**：真实CLI/MCP互通、恶意/失效请求、撤权/重连、进程清理，以及三平台明暗原生矩阵。编译、fixture和原生各自记录。
@@ -93,7 +93,7 @@ MCP 的开发范围是服务端和外部客户端接入；应用内 AI 不需要
 
 DBX官方文档明确描述了本地Claude Code/Codex配置、Ask/Agent与受限工具访问；其MCP文档描述对外工具和服务端作用域。采用这些交互原则，SSH授权按KeelShell自己的会话/路线/文件模型实现，不复制数据库规则。见[AI助手](https://dbxio.com/cn/docs/ai-assistant)、[MCP集成](https://dbxio.com/cn/docs/mcp)和[已有本机观察](../research/dbx-ai-reference.md)。本轮没有查询数据库、调用模型或改变DBX配置。
 
-已只读检测本机Codex CLI `0.160.0` 与Claude Code `2.1.285`的版本/帮助。Codex官方提供JSONL非交互输出与app-server结构化协议；Claude Code官方提供程序化运行与流输出。适配器需按支持版本测试，不能把帮助命令当作登录、付费账户或真实工具互通验收。见[Codex非交互模式](https://learn.chatgpt.com/docs/non-interactive-mode)、[Codex App Server](https://learn.chatgpt.com/docs/app-server)和[Claude Code程序化调用](https://code.claude.com/docs/en/headless)。Codex长期交互优先评估app-server，单次exec仅用于最小Ask闭环；Claude Code需验证官方程序化审批路径，不从终端提示文本猜审批状态。
+历史只读检测覆盖本机Codex CLI `0.160.0` 与Claude Code `2.1.285`的版本/帮助。Codex官方提供JSONL非交互输出与app-server结构化协议；Claude Code官方提供程序化运行与流输出。适配器按严格版本格式、有效能力、隔离策略和协议测试，不按具体版本号限制；不能把帮助命令当作登录、付费账户或真实工具互通验收。见[Codex非交互模式](https://learn.chatgpt.com/docs/non-interactive-mode)、[Codex App Server](https://learn.chatgpt.com/docs/app-server)和[Claude Code程序化调用](https://code.claude.com/docs/en/headless)。Codex长期交互优先评估app-server，单次exec仅用于最小Ask闭环；Claude Code需验证官方程序化审批路径，不从终端提示文本猜审批状态。
 
 [MCP官方传输规范](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports)已检查。它与旧协议的消息/取消模型存在差异，SDK兼容范围由锁定依赖与协商测试约束，升级时须重新核对，不硬编码历史版本行为；本计划不新增第三方MCP客户端。
 

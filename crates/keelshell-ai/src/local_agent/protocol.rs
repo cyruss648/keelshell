@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use serde_json::Value;
 use zeroize::Zeroizing;
 
-use super::{LocalAgentError, LocalAgentKind, LocalAgentLimits};
+use super::{LocalAgentError, LocalAgentKind, LocalAgentLimits, LocalAgentVersion};
 
 // Checked Codex patches emit one of these startup frames before turn.started.
 // The adapter disables all exposed tools and the disabled provider cannot spawn
@@ -16,8 +16,7 @@ const HOST_UNAVAILABLE_WARNING_SUFFIX: &str = ": host executable was not found. 
 const MODEL_METADATA_WARNING_SUFFIX: &str =
     "` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.";
 const IGNORED_SETTINGS_WARNING_PREFIX: &str = "Codex is ignoring ";
-const IGNORED_SETTINGS_WARNING_SUFFIX: &str =
-    " unrecognized configuration settings. Check for typos or deprecated settings.";
+const IGNORED_SETTINGS_WARNING_SUFFIX: &str = " unrecognized configuration settings. Check for typos or deprecated settings. HINT: Remove the unknown settings from your config file.";
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -219,7 +218,8 @@ impl AnswerStream {
                         .and_then(Value::as_bool)
                         != Some(true)
                     || string(value, "permissionMode")? != "default"
-                    || string(value, "claude_code_version")? != "2.1.285"
+                    || string(value, "claude_code_version")
+                        .is_ok_and(|version| LocalAgentVersion::parse(version).is_none())
                     || string(value, "apiKeySource")? != "ANTHROPIC_API_KEY"
                 {
                     return Err(LocalAgentError::UnexpectedOperation);
@@ -484,7 +484,7 @@ mod tests {
         let observed = [
             format!("{HOST_UNAVAILABLE_WARNING_PREFIX}/tmp/codex-code-mode-host{HOST_UNAVAILABLE_WARNING_SUFFIX}"),
             "Model metadata for `gpt-5-codex` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.".to_owned(),
-            "Codex is ignoring 3 unrecognized configuration settings. Check for typos or deprecated settings.".to_owned(),
+            "Codex is ignoring 3 unrecognized configuration settings. Check for typos or deprecated settings. HINT: Remove the unknown settings from your config file.".to_owned(),
         ];
         for (index, message) in observed.iter().enumerate() {
             let mut stream = selected_initialized();
@@ -507,8 +507,8 @@ mod tests {
             format!("{HOST_UNAVAILABLE_WARNING_PREFIX}{HOST_UNAVAILABLE_WARNING_SUFFIX}"),
             format!("{HOST_UNAVAILABLE_WARNING_PREFIX}/tmp/host\nsecond{HOST_UNAVAILABLE_WARNING_SUFFIX}"),
             "Model metadata for `` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.".to_owned(),
-            "Codex is ignoring 0 unrecognized configuration settings. Check for typos or deprecated settings.".to_owned(),
-            "Codex is ignoring many unrecognized configuration settings. Check for typos or deprecated settings.".to_owned(),
+            "Codex is ignoring 0 unrecognized configuration settings. Check for typos or deprecated settings. HINT: Remove the unknown settings from your config file.".to_owned(),
+            "Codex is ignoring many unrecognized configuration settings. Check for typos or deprecated settings. HINT: Remove the unknown settings from your config file.".to_owned(),
         ] {
             assert!(
                 selected_initialized()

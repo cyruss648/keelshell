@@ -4,15 +4,17 @@
 
 ## 背景
 
-本机安装的 Codex CLI 为 `0.175.0`，而 KeelShell 的本地 Ask 只精确准入
-`0.160.0` / `0.160.1`。既有严格 JSONL 解析器还假设首帧只能是
+本机安装的 Codex CLI 为 `0.175.0`，而 KeelShell 最初的本地 Ask 精确准入
+`0.160.0` / `0.160.1`。后续决策取消按版本号准入，只保留严格三段格式校验。
+既有严格 JSONL 解析器还假设首帧只能是
 `thread.started`，随后才是 `turn.started`。真实 Codex 在工具全部关闭时仍可能
 在两者之间发送一条 `item.completed` 错误帧，内容为此前已核对的受限启动警告，
 导致 0.160.x 和 0.175.0 的真实子进程被拒绝，尽管模型请求尚未发出。
 
 ## 决策
 
-- 精确版本准入列表增加 `0.175.0`，仍是逐 patch 匹配，不引入次版本范围。
+- 所有可接入 CLI 不按具体版本号限制；只接受严格 `major.minor.patch` 数字输出，
+  并在每次调用时检查有效能力、隔离策略和受支持的协议。
 - 所有 Codex Ask 路径显式传入 `--disable code_mode_host`，并在能力探测中要求
   `code_mode_host` 有效为 false；目录模式的 `skip_host_skill_discovery` 断言不变。
 - 严格解析器只在 `thread.started` 之后、`turn.started` 之前接纳至多一条

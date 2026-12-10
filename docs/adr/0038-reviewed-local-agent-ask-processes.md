@@ -19,7 +19,7 @@
 | Codex CLI | `0.160.0` | `exec --json --ephemeral --ignore-user-config --ignore-rules`，stdin 输入，自定义 Responses 推理地址与显式 env key；18 项涉及工具、hooks、插件、扩展、子智能体与远程能力的 feature 必须有效为 `false`，禁用 web、MCP、历史、分析与反馈。 |
 | Claude Code | `2.1.285` | `--print --bare --output-format stream-json --verbose`，stdin 输入；`--tools "" --disallowedTools "*"`、strict 空 MCP、禁止 slash commands、空 setting sources、关闭 hooks、默认权限、禁止权限提示、无会话持久化、单轮。 |
 
-每次调用重新执行版本、help 与适用的有效 feature 检测，未知版本、缺失必需公开参数或有效禁用状态不成立时 typed 拒绝。这两个 patch 版本是受核对的 CLI 协议兼容集合，不是 Cargo 依赖版本要求，不能推广到其他版本。Claude 的单轮参数在本机版本有效但未列入公开 help，因此不把该隐藏参数当作 help 准入证明；结构化最终结果还必须报告恰好一轮。
+每次调用重新执行严格版本格式、help 与适用的有效 feature 检测，版本格式非法、缺失必需公开参数或有效禁用状态不成立时 typed 拒绝。表中的版本号是原始核对样本，不是允许版本白名单或 Cargo 依赖版本要求。Claude 的单轮参数在历史核对版本有效但未列入公开 help，因此不把该隐藏参数当作 help 准入证明；结构化最终结果还必须报告恰好一轮。
 
 Codex 使用明确的 permissions profile：`:root=deny`，`:minimal=read`，`:workspace_roots=read`，命令侧 network 关闭、权限审核者固定为用户。目录根是新建空目录，模型没有工具可以发起读取或动作。`unified_exec` 在本机即使传 disable 仍报告 stable true，因此不假称此键可禁用；独立 `shell_tool=false` 以及实际 Responses 请求无 tools 才是这版实证。应用服务器 schema 也被检查过；本切片选择已经验证的 exec JSONL，未建立 app-server 会话。
 

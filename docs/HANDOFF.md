@@ -26,6 +26,21 @@ SHA-256 分别为 `a8287b43bd112ffa569bae6fe0dc1021e0341819e15b45425d5061048bbab
 [ADR0168](adr/0168-codex-startup-wire-compatibility.md)修复，并用真实本机 CLI
 加自有 loopback SSE 通过 opt-in 问答测试。云端账号、供应商模型、其它平台和发行
 仍未验收；证据目录 `work/macos-acceptance-hum0UQ/` 属于修复前源码。
+所有可接入 CLI 已取消按具体版本号限制，只保留严格三段版本格式、能力探测、
+隔离策略与协议校验。新源码已重新构建隔离 macOS 开发包：
+`work/macos-acceptance-no-version-pin/pkg/KeelShell.app`，`keelshell-app`
+SHA-256 `2526ee4e2a9d2ec73cea6c705293c3ff5cf7f37ce736c13d61426c7c1b1015de`，
+`keelshell-mcp` SHA-256 `23bb21e592417670ce590f4036889ccf792c052b01e4cdb7946a85784852a9e5`。
+真实 AX 已观察到启动进入连接库、AI 助手、配置入口、Codex CLI 表单和 CLI
+可执行文件路径输入；新提示文案已编入二进制，但当前 AX helper 不读取静态
+label 文本。本机 opt-in CLI 测试仍只使用自有回环 SSE，不复用登录或云端账号。
+新的完整门禁为 `exit=0`。提交 `b0e253c01421972b24fbfd5fd11d816598140538`
+对应的 [Quality](https://github.com/cyruss648/keelshell/actions/runs/48568274818)
+在 macOS、Ubuntu 与 Windows 三个 job 全部成功；
+[Windows monitor integration](https://github.com/cyruss648/keelshell/actions/runs/48568274584)
+和 [Windows OpenSSH monitor integration](https://github.com/cyruss648/keelshell/actions/runs/48568274571)
+也成功，其中 OpenSSH prerequisites 仍按既有 HOLD 跳过。Windows/Linux 实体桌面、
+供应商账号、云端模型和发行验收仍保持开放。
 
 `main` `4bef3522d5224a497cbd30dd018de22d1a2c055f` 的 `Quality` run
 `48447290548` 已在 Windows、Ubuntu 和 macOS 三个 job 全部成功，之前的失败证据

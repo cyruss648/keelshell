@@ -1347,30 +1347,23 @@ async fn integration_cases() {
     mark(None, Stage::ProgressAdmission, Phase::Begin, None);
     Box::pin(progress_admission_cases()).await;
     mark(None, Stage::ProgressAdmission, Phase::End, None);
-    mark(
-        Some(LocalAgentKind::Codex),
-        Stage::Probe,
-        Phase::Begin,
-        Some(1),
-    );
-    let future = Fixture::new(LocalAgentKind::Codex, "-future");
-    assert_eq!(
-        LocalAgentClient
+    for (index, kind) in [LocalAgentKind::Codex, LocalAgentKind::ClaudeCode]
+        .into_iter()
+        .enumerate()
+    {
+        mark(Some(kind), Stage::Probe, Phase::Begin, Some(index));
+        let newer = Fixture::new(kind, "-future");
+        let probe = LocalAgentClient
             .probe(
-                &future.config(Duration::from_secs(5)),
-                &RequestCancellation::new()
+                &newer.config(Duration::from_secs(5)),
+                &RequestCancellation::new(),
             )
             .await
-            .err(),
-        Some(LocalAgentError::UnsupportedVersion)
-    );
-    future.assert_clean();
-    mark(
-        Some(LocalAgentKind::Codex),
-        Stage::Probe,
-        Phase::End,
-        Some(1),
-    );
+            .unwrap();
+        assert_eq!(probe.kind(), kind);
+        newer.assert_clean();
+        mark(Some(kind), Stage::Probe, Phase::End, Some(index));
+    }
     mark(
         Some(LocalAgentKind::Codex),
         Stage::Probe,
@@ -1412,18 +1405,14 @@ async fn progress_admission_cases() {
                 .await
                 .unwrap()
                 .unwrap(),
-            Err(LocalAgentError::UnsupportedVersion)
+            Ok("完整中文回答; selected-only".to_owned())
         );
         let mut facts = Vec::new();
         drain_facts(&receiver, &mut facts);
-        assert_eq!(
-            facts,
-            [
-                LocalAskStage::WorkspaceReady,
-                LocalAskStage::CheckingCli,
-                LocalAskStage::Finalizing
-            ]
-        );
+        assert_eq!(facts[0], LocalAskStage::WorkspaceReady);
+        assert_eq!(facts[1], LocalAskStage::CheckingCli);
+        assert!(facts.contains(&LocalAskStage::CliAdmitted));
+        assert_eq!(facts.last(), Some(&LocalAskStage::Finalizing));
         fixture.assert_clean();
     }
     let fixture = Fixture::new(LocalAgentKind::Codex, "-unsafe");

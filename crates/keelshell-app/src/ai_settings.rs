@@ -1593,9 +1593,13 @@ pub(crate) fn local_agent_error(error: LocalAgentError) -> Message {
             "无法启动 CLI；请检查路径和执行权限。",
             "Cannot start CLI; check its path and executable permissions.",
         ),
-        LocalAgentError::UnsupportedVersion | LocalAgentError::IsolationUnsupported => (
-            "该 CLI 版本或能力尚未通过兼容核对，请使用已验证版本。",
-            "CLI version or capabilities are outside the checked compatibility set. Use a verified version.",
+        LocalAgentError::UnsupportedVersion => (
+            "CLI 未返回有效的三段数字版本号；请检查可执行文件路径。",
+            "The CLI did not report a valid three-component numeric version; check the executable path.",
+        ),
+        LocalAgentError::IsolationUnsupported => (
+            "CLI 的有效能力或隔离策略不满足要求；请检查版本和本机配置。",
+            "The CLI's effective capabilities or isolation policy do not meet the required policy; check its version and local configuration.",
         ),
         LocalAgentError::MissingCredential => (
             "请填写或解锁显式 API 密钥；本切片不复用 CLI 订阅登录。",

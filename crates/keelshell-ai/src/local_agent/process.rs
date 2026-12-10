@@ -66,7 +66,7 @@ impl LocalAgentProbe {
         self.kind
     }
 
-    /// Installed version, restricted to the explicitly checked compatibility set.
+    /// Installed version, parsed from strict three-component output.
     pub fn version(self) -> LocalAgentVersion {
         self.version
     }
@@ -689,9 +689,6 @@ async fn probe_in(
     let version_bytes = capture(version_command, deadline, cancellation).await?;
     recheck_directory(directory, deadline, cancellation).await?;
     let version = parse_version(config.kind, &version_bytes)?;
-    if !config.kind.supports_version(version) {
-        return Err(LocalAgentError::UnsupportedVersion);
-    }
     let mut help_command = base_command(config, scratch);
     if config.kind == LocalAgentKind::Codex {
         help_command.arg("exec");
@@ -799,25 +796,7 @@ fn parse_version(kind: LocalAgentKind, bytes: &[u8]) -> Result<LocalAgentVersion
         LocalAgentKind::ClaudeCode => text.trim().strip_suffix(" (Claude Code)"),
     }
     .ok_or(LocalAgentError::UnsupportedVersion)?;
-    let mut fields = version.split('.');
-    let mut next = || {
-        fields.next().and_then(|field| {
-            (!field.is_empty()
-                && (field.len() == 1 || !field.starts_with('0'))
-                && field.bytes().all(|byte| byte.is_ascii_digit()))
-            .then(|| field.parse::<u32>().ok())
-            .flatten()
-        })
-    };
-    let parsed = LocalAgentVersion(
-        next().ok_or(LocalAgentError::UnsupportedVersion)?,
-        next().ok_or(LocalAgentError::UnsupportedVersion)?,
-        next().ok_or(LocalAgentError::UnsupportedVersion)?,
-    );
-    if fields.next().is_some() {
-        return Err(LocalAgentError::UnsupportedVersion);
-    }
-    Ok(parsed)
+    LocalAgentVersion::parse(version).ok_or(LocalAgentError::UnsupportedVersion)
 }
 
 fn check_codex_features(bytes: &[u8]) -> Result<(), LocalAgentError> {
@@ -1789,30 +1768,33 @@ mod tests {
     }
 
     #[test]
-    fn admitted_versions_are_exact_patches_not_a_minor_range() {
-        for version in [
-            LocalAgentVersion(0, 160, 0),
-            LocalAgentVersion(0, 160, 1),
-            LocalAgentVersion(0, 175, 0),
-        ] {
-            assert!(LocalAgentKind::Codex.supports_version(version));
-            assert!(LocalAgentKind::Codex.supports_version_text(&version.to_string()));
-        }
-        for version in [
-            LocalAgentVersion(0, 159, 0),
-            LocalAgentVersion(0, 160, 2),
-            LocalAgentVersion(0, 174, 0),
-            LocalAgentVersion(0, 161, 0),
-            LocalAgentVersion(1, 160, 0),
-        ] {
-            assert!(!LocalAgentKind::Codex.supports_version(version));
-            assert!(!LocalAgentKind::Codex.supports_version_text(&version.to_string()));
+    fn version_parser_admits_any_strict_three_component_release() {
+        for version in [(0, 160, 0), (0, 175, 0), (9, 8, 7), (99, 123, 456)] {
+            let expected = LocalAgentVersion(version.0, version.1, version.2);
+            let text = format!("{}.{}.{}", version.0, version.1, version.2);
+            assert_eq!(LocalAgentVersion::parse(&text), Some(expected));
+            assert_eq!(
+                parse_version(
+                    LocalAgentKind::Codex,
+                    format!("codex-cli {text}\n").as_bytes()
+                ),
+                Ok(expected)
+            );
+            assert_eq!(
+                parse_version(
+                    LocalAgentKind::ClaudeCode,
+                    format!("{text} (Claude Code)\n").as_bytes()
+                ),
+                Ok(expected)
+            );
         }
         for version in ["0.160", "0.160.1-private", "0.160.01", "0.160.1\n"] {
-            assert!(!LocalAgentKind::Codex.supports_version_text(version));
+            assert_eq!(LocalAgentVersion::parse(version), None);
         }
-        assert!(LocalAgentKind::ClaudeCode.supports_version(LocalAgentVersion(2, 1, 285)));
-        assert!(!LocalAgentKind::ClaudeCode.supports_version(LocalAgentVersion(2, 1, 286)));
+        assert_eq!(
+            parse_version(LocalAgentKind::ClaudeCode, b"2.1.286 (Claude Code)\n"),
+            Ok(LocalAgentVersion(2, 1, 286))
+        );
     }
 
     #[test]
