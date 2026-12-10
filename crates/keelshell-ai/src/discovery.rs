@@ -12,7 +12,7 @@ use reqwest::{
 };
 use serde::Deserialize;
 use tokio::sync::watch;
-use url::{Host, Url};
+use url::Url;
 use zeroize::Zeroizing;
 
 use crate::provider::{
@@ -32,7 +32,7 @@ pub struct ProviderEndpoint {
 }
 
 impl ProviderEndpoint {
-    /// Accept verified HTTPS or loopback HTTP, without URL authentication,
+    /// Accept an absolute HTTP or HTTPS endpoint without URL authentication,
     /// query, fragment, whitespace or control characters.
     pub fn new(endpoint: &str) -> Result<Self, AiError> {
         // Preserve the original constructor's path-based discovery behavior for
@@ -60,12 +60,6 @@ impl ProviderEndpoint {
             return Err(AiError::InvalidEndpoint);
         }
         let url = Url::parse(endpoint).map_err(|_| AiError::InvalidEndpoint)?;
-        let loopback = match url.host() {
-            Some(Host::Ipv4(ip)) => ip.is_loopback(),
-            Some(Host::Ipv6(ip)) => ip.is_loopback(),
-            Some(Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
-            None => false,
-        };
         if endpoint.split_once("://").is_some_and(|(_, rest)| {
             rest.split(['/', '?', '#'])
                 .next()
@@ -76,7 +70,7 @@ impl ProviderEndpoint {
             || url.password().is_some()
             || url.query().is_some()
             || url.fragment().is_some()
-            || !(url.scheme() == "https" || (url.scheme() == "http" && loopback))
+            || !(url.scheme() == "https" || url.scheme() == "http")
         {
             return Err(AiError::InvalidEndpoint);
         }

@@ -1582,8 +1582,8 @@ pub(crate) fn local_agent_error(error: LocalAgentError) -> Message {
             "Invalid CLI configuration; check the absolute path, model and supported options.",
         ),
         LocalAgentError::InvalidEndpoint => (
-            "推理服务地址无效；仅支持无凭据的 HTTPS 或回环 HTTP。",
-            "Invalid inference URL; use HTTPS or loopback HTTP without URL credentials.",
+            "推理服务地址无效；请使用不含凭据、查询参数或片段的 HTTP/HTTPS 地址。",
+            "Invalid inference URL; use HTTP or HTTPS without URL credentials, query or fragment.",
         ),
         LocalAgentError::UnsupportedExecutable => (
             "请选择原生 CLI 可执行文件，不能使用 .cmd 或 .bat 启动器。",

@@ -505,7 +505,15 @@ pub(super) fn owned_command(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     #[cfg(unix)]
-    command.env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
+    {
+        let base_path = "/usr/bin:/bin:/usr/sbin:/sbin";
+        let path = std::env::var_os("KEELSHELL_LOCAL_AGENT_PATH")
+            .and_then(|value| value.into_string().ok())
+            .filter(|value| value.len() <= 4096 && !value.is_empty() && !value.contains('\0'))
+            .map(|extra| format!("{extra}:{base_path}"))
+            .unwrap_or_else(|| base_path.to_owned());
+        command.env("PATH", path);
+    }
     #[cfg(windows)]
     if let Some(system_root) = std::env::var_os("SystemRoot") {
         let system_root = PathBuf::from(system_root);

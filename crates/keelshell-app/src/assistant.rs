@@ -3440,7 +3440,7 @@ fn current_unix_timestamp() -> u64 {
 fn ai_error(error: &AiError) -> Message {
     let zh = match error {
         AiError::InvalidEndpoint => {
-            "服务地址必须使用 HTTPS，或本机回环 HTTP；不可包含凭据、查询参数或片段。"
+            "服务地址必须使用 HTTP 或 HTTPS；不可包含凭据、查询参数或片段。"
         }
         AiError::InvalidModel => "请填写不含空白或控制字符的模型名称，最多 256 字节。",
         AiError::ContextTooLarge => "上下文或脱敏词列表超过允许大小，请减少所选内容。",

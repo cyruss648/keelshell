@@ -27,8 +27,8 @@ pub enum ProviderProtocol {
 /// A validated complete provider endpoint, model and explicit protocol, without credentials.
 ///
 /// Supply the full URL, for example `https://provider.example/v1/chat/completions`.
-/// Query strings, URL credentials and fragments are rejected. HTTP is limited to
-/// loopback IP addresses or `localhost`; all other hosts require verified TLS.
+/// Query strings, URL credentials and fragments are rejected. HTTP and HTTPS
+/// are both accepted, including private-network gateways chosen by the user.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ProviderConfig {
     endpoint: Url,
@@ -491,14 +491,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn remote_http_and_credentials_in_urls_are_rejected() {
+    fn unsupported_schemes_and_credentials_in_urls_are_rejected() {
         for endpoint in [
-            "http://example.test/api",
             "https://user:password@example.test/api",
             "https://example.test/api?key=secret",
             "https://example.test/api#secret",
             "file:///tmp/chat",
-            "http://localhost.evil.test/api",
+            "ftp://example.test/api",
         ] {
             assert_eq!(
                 ProviderConfig::new(endpoint, "model"),
@@ -508,12 +507,14 @@ mod tests {
     }
 
     #[test]
-    fn https_and_loopback_http_are_accepted() -> Result<(), AiError> {
+    fn explicit_http_and_https_are_accepted() -> Result<(), AiError> {
         for endpoint in [
             "https://example.test/api",
             "http://127.0.0.1:1234/v1/chat/completions",
             "http://[::1]:1234/chat",
             "http://localhost:1234/chat",
+            "http://10.253.3.86:3425/v1/chat/completions",
+            "http://example.test/api",
         ] {
             ProviderConfig::new(endpoint, "qwen2.5:7b")?;
         }

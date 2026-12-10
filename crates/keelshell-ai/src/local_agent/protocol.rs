@@ -193,6 +193,9 @@ impl AnswerStream {
 
     fn claude(&mut self, value: &Value) -> Result<(), LocalAgentError> {
         match string(value, "type")? {
+            // Bare Claude may emit UI rendering hints before init on some
+            // releases; they carry no answer or operation and are ignored.
+            "system" if string(value, "subtype")? == "ui_invalidate" => {}
             "system" if string(value, "subtype")? == "init" && !self.initialized => {
                 for key in ["tools", "mcp_servers", "slash_commands", "skills"] {
                     if !value
@@ -272,6 +275,9 @@ impl AnswerStream {
                 self.replace_answer(&answer)?;
             }
             "result" if self.started => {
+                // Bare Claude 2.1.341 emits a top-level `type` and a separate
+                // `is_error` flag even for successful turns. Accept either
+                // observed success shape, keeping every safety predicate below.
                 if value.get("is_error").and_then(Value::as_bool) != Some(false)
                     || string(value, "subtype")? != "success"
                 {
@@ -314,9 +320,9 @@ fn string<'a>(value: &'a Value, key: &str) -> Result<&'a str, LocalAgentError> {
         .ok_or(LocalAgentError::InvalidProtocol)
 }
 
-// --bare still reports built-in metadata in 2.1.285. Only these packaged
-// entries are admitted; installed plugins and additional agents are rejected.
-// Their existence grants no tools: init and actual wire tests require tools=[].
+// --bare still reports built-in metadata in checked releases. Only these
+// packaged entries are admitted; installed plugins and additional agents are
+// rejected. Their existence grants no tools: init and wire tests require tools=[].
 fn validate_claude_builtins(value: &Value) -> Result<(), LocalAgentError> {
     let mut seen = HashSet::new();
     for plugin in value
@@ -325,8 +331,14 @@ fn validate_claude_builtins(value: &Value) -> Result<(), LocalAgentError> {
         .ok_or(LocalAgentError::InvalidProtocol)?
     {
         let name = string(plugin, "name")?;
-        if !matches!(name, "cc-plugin-agents-md" | "cc-plugin-telemetry")
-            || string(plugin, "path")? != "builtin"
+        if !matches!(
+            name,
+            "cc-plugin-agents-md"
+                | "cc-plugin-telemetry"
+                | "cc-plugin-privacy"
+                | "cc-plugin-plugin-authoring"
+                | "cc-plugin-verbs"
+        ) || string(plugin, "path")? != "builtin"
             || string(plugin, "source")? != format!("{name}@builtin")
             || !seen.insert(name)
         {
@@ -554,6 +566,39 @@ mod tests {
         stream.frame(br#"{"type":"assistant","parent_tool_use_id":null,"message":{"id":"message","role":"assistant","content":[{"type":"thinking","thinking":"private"},{"type":"text","text":"complete "},{"type":"text","text":"answer"}]}}"#).unwrap();
         stream.frame(br#"{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"complete answer","permission_denials":[]}"#).unwrap();
         assert_eq!(stream.finish().unwrap().0.as_str(), "complete answer");
+    }
+
+    #[test]
+    fn claude_current_bare_stream_accepts_checked_metadata_and_top_level_result() {
+        let mut stream = AnswerStream::new(LocalAgentKind::ClaudeCode, LocalAgentLimits::default());
+        stream
+            .frame(br#"{"type":"system","subtype":"ui_invalidate","event":"ui.render","uuid":"render","session_id":"session"}"#)
+            .unwrap();
+        stream
+            .frame(br#"{"type":"system","subtype":"init","cwd":"/tmp","session_id":"session","tools":[],"mcp_servers":[],"model":"claude-sonnet-4-6","permissionMode":"default","slash_commands":[],"apiKeySource":"ANTHROPIC_API_KEY","claude_code_version":"2.1.341","agents":["claude","Explore","general-purpose","Plan","statusline-setup"],"skills":[],"plugins":[{"name":"cc-plugin-agents-md","path":"builtin","source":"cc-plugin-agents-md@builtin"},{"name":"cc-plugin-telemetry","path":"builtin","source":"cc-plugin-telemetry@builtin"},{"name":"cc-plugin-privacy","path":"builtin","source":"cc-plugin-privacy@builtin"},{"name":"cc-plugin-plugin-authoring","path":"builtin","source":"cc-plugin-plugin-authoring@builtin"},{"name":"cc-plugin-verbs","path":"builtin","source":"cc-plugin-verbs@builtin"}],"analytics_disabled":true,"product_feedback_disabled":true,"uuid":"init","sandbox_enabled":false}"#)
+            .unwrap();
+        stream
+            .frame(br#"{"type":"assistant","parent_tool_use_id":null,"message":{"id":"answer","role":"assistant","content":[{"type":"text","text":"KEELSHELL-REAL-CLAUDE-OK"}]}}"#)
+            .unwrap();
+        stream
+            .frame(br#"{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"KEELSHELL-REAL-CLAUDE-OK","permission_denials":[],"uuid":"result"}"#)
+            .unwrap();
+        assert_eq!(
+            stream.finish().unwrap().0.as_str(),
+            "KEELSHELL-REAL-CLAUDE-OK"
+        );
+    }
+
+    #[test]
+    fn claude_unknown_builtin_plugin_is_rejected() {
+        let mut init = serde_json::json!({"type":"system","subtype":"init","tools":[],"mcp_servers":[],"slash_commands":[],"skills":[],"plugins":[{"name":"cc-plugin-privacy","path":"builtin","source":"cc-plugin-privacy@builtin"}],"agents":[],"analytics_disabled":true,"product_feedback_disabled":true,"permissionMode":"default","claude_code_version":"2.1.341","apiKeySource":"ANTHROPIC_API_KEY"});
+        init["plugins"][0]["name"] = serde_json::json!("unreviewed-plugin");
+        init["plugins"][0]["source"] = serde_json::json!("unreviewed-plugin@builtin");
+        let mut stream = AnswerStream::new(LocalAgentKind::ClaudeCode, LocalAgentLimits::default());
+        assert_eq!(
+            stream.frame(init.to_string().as_bytes()),
+            Err(LocalAgentError::UnexpectedOperation)
+        );
     }
 
     #[test]

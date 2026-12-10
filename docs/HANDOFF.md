@@ -17,6 +17,38 @@ SHA-256 分别为 `a8287b43bd112ffa569bae6fe0dc1021e0341819e15b45425d5061048bbab
 `43c37301daf54260c50baead08b71ff49140bd4c96a0d45b3f82aa7b453d82d8`。
 更早历史从对应归档及 Git 查阅，不再整段追加历史成绩。
 
+## 2026-12-11 接续入口
+
+用户要求所有可接入 CLI 均不按具体版本限制，并给出本机 magpie 网关用于真实 AI 验收。
+前一批已提交并推送 `c6b5f4023b0c268b0091813813c712243aba2896
+Allow compatible local CLI releases`，本机与远端 `main` 当时一致。
+当前工作树继续放宽推理地址策略：API 和本地 CLI 都接受用户显式配置的绝对 HTTP 或 HTTPS
+地址，不再限定 HTTPS 或本机回环；URL 凭据、query、fragment、控制字符、非法 scheme 和
+端口 0 仍被拒绝，重定向、自动重试与环境代理仍关闭。中英文界面错误文案同步更新。
+密钥只通过仓库外文件和进程环境传入，未写入源码、文档或日志。
+
+本机 `10.253.3.86:3425` 确认为本机网卡与网关地址，`workbuddy/hy4flash-free` 在 25 个模型目录中存在。
+三种 API 协议 ChatCompletions、Responses、Anthropic Messages 已用用户给出的直连地址通过
+真实连接测试与固定回答问答；审核预览确认不含密钥且包含所选上下文。Claude Code 2.1.341
+的真实网关问答也已通过直连地址；其 bare 模式新增 `ui_invalidate`、三个内置插件和顶层
+`result` 字段，协议校验已按实际帧扩展，同时继续拒绝未知插件、工具和非法流。
+Codex 可连通该网关，但 `gpt-6.2-sol` 路由返回组织级 BYOK 限制，
+`workbuddy/hy4flash-free` 路由不遵守固定回答；`codex/gpt-6.2-sol` 作为完整模型参数
+已通过 opt-in 原生 Codex 网关问答。此前 loopback SSE 的 Codex 隔离集成仍有效，
+本机 Codex 登录态未被复用。
+新增 opt-in 测试与精确证据见
+[magpie 网关验收记录](testing/records/2026-12-11-magpie-gateway-acceptance.md)。
+
+Unix 本地 CLI 子进程在清空环境后新增 `KEELSHELL_LOCAL_AGENT_PATH` 显式开关：设置时其值
+置于固定系统 PATH 前，供 Homebrew CLI 查找配套辅助可执行文件；未设置时行为不变。
+该决定见[ADR0169](adr/0169-explicit-inference-endpoints.md)。
+当前源码完整门禁 `python3 -B scripts/check.py` 为 `exit=0`，Python `546 passed /
+3 skipped`，workspace Rust 测试与全部 clippy/格式/依赖策略阶段通过。当前源码重新构建的
+macOS 开发包已完成 AI 配置界面的 AX 输入、绝对 HTTP 地址保存、临时密钥不外泄和连接
+测试触发观察；系统 AX 不发布状态行文字，真实网关问答由 opt-in 测试签收。当前改动尚未提交、
+推送，CI 回执待提交后取得。精确证据见
+[magpie 网关验收记录](testing/records/2026-12-11-magpie-gateway-acceptance.md)。
+
 ## 2026-12-10 接续入口
 
 本机 macOS 开发包的基础界面、连接库入口、900×580 AX 尺寸、中英文、主题和双窗口

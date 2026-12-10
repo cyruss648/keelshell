@@ -224,8 +224,8 @@ impl AiSettingsPanel {
                     .child(Input::new(&self.endpoint).id("ai-profile-endpoint"))
                     .child(label(
                         cx,
-                        "仅 HTTPS 或本机回环 HTTP；不自动探测地址。",
-                        "HTTPS or loopback HTTP only; no automatic endpoint probing.",
+                        "支持 HTTP 或 HTTPS 地址；不自动探测地址。",
+                        "HTTP or HTTPS endpoint; no automatic endpoint probing.",
                     ));
                 let bearer = matches!(profile.authentication, AiAuthentication::Bearer { .. });
                 let header = matches!(
@@ -319,7 +319,7 @@ impl AiSettingsPanel {
                     .child(label(cx, "支持任意严格三段数字版本号；运行前仍会检查 CLI 能力、隔离策略和协议兼容性。", "Any strict three-component numeric version is accepted; CLI capabilities, isolation policy and the wire protocol are still checked before each run."))
                     .child(label(cx, "推理服务基础地址", "Inference service base URL"))
                     .child(Input::new(&self.endpoint).id("ai-profile-endpoint"))
-                    .child(label(cx, "仅 HTTPS 或本机回环 HTTP；地址将在发送前审核中展示。", "HTTPS or loopback HTTP only; the URL appears in the send review."))
+                    .child(label(cx, "支持 HTTP 或 HTTPS 地址；地址将在发送前审核中展示。", "HTTP or HTTPS endpoint; the URL appears in the send review."))
                     .child(self.local_credential_view(cx))
                     .child(self.working_directory_view(&profile, cx))
                     .child(label(cx, "CLI 仅运行受审核问答；不复用现有订阅登录、工具或用户配置。仍会调用上述推理服务。", "CLI runs reviewed Ask only. Existing subscription logins, tools and user settings are not reused. The inference service above is still contacted."))

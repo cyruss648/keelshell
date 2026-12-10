@@ -67,10 +67,8 @@ pub use review::{CommandProposal, ReviewTicket};
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum AiError {
-    /// The endpoint is not an acceptable HTTPS or loopback HTTP URL.
-    #[error(
-        "AI endpoint must use HTTPS, or HTTP on loopback, without URL credentials, query or fragment"
-    )]
+    /// The endpoint is not an acceptable absolute HTTP or HTTPS URL.
+    #[error("AI endpoint must use HTTP or HTTPS without URL credentials, query or fragment")]
     InvalidEndpoint,
     /// Model discovery requires a literal `/chat/completions` or `/responses` path suffix.
     #[error("Model discovery requires an endpoint ending in /chat/completions or /responses")]

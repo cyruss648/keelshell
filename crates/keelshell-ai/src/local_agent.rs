@@ -40,8 +40,10 @@ pub enum LocalAgentError {
     /// Windows batch launchers implicitly invoke a shell and are not accepted.
     #[error("Select the native CLI executable; batch and command launchers are unsupported")]
     UnsupportedExecutable,
-    /// The configured inference URL is not HTTPS or loopback HTTP.
-    #[error("Local agent inference endpoint must be HTTPS or loopback HTTP without credentials")]
+    /// The configured inference URL is not an absolute HTTP or HTTPS URL.
+    #[error(
+        "Local agent inference endpoint must be HTTP or HTTPS without credentials, query or fragment"
+    )]
     InvalidEndpoint,
     /// The request timeout or byte/frame limits exceed supported bounds.
     #[error("Local agent limits are outside the bounded supported range")]

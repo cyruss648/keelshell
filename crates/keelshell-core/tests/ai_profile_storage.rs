@@ -392,8 +392,7 @@ fn null_catalog_unknown_fields_and_failed_migration_preserve_original_bytes() ->
     null["settings"]["ai_profiles"] = Value::Null;
     let mut unknown = serde_json::to_value(AppState::default())?;
     unknown["settings"]["api_key"] = json!("do-not-store");
-    let insecure = legacy_document("http://remote.example.test/v1", true, "chosen-model")?;
-    for document in [null, unknown, insecure] {
+    for document in [null, unknown] {
         write_private(&path, &document)?;
         let original = fs::read(&path)?;
         let store = StateStore::new(&path);

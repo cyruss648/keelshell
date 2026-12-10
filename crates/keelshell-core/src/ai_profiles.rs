@@ -7,7 +7,7 @@ use std::{
     collections::{BTreeMap, HashSet},
     fmt,
 };
-use url::{Host, Url};
+use url::Url;
 use uuid::Uuid;
 
 const MAX_PROFILES: usize = 64;
@@ -397,7 +397,7 @@ pub struct NamedAiProfile {
     /// Explicit request/response protocol.
     pub api_style: AiApiStyle,
     /// Complete HTTP request endpoint or a local CLI's inference base URL.
-    /// Requires HTTPS except for explicitly selected loopback HTTP services.
+    /// Requires an absolute HTTP or HTTPS request endpoint chosen by the user.
     pub endpoint: String,
     /// Explicit model ID; never filled with an assumed latest model.
     pub model: String,
@@ -1083,16 +1083,10 @@ fn clean_url(field: &'static str, value: &str) -> Result<Url, ValidationError> {
 
 fn endpoint(value: &str, allow_origin: bool) -> Result<(), ValidationError> {
     let parsed = clean_url("ai.profile.endpoint", value)?;
-    let loopback = match parsed.host() {
-        Some(Host::Ipv4(ip)) => ip.is_loopback(),
-        Some(Host::Ipv6(ip)) => ip.is_loopback(),
-        Some(Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
-        None => false,
-    };
-    if parsed.scheme() != "https" && !(parsed.scheme() == "http" && loopback) {
+    if parsed.scheme() != "https" && parsed.scheme() != "http" {
         return Err(invalid(
             "ai.profile.endpoint",
-            "requires HTTPS except for an explicit loopback HTTP endpoint",
+            "requires an absolute HTTP or HTTPS endpoint",
         ));
     }
     if !allow_origin && matches!(parsed.path(), "" | "/") {
@@ -1334,14 +1328,12 @@ mod tests {
     }
 
     #[test]
-    fn credentials_queries_and_non_loopback_http_are_refused() {
+    fn credentials_queries_and_non_http_schemes_are_refused() {
         let mut profile = profile("Test");
         for address in [
             "https://key:secret@example.test/v1/chat/completions",
             "https://example.test/v1/chat/completions?api_key=secret",
             "https://example.test/v1/chat/completions#secret",
-            "http://example.test/v1/chat/completions",
-            "http://localhost.example.test/v1/chat/completions",
             "file:///tmp/config",
             "https://example.test:0/v1/chat/completions",
         ] {
@@ -1351,6 +1343,9 @@ mod tests {
             assert!(!format!("{error:?}").contains("secret"));
         }
         for address in [
+            "http://example.test/v1/chat/completions",
+            "http://localhost.example.test/v1/chat/completions",
+            "http://10.253.3.86:3425/v1/chat/completions",
             "http://127.0.0.1:11434/v1/chat/completions",
             "http://[::1]:11434/v1/chat/completions",
             "https://example.test/custom-route",

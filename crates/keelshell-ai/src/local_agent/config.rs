@@ -249,7 +249,7 @@ impl LocalAgentConfig {
     }
 
     /// Select an explicit compatible inference base URL; it is included in review.
-    /// HTTPS or loopback HTTP only, without URL credentials, query or fragment.
+    /// HTTP or HTTPS only, without URL credentials, query or fragment.
     /// The adapter does not probe or contact this endpoint during CLI detection.
     pub fn with_inference_endpoint(mut self, endpoint: &str) -> Result<Self, LocalAgentError> {
         let url = Url::parse(endpoint).map_err(|_| LocalAgentError::InvalidEndpoint)?;
@@ -565,13 +565,13 @@ mod tests {
     }
 
     #[test]
-    fn endpoint_refuses_credentials_and_public_plaintext() {
+    fn endpoint_refuses_credentials_and_unsafe_modifiers() {
         let root = std::env::temp_dir();
         let config =
             LocalAgentConfig::new(LocalAgentKind::Codex, root.join("codex"), root, "model")
                 .unwrap();
         for endpoint in [
-            "http://example.com",
+            "ftp://example.com",
             "https://user:secret@example.com",
             "https://example.com?q=secret",
         ] {
