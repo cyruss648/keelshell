@@ -43,7 +43,13 @@ P0–P2 发现，merge recommendation 为 `APPROVE`。没有放宽生产断言�
 合计 `3511 passed / 0 failed / 68 ignored`，其中 `keelshell-app` 为
 `1433 passed / 0 failed / 2 ignored`，Python 为 `546 tests / 3 skipped`；
 格式、workspace 全部目标严格 Clippy、依赖策略和三个 controller 阶段全部通过。
-提交后 CI 回执在下方继续记录。
+
+功能提交 `cac58c7635548c6d60838a345632528998a33c5d` 推送后，`Quality` run
+`48515588618` 的 `windows-2025`、`ubuntu-24.04` 和 `macos-26` 三个 job 全部
+成功；`Windows monitor integration` run `48515588587` 与
+`Windows OpenSSH monitor integration` run `48515588493` 也全部成功。
+精确 HEAD、tracking 分支和 `origin/main` 均为该提交。CI 成功只覆盖仓库定义的
+工程门禁与集成专项，不代签三平台真实桌面、辅助技术和发行验收。
 
 ## 边界
 
