@@ -133,5 +133,11 @@ observer IO-error 和 small-stack controller 三个独立阶段全部通过。�
 `EmptyReply`，单独重跑两次均通过，第五轮完整门禁也通过；该失败原件保留，
 未据此放宽生产协议或清理断言。
 
+修复提交 `dd51d813988aa1b7342c0d53ded87f09f99657ee` 的三个 run 全部成功：
+`Quality` `48466410242`（Windows、macOS、Ubuntu 三个 job）、
+`Windows monitor integration` `48466410204` 和 `Windows OpenSSH monitor
+integration` `48466410248`。这组回执绑定包含夹具修复的精确提交，本地、
+tracking 分支和 `origin/main` 均回读为该 SHA。
+
 本机真实 loopback SSH 认证不等于用户 FinalShell 配置中生产服务器的连接测试。
 物理桌面窗口、Windows/Linux 原生矩阵、辅助技术和发行验收继续开放。

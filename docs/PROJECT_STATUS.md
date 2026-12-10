@@ -8,7 +8,7 @@
 
 当前 `main` 的功能源码基线为 `49f46b7`，本批已完成窗口关闭审核、AI 审核命令片段保存、workspace 依赖集中化、一次性审核绑定、保存回调校验、会话生命周期投影、传输关闭门禁和 Windows CDB 离线诊断脚本收口。窗口专项为 19 项通过、0 项失败，受影响包严格 Clippy 通过。MCP 固定目标栏专项为 5 项通过、0 项失败，覆盖三套主题、明暗模式、中英文、900×580 和 1440×900 的 GPUI 回归。当前编辑器补验为 `review_viewport 12/12`、`conflict_merge 35/35`、`editor_format 20/20`，严格 Clippy 和隔离 macOS arm64 包构建通过。当前续接专项为命令审核目标 1 项、片段编辑器 11 项、AI 片段保存 10 项、审核绑定 3 项、session tabs 9 项、tooltip i18n 5 项、生命周期回归 4 项、审核绑定回收 1 项和 SSH bridge 15 项通过。
 
-2026-12-10 接续在 `4bef3522` 之上把空工作区改为连接库优先，快速连接保留为连接库工具栏和命令面板的显式入口。自有连接 JSON 的领域往返、生产按钮导入导出以及真实本机 loopback SSH 认证专项通过；测试素材由本机既有连接配置离线转换成 KeelShell 自有格式，没有新增外部格式导入功能，也没有复制密码字段。提交后 CI 的 macOS AI 隔离子进程夹具出现 pipe EOF 与 `try_wait` 时序竞争，修正夹具后当前源码完整门禁为 `3508 passed / 0 failed / 68 ignored`。详见[2026-12-10 记录](testing/records/2026-12-10-landing-and-connection-json.md)。
+2026-12-10 接续在 `4bef3522` 之上把空工作区改为连接库优先，快速连接保留为连接库工具栏和命令面板的显式入口。自有连接 JSON 的领域往返、生产按钮导入导出以及真实本机 loopback SSH 认证专项通过；测试素材由本机既有连接配置离线转换成 KeelShell 自有格式，没有新增外部格式导入功能，也没有复制密码字段。提交后 CI 的 macOS AI 隔离子进程夹具出现 pipe EOF 与 `try_wait` 时序竞争，`dd51d813` 修正夹具后完整门禁为 `3508 passed / 0 failed / 68 ignored`，三平台 `Quality` 与两条 Windows 专项全部成功。详见[2026-12-10 记录](testing/records/2026-12-10-landing-and-connection-json.md)。
 
 当前产品仍处于开发预览阶段。远程 SSH 的核心工作区、文件处理、监控、隧道、AI 和对外 MCP 已形成较完整的源码能力，仍有若干长流程和跨平台原生边界没有关闭。macOS、Windows、Linux 六个目标的桌面启动、输入、辅助技术、签名安装和升级回滚不能由编译、headless GPUI、loopback 或单个平台观察代替。
 
