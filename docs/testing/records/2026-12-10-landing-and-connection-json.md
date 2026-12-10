@@ -136,8 +136,11 @@ observer IO-error 和 small-stack controller 三个独立阶段全部通过。�
 修复提交 `dd51d813988aa1b7342c0d53ded87f09f99657ee` 的三个 run 全部成功：
 `Quality` `48466410242`（Windows、macOS、Ubuntu 三个 job）、
 `Windows monitor integration` `48466410204` 和 `Windows OpenSSH monitor
-integration` `48466410248`。这组回执绑定包含夹具修复的精确提交，本地、
-tracking 分支和 `origin/main` 均回读为该 SHA。
+integration` `48466410248`。这组回执绑定包含夹具修复的精确提交。
+随后只修改证据文档的提交 `79e33246c911812ccd07fb186509b333397abfe4` 已推送；
+截至本记录写入时 GitHub 尚未为它列出新的 workflow run。该提交的依赖政策、
+`git diff --check` 和 JSON 格式检查均通过，最终本地、tracking 和 `origin/main`
+回读为 `79e33246`。
 
 本机真实 loopback SSH 认证不等于用户 FinalShell 配置中生产服务器的连接测试。
 物理桌面窗口、Windows/Linux 原生矩阵、辅助技术和发行验收继续开放。
