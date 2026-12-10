@@ -45,8 +45,12 @@ Unix 本地 CLI 子进程在清空环境后新增 `KEELSHELL_LOCAL_AGENT_PATH` �
 当前源码完整门禁 `python3 -B scripts/check.py` 为 `exit=0`，Python `546 passed /
 3 skipped`，workspace Rust 测试与全部 clippy/格式/依赖策略阶段通过。当前源码重新构建的
 macOS 开发包已完成 AI 配置界面的 AX 输入、绝对 HTTP 地址保存、临时密钥不外泄和连接
-测试触发观察；系统 AX 不发布状态行文字，真实网关问答由 opt-in 测试签收。当前改动尚未提交、
-推送，CI 回执待提交后取得。精确证据见
+测试触发观察；系统 AX 不发布状态行文字，真实网关问答由 opt-in 测试签收。
+提交 `aa6e88c039af628fd4d164006312ac74530f9981` 已推送；对应的
+[Quality](https://github.com/cyruss648/keelshell/actions/runs/48600272289) 三个平台 job
+全部成功，[Windows monitor integration](https://github.com/cyruss648/keelshell/actions/runs/48600272457)
+和 [Windows OpenSSH monitor integration](https://github.com/cyruss648/keelshell/actions/runs/48600272523)
+也全部成功。精确证据见
 [magpie 网关验收记录](testing/records/2026-12-11-magpie-gateway-acceptance.md)。
 
 ## 2026-12-10 接续入口
