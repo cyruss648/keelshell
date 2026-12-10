@@ -134,13 +134,11 @@ observer IO-error 和 small-stack controller 三个独立阶段全部通过。�
 未据此放宽生产协议或清理断言。
 
 修复提交 `dd51d813988aa1b7342c0d53ded87f09f99657ee` 的三个 run 全部成功：
-`Quality` `48466410242`（Windows、macOS、Ubuntu 三个 job）、
-`Windows monitor integration` `48466410204` 和 `Windows OpenSSH monitor
+`Quality` `48466410242`（Windows、macos-26、ubuntu-24.04、windows-2025 三个
+job）、`Windows monitor integration` `48466410204` 和 `Windows OpenSSH monitor
 integration` `48466410248`。这组回执绑定包含夹具修复的精确源码提交。
-它之后到 `3da14fd057628c3dfc3d95634fc58da46aa6ddcb` 的 HEAD 只包含证据文档
-修订，没有新增源码，也没有改变已验证的产品行为。HEAD 的 `--policy-only`
-依赖政策、`git diff --check` 和 JSON 格式检查通过；本地、tracking 和
-`origin/main` 回读为 `3da14fd`。
+之后只追加证据文档，不新增源码；最终本地、tracking 和 `origin/main` 一致。
+当前 HEAD 的 `--policy-only` 依赖政策、`git diff --check` 和 JSON 格式检查通过。
 
 本机真实 loopback SSH 认证不等于用户 FinalShell 配置中生产服务器的连接测试。
 物理桌面窗口、Windows/Linux 原生矩阵、辅助技术和发行验收继续开放。
