@@ -2030,6 +2030,14 @@ fn fixture(arguments: &[String]) {
                 }
             );
         }
+        println!(
+            "code_mode_host stable {}",
+            if filename.contains("unsafe-host") {
+                "true"
+            } else {
+                "false"
+            }
+        );
         return;
     }
     assert_policy(arguments, claude);
@@ -2208,6 +2216,13 @@ fn assert_policy(arguments: &[String], claude: bool) {
         "/usr/bin"
     }));
     assert!(std::env::var_os("KEELSHELL_IMPORT_ONLY_KEY").is_none());
+    if !claude {
+        assert!(
+            arguments
+                .windows(2)
+                .any(|pair| pair == ["--disable", "code_mode_host"])
+        );
+    }
     assert!(
         !arguments
             .iter()

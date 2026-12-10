@@ -316,7 +316,7 @@ impl AiSettingsPanel {
                 form = form
                     .child(label(cx, "CLI 可执行文件", "CLI executable"))
                     .child(Input::new(&self.executable).id("ai-profile-executable").aria_label(t(cx, "CLI 可执行文件绝对路径", "Absolute CLI executable path")))
-                    .child(label(cx, "已核对 Codex 0.160.0、0.160.1 / Claude Code 2.1.285；新版本需重新核对兼容性。", "Checked: Codex 0.160.0, 0.160.1 / Claude Code 2.1.285. New versions require compatibility review."))
+                    .child(label(cx, "已核对 Codex 0.160.0、0.160.1、0.175.0 / Claude Code 2.1.285；新版本需重新核对兼容性。", "Checked: Codex 0.160.0, 0.160.1, 0.175.0 / Claude Code 2.1.285. New versions require compatibility review."))
                     .child(label(cx, "推理服务基础地址", "Inference service base URL"))
                     .child(Input::new(&self.endpoint).id("ai-profile-endpoint"))
                     .child(label(cx, "仅 HTTPS 或本机回环 HTTP；地址将在发送前审核中展示。", "HTTPS or loopback HTTP only; the URL appears in the send review."))

@@ -1040,9 +1040,6 @@ fn fixture(args: &[String], _exe: &std::path::Path, claude: bool, future: bool) 
             && args
                 .windows(2)
                 .any(|pair| pair == ["--enable", "skip_host_skill_discovery"])
-            && args
-                .windows(2)
-                .any(|pair| pair == ["--disable", "code_mode_host"])
     };
     let record = json!({"phase":phase,"pid":std::process::id(),"cwd":cwd,"fixed_policy":fixed_policy,"private_home":home!=cwd && home.file_name()==Some(std::ffi::OsStr::new("home"))});
     let mut file = std::fs::OpenOptions::new()

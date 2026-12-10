@@ -25,7 +25,11 @@ impl LocalAgentKind {
 
     pub(super) fn checked_versions(self) -> &'static [LocalAgentVersion] {
         match self {
-            Self::Codex => &[LocalAgentVersion(0, 160, 0), LocalAgentVersion(0, 160, 1)],
+            Self::Codex => &[
+                LocalAgentVersion(0, 160, 0),
+                LocalAgentVersion(0, 160, 1),
+                LocalAgentVersion(0, 175, 0),
+            ],
             Self::ClaudeCode => &[LocalAgentVersion(2, 1, 285)],
         }
     }

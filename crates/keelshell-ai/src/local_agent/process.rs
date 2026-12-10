@@ -616,6 +616,11 @@ fn codex_policy(
     for feature in DISABLED_CODEX_FEATURES {
         command.args(["--disable", feature]);
     }
+    // Checked Codex patches may still attempt to launch a sibling code-mode
+    // helper even when code_mode is disabled. With PATH restricted to system
+    // directories this adapter cannot supply that helper, so disable the host
+    // explicitly on every Ask path to avoid unrelated startup warnings.
+    command.args(["--disable", "code_mode_host"]);
     for value in [
         "default_permissions=\"keelshell_ask\"",
         "permissions.keelshell_ask.filesystem={\":root\"=\"deny\",\":minimal\"=\"read\",\":workspace_roots\"=\"read\"}",
@@ -659,9 +664,6 @@ fn codex_policy(
                 config_arg(command, value);
             }
             command.args(["--enable", "skip_host_skill_discovery"]);
-            // The checked supplier otherwise attempts a sibling native host
-            // even with code_mode disabled. This adapter never copies helpers.
-            command.args(["--disable", "code_mode_host"]);
         }
     }
     // Url::as_str() has already removed controls and encoded quotes. JSON string
@@ -731,6 +733,7 @@ async fn probe_in(
         let features = capture(features_command, deadline, cancellation).await?;
         recheck_directory(directory, deadline, cancellation).await?;
         check_codex_features(&features)?;
+        check_codex_host_disabled(&features)?;
         if matches!(
             config.working_directory,
             super::LocalAgentWorkingDirectory::Selected(_)
@@ -767,6 +770,18 @@ fn check_selected_codex_features(bytes: &[u8]) -> Result<(), LocalAgentError> {
     if matches.next() != Some(Some("true")) || matches.next().is_some() {
         return Err(LocalAgentError::IsolationUnsupported);
     }
+    let mut host = text.lines().filter_map(|line| {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        (fields.first() == Some(&"code_mode_host")).then(|| fields.last().copied())
+    });
+    if host.next() != Some(Some("false")) || host.next().is_some() {
+        return Err(LocalAgentError::IsolationUnsupported);
+    }
+    Ok(())
+}
+
+fn check_codex_host_disabled(bytes: &[u8]) -> Result<(), LocalAgentError> {
+    let text = std::str::from_utf8(bytes).map_err(|_| LocalAgentError::IsolationUnsupported)?;
     let mut host = text.lines().filter_map(|line| {
         let fields: Vec<_> = line.split_whitespace().collect();
         (fields.first() == Some(&"code_mode_host")).then(|| fields.last().copied())
@@ -1362,7 +1377,7 @@ async fn read_stdout(
     let mut protocol = match mode {
         OutputMode::Text => None,
         OutputMode::Protocol(kind) => Some(AnswerStream::new(kind, limits)),
-        OutputMode::GuardedProtocol(kind) => Some(AnswerStream::selected(kind, limits)),
+        OutputMode::GuardedProtocol(kind) => Some(AnswerStream::new(kind, limits)),
     };
     loop {
         let count = reader
@@ -1775,13 +1790,18 @@ mod tests {
 
     #[test]
     fn admitted_versions_are_exact_patches_not_a_minor_range() {
-        for version in [LocalAgentVersion(0, 160, 0), LocalAgentVersion(0, 160, 1)] {
+        for version in [
+            LocalAgentVersion(0, 160, 0),
+            LocalAgentVersion(0, 160, 1),
+            LocalAgentVersion(0, 175, 0),
+        ] {
             assert!(LocalAgentKind::Codex.supports_version(version));
             assert!(LocalAgentKind::Codex.supports_version_text(&version.to_string()));
         }
         for version in [
             LocalAgentVersion(0, 159, 0),
             LocalAgentVersion(0, 160, 2),
+            LocalAgentVersion(0, 174, 0),
             LocalAgentVersion(0, 161, 0),
             LocalAgentVersion(1, 160, 0),
         ] {
@@ -1836,6 +1856,21 @@ mod tests {
         ] {
             assert_eq!(
                 check_selected_codex_features(invalid.as_bytes()),
+                Err(LocalAgentError::IsolationUnsupported)
+            );
+        }
+    }
+
+    #[test]
+    fn codex_host_must_be_effectively_disabled_on_every_path() {
+        assert!(check_codex_host_disabled(b"code_mode_host stable false\n").is_ok());
+        for invalid in [
+            "code_mode_host stable true\n",
+            "",
+            "code_mode_host stable false\ncode_mode_host stable false\n",
+        ] {
+            assert_eq!(
+                check_codex_host_disabled(invalid.as_bytes()),
                 Err(LocalAgentError::IsolationUnsupported)
             );
         }

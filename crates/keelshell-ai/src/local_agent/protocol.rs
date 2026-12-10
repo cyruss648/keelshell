@@ -5,10 +5,19 @@ use zeroize::Zeroizing;
 
 use super::{LocalAgentError, LocalAgentKind, LocalAgentLimits};
 
-// The two exact checked Codex patches emit this frame with all tools disabled.
-// The disabled provider cannot spawn the host. Only the selected-directory
-// admission path recognizes it; supplier errors remain refusals everywhere else.
-const DISABLED_HOST_WARNING: &str = "Code Mode is unavailable because code-mode host is disabled. Code mode will fail closed; enable `features.code_mode_host` and install `codex-code-mode-host`.";
+// Checked Codex patches emit one of these startup frames before turn.started.
+// The adapter disables all exposed tools and the disabled provider cannot spawn
+// the host. Only one exact warning may be admitted, once, and it never becomes
+// an answer or completion; other supplier errors remain refusals.
+const HOST_DISABLED_WARNING: &str = "Code Mode is unavailable because code-mode host is disabled. Code mode will fail closed; enable `features.code_mode_host` and install `codex-code-mode-host`.";
+const HOST_UNAVAILABLE_WARNING_PREFIX: &str =
+    "Code Mode is unavailable because failed to spawn code-mode host ";
+const HOST_UNAVAILABLE_WARNING_SUFFIX: &str = ": host executable was not found. Code mode will fail closed; enable `features.code_mode_host` and install `codex-code-mode-host`.";
+const MODEL_METADATA_WARNING_SUFFIX: &str =
+    "` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.";
+const IGNORED_SETTINGS_WARNING_PREFIX: &str = "Codex is ignoring ";
+const IGNORED_SETTINGS_WARNING_SUFFIX: &str =
+    " unrecognized configuration settings. Check for typos or deprecated settings.";
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -36,7 +45,6 @@ pub(super) struct AnswerStream {
     completed: bool,
     item_ids: HashSet<String>,
     answer: Zeroizing<String>,
-    selected_codex_warning: bool,
     warning_observed: bool,
 }
 
@@ -51,16 +59,8 @@ impl AnswerStream {
             completed: false,
             item_ids: HashSet::new(),
             answer: Zeroizing::new(String::new()),
-            selected_codex_warning: false,
             warning_observed: false,
         }
-    }
-
-    /// Internal admission has already verified the exact CLI and disabled host.
-    pub(super) fn selected(kind: LocalAgentKind, limits: LocalAgentLimits) -> Self {
-        let mut stream = Self::new(kind, limits);
-        stream.selected_codex_warning = kind == LocalAgentKind::Codex;
-        stream
     }
 
     pub(super) fn frame(&mut self, bytes: &[u8]) -> Result<(), LocalAgentError> {
@@ -112,19 +112,19 @@ impl AnswerStream {
                 self.initialized = true;
             }
             "item.completed"
-                if self.selected_codex_warning
+                if self.kind == LocalAgentKind::Codex
                     && self.initialized
                     && !self.started
                     && !self.warning_observed =>
             {
-                // Decode the original bytes again with a strict shape. Value
-                // alone would lose duplicate keys before this narrow admission.
+                // Decode the original bytes again with a strict shape. Value alone
+                // would lose duplicate keys before this narrow admission.
                 let warning: StartupWarning =
                     serde_json::from_slice(bytes).map_err(|_| LocalAgentError::InvalidProtocol)?;
                 if warning.kind != "item.completed"
                     || warning.item.id != "item_0"
                     || warning.item.kind != "error"
-                    || warning.item.message != DISABLED_HOST_WARNING
+                    || !Self::is_codex_startup_warning(&warning.item.message)
                     || !self.item_ids.insert(warning.item.id)
                 {
                     return Err(LocalAgentError::InvalidProtocol);
@@ -164,6 +164,32 @@ impl AnswerStream {
             _ => return Err(LocalAgentError::InvalidProtocol),
         }
         Ok(())
+    }
+
+    fn is_codex_startup_warning(message: &str) -> bool {
+        if message == HOST_DISABLED_WARNING {
+            return true;
+        }
+        if let Some(rest) = message.strip_prefix(HOST_UNAVAILABLE_WARNING_PREFIX) {
+            return rest
+                .strip_suffix(HOST_UNAVAILABLE_WARNING_SUFFIX)
+                .is_some_and(|path| !path.is_empty() && !path.contains(['\r', '\n']));
+        }
+        if let Some(model) = message
+            .strip_prefix("Model metadata for `")
+            .and_then(|rest| rest.strip_suffix(MODEL_METADATA_WARNING_SUFFIX))
+        {
+            return !model.is_empty() && !model.contains('`');
+        }
+        if let Some(details) = message
+            .strip_prefix(IGNORED_SETTINGS_WARNING_PREFIX)
+            .and_then(|rest| rest.strip_suffix(IGNORED_SETTINGS_WARNING_SUFFIX))
+        {
+            return details
+                .parse::<usize>()
+                .is_ok_and(|count| count >= 1 && details == count.to_string());
+        }
+        false
     }
 
     fn claude(&mut self, value: &Value) -> Result<(), LocalAgentError> {
@@ -368,12 +394,12 @@ mod tests {
         assert_eq!(stream.finish().unwrap().0.as_str(), "完整中文回答");
     }
 
-    fn disabled_host_warning() -> Value {
-        serde_json::json!({"type":"item.completed","item":{"id":"item_0","type":"error","message":DISABLED_HOST_WARNING}})
+    fn warning_frame(message: &str) -> Value {
+        serde_json::json!({"type":"item.completed","item":{"id":"item_0","type":"error","message":message}})
     }
 
     fn selected_initialized() -> AnswerStream {
-        let mut stream = AnswerStream::selected(LocalAgentKind::Codex, LocalAgentLimits::default());
+        let mut stream = AnswerStream::new(LocalAgentKind::Codex, LocalAgentLimits::default());
         stream
             .frame(br#"{"type":"thread.started","thread_id":"owned"}"#)
             .unwrap();
@@ -382,7 +408,7 @@ mod tests {
 
     #[test]
     fn selected_exact_disabled_host_warning_is_neither_an_answer_nor_success() {
-        let warning = disabled_host_warning().to_string();
+        let warning = warning_frame(HOST_DISABLED_WARNING).to_string();
         let mut stream = selected_initialized();
         stream.frame(warning.as_bytes()).unwrap();
         assert!(!stream.started());
@@ -403,21 +429,21 @@ mod tests {
 
     #[test]
     fn selected_warning_rejects_fields_duplicates_order_and_general_errors() {
-        let exact = disabled_host_warning().to_string();
+        let exact = warning_frame(HOST_DISABLED_WARNING).to_string();
         let mut variations = Vec::new();
         for field in ["tool_calls", "unknown"] {
-            let mut value = disabled_host_warning();
+            let mut value = warning_frame(HOST_DISABLED_WARNING);
             value["item"][field] = serde_json::json!([]);
             variations.push(value.to_string());
         }
-        let mut value = disabled_host_warning();
+        let mut value = warning_frame(HOST_DISABLED_WARNING);
         value["extra"] = serde_json::json!(true);
         variations.push(value.to_string());
-        let mut value = disabled_host_warning();
+        let mut value = warning_frame(HOST_DISABLED_WARNING);
         value["item"]["message"] = serde_json::json!("Unexpected configuration or inference error");
         variations.push(value.to_string());
         for id in ["", " ", "item_1", "other-warning"] {
-            let mut value = disabled_host_warning();
+            let mut value = warning_frame(HOST_DISABLED_WARNING);
             value["item"]["id"] = serde_json::json!(id);
             variations.push(value.to_string());
         }
@@ -433,7 +459,7 @@ mod tests {
                 "malformed warning shape must refuse"
             );
         }
-        let mut before = AnswerStream::selected(LocalAgentKind::Codex, LocalAgentLimits::default());
+        let mut before = AnswerStream::new(LocalAgentKind::Codex, LocalAgentLimits::default());
         assert!(before.frame(exact.as_bytes()).is_err());
         let mut duplicate = selected_initialized();
         duplicate.frame(exact.as_bytes()).unwrap();
@@ -441,11 +467,9 @@ mod tests {
         let mut late = selected_initialized();
         late.frame(br#"{"type":"turn.started"}"#).unwrap();
         assert!(late.frame(exact.as_bytes()).is_err());
-        let mut isolated = AnswerStream::new(LocalAgentKind::Codex, LocalAgentLimits::default());
-        isolated
-            .frame(br#"{"type":"thread.started","thread_id":"owned"}"#)
-            .unwrap();
-        assert!(isolated.frame(exact.as_bytes()).is_err());
+        let mut uninitialized =
+            AnswerStream::new(LocalAgentKind::Codex, LocalAgentLimits::default());
+        assert!(uninitialized.frame(exact.as_bytes()).is_err());
         let mut selected = selected_initialized();
         selected.frame(exact.as_bytes()).unwrap();
         selected.frame(br#"{"type":"turn.started"}"#).unwrap();
@@ -453,6 +477,46 @@ mod tests {
             selected.frame(br#"{"type":"error","message":"inference failure"}"#),
             Err(LocalAgentError::InferenceFailed)
         );
+    }
+
+    #[test]
+    fn codex_admits_only_observed_startup_warning_shapes() {
+        let observed = [
+            format!("{HOST_UNAVAILABLE_WARNING_PREFIX}/tmp/codex-code-mode-host{HOST_UNAVAILABLE_WARNING_SUFFIX}"),
+            "Model metadata for `gpt-5-codex` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.".to_owned(),
+            "Codex is ignoring 3 unrecognized configuration settings. Check for typos or deprecated settings.".to_owned(),
+        ];
+        for (index, message) in observed.iter().enumerate() {
+            let mut stream = selected_initialized();
+            let frame = warning_frame(message).to_string();
+            stream
+                .frame(frame.as_bytes())
+                .unwrap_or_else(|error| panic!("case {index} {frame}: {error:?}"));
+            assert!(!stream.started());
+            assert!(!stream.completed());
+            stream.frame(br#"{"type":"turn.started"}"#).unwrap();
+            stream
+                .frame(br#"{"type":"item.completed","item":{"id":"answer","type":"agent_message","text":"ok"}}"#)
+                .unwrap();
+            stream
+                .frame(br#"{"type":"turn.completed","usage":{}}"#)
+                .unwrap();
+            assert_eq!(stream.finish().unwrap().0.as_str(), "ok");
+        }
+        for message in [
+            format!("{HOST_UNAVAILABLE_WARNING_PREFIX}{HOST_UNAVAILABLE_WARNING_SUFFIX}"),
+            format!("{HOST_UNAVAILABLE_WARNING_PREFIX}/tmp/host\nsecond{HOST_UNAVAILABLE_WARNING_SUFFIX}"),
+            "Model metadata for `` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.".to_owned(),
+            "Codex is ignoring 0 unrecognized configuration settings. Check for typos or deprecated settings.".to_owned(),
+            "Codex is ignoring many unrecognized configuration settings. Check for typos or deprecated settings.".to_owned(),
+        ] {
+            assert!(
+                selected_initialized()
+                    .frame(warning_frame(&message).to_string().as_bytes())
+                    .is_err(),
+                "unrecognized warning shape must fail closed"
+            );
+        }
     }
 
     #[test]

@@ -19,6 +19,14 @@ SHA-256 分别为 `a8287b43bd112ffa569bae6fe0dc1021e0341819e15b45425d5061048bbab
 
 ## 2026-12-10 接续入口
 
+本机 macOS 开发包的基础界面、连接库入口、900×580 AX 尺寸、中英文、主题和双窗口
+已按隔离证据完成观察。AI 验收发现本机 Codex `0.175.0` 被精确版本白名单拒绝，
+而已核对的 `0.160.x` 真实启动帧含受限警告，被严格协议解析器拒绝；本批已按
+[Codex 启动兼容记录](testing/records/2026-12-10-macos-codex-0175.md)和
+[ADR0168](adr/0168-codex-startup-wire-compatibility.md)修复，并用真实本机 CLI
+加自有 loopback SSE 通过 opt-in 问答测试。云端账号、供应商模型、其它平台和发行
+仍未验收；证据目录 `work/macos-acceptance-hum0UQ/` 属于修复前源码。
+
 `main` `4bef3522d5224a497cbd30dd018de22d1a2c055f` 的 `Quality` run
 `48447290548` 已在 Windows、Ubuntu 和 macOS 三个 job 全部成功，之前的失败证据
 与修复边界见[全量评审记录](testing/records/2026-12-09-full-code-design-review.md)。

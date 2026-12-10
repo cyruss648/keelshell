@@ -35,7 +35,7 @@ KeelShell 的 AI 配置提供模型 API、Codex CLI 和 Claude Code 三种调用
 
 ## 当前支持边界
 
-已核对 Codex CLI `0.160.0` / `0.160.1` 和 Claude Code `2.1.285`，其他版本在重新核对之前会拒绝运行。Windows `.cmd` / `.bat` 启动器不支持，应选择原生可执行文件。普通测试无需安装供应商 CLI；macOS 已用实际安装版、原生窗口及自有回环 SSE 完成问答和取消，详见[验收记录](../testing/records/2026-10-04-local-agent-ui.md)。该记录不证明云端账户、计费或 Windows/Linux 原生窗口。
+已核对 Codex CLI `0.160.0` / `0.160.1` / `0.175.0` 和 Claude Code `2.1.285`，其他版本在重新核对之前会拒绝运行。Windows `.cmd` / `.bat` 启动器不支持，应选择原生可执行文件。普通测试无需安装供应商 CLI；macOS 已用实际安装版、原生窗口及自有回环 SSE 完成问答和取消，详见[验收记录](../testing/records/2026-10-04-local-agent-ui.md)。该记录不证明云端账户、计费或 Windows/Linux 原生窗口。`0.175.0` 的新增证据只覆盖本机 opt-in 原生 CLI 的隔离问答与清理，不复用 Codex 登录态或调用云端账号，见[验收记录](../testing/records/2026-12-10-macos-codex-0175.md)。
 
 当前为单次 Ask：每次创建私有 CLI 配置和受控环境，工作目录默认空隔离，也可明确选择经后台校验的绝对目录。所选目录的身份与有界项目元数据在发送前重新核对，目录或元数据变化会使旧审核失效；不自动把项目内容加入模型上下文。项目 hooks、技能、插件、MCP 和工具仍关闭，不复用订阅/OAuth 登录。目录路径与 CLI 生成的目录元数据可能发送到推理服务，需要检查完整预览；详见[工作目录指南](LOCAL_AGENT_WORKING_DIRECTORY.md)。所选目录已有受控 macOS 适配器证据，完整桌面和 Windows/Linux 原生验收仍开放。显式 API 密钥、模型和服务地址必须自行配置。本地密钥环境引用已通过新非作者审查、主线整合及精确提交的三平台源码 CI，新桌面入口验收仍开放；只向适配器固定认证槽提供显式读取的值，变量名不进入 stdin/argv，任意其他环境项不转交。导入值按命名配置、引用、地址、协议和 CLI 类型/路径绑定，准备请求冻结值；已观察值继续参与所有配置的秘密保护，删除配置才释放。应用从桌面启动时不保证拥有 shell 的环境。详情见[ADR0058](../adr/0058-local-agent-key-environment-references.md)。任意环境转交、Agent 工具编排和订阅登录仍在[计划](DESIGN_AND_AGENT_PLAN.md)中。
 
