@@ -127,7 +127,16 @@ fn isolated_child_environment(
             if receipt.reaped && receipt.stdout_closed && receipt.stderr_closed { break; }
             tokio::select! {
                 _ = tokio::time::sleep_until(execution_deadline) => {
-                    receipt.failure = Some(if receipt.reaped { "pipe EOF deadline" } else { "child execution deadline" });
+                    // A reaped child can outlive our pipe readers by a few
+                    // milliseconds. Its observed status and captured stderr
+                    // are stronger evidence than EOF latency; only a live
+                    // child whose pipes are still open is a pipe deadline.
+                    let pipes_closed = receipt.stdout_closed && receipt.stderr_closed;
+                    receipt.failure = Some(match (receipt.reaped, pipes_closed) {
+                        (false, _) => "child execution deadline",
+                        (true, false) => "pipe EOF deadline",
+                        (true, true) => "child pipes exhausted",
+                    });
                     break;
                 },
                 count = stdout.read(&mut out), if !receipt.stdout_closed => {

@@ -102,8 +102,36 @@ linker `__eh_frame` 提示是现有调试构建链接器警告，不影响测试
 Escape 与命令面板路径、自有 JSON 是否保持 schema v1 和秘密字段排除、测试
 夹具是否含密码或凭据引用、新增测试是否覆盖真实服务器认证，以及文档是否把
 外部客户端私有格式误写成产品能力。复核发现的问题已在提交前修正；详细结论
-与提交后 CI 回执在下方继续记录。复核结论为 P0–P3 均为 0；提交后 CI 状态
-仍需在推送后填入。
+与提交后 CI 回执在下方继续记录。复核结论为 P0–P3 均为 0。
+
+## 提交后 CI 与夹具时序修复
+
+提交 `c0eb564525522900eee6a3c19138d444a7517b89` 触发的三个 workflow 中，两条
+Windows 专项 run `48460830807` 和 `48460830770` 全部成功。`Quality` run
+`48460830801` 的 macOS job 在 `Rust quality gate` 失败。原始日志保存为
+`/tmp/keelshell-ci-macos-quality.log`：失败项为
+`crates/keelshell-ai/tests/request_options_http.rs` 的
+`isolated_proxy_failure_diagnostics_preserve_child_status_and_reap`，期望
+`Some("child nonzero exit")`，实际得到 `Some("pipe EOF deadline")`。子进程已
+被回收且 stderr 已包含目标诊断文本，只有 pipe EOF 比 `try_wait` 晚约 60 毫秒；
+这是测试夹具把 EOF 延迟覆盖为更强失败证据的时序假设问题，产品隔离和清理逻辑
+不变。
+
+夹具现在只在子进程仍存活时报告 `child execution deadline`，在子进程已回收但
+pipe 未 EOF 时报告 `pipe EOF deadline`；子进程和两条 pipe 都已结束时不再把
+有效失败改写成超时分类。原始失败日志保留，修复后的
+`cargo test -p keelshell-ai --test request_options_http --locked -- --test-threads=4`
+为 `18 passed / 0 failed`，`cargo fmt --all --check` 和
+`cargo clippy -p keelshell-ai --all-targets --locked -- -D warnings` 均通过。
+
+修复后的完整门禁 `/tmp/keelshell-2026-12-10-gate-r5.log` 以 `EXIT=0` 收口：
+Python 工具 `546 tests / 3 skipped`，格式化、workspace 全部目标严格 Clippy
+和依赖版本政策通过，Rust workspace 汇总 `3508 passed / 0 failed / 68 ignored`，
+其中 `keelshell-app` 为 `1430 passed / 0 failed / 2 ignored`；readiness error、
+observer IO-error 和 small-stack controller 三个独立阶段全部通过。中间一轮
+`/tmp/keelshell-2026-12-10-gate-r4.log` 在 small-stack controller 出现一次
+`EmptyReply`，单独重跑两次均通过，第五轮完整门禁也通过；该失败原件保留，
+未据此放宽生产协议或清理断言。
 
 本机真实 loopback SSH 认证不等于用户 FinalShell 配置中生产服务器的连接测试。
 物理桌面窗口、Windows/Linux 原生矩阵、辅助技术和发行验收继续开放。

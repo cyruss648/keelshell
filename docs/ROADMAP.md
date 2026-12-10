@@ -12,7 +12,7 @@ SHA-256 为 `43c37301daf54260c50baead08b71ff49140bd4c96a0d45b3f82aa7b453d82d8`�
 
 - 空工作区入口调整为连接库优先，快速连接从首页内联表单移到连接库工具栏和命令面板。入口层级变化保留一次性连接语义、Escape 关闭、双语标签和无字面颜色约束。
 - 连接 JSON 往返加入由本机连接配置离线转换的 KeelShell schema v1 测试夹具；领域往返、生产按钮剪贴板导入导出、重复跳过、无秘密字段和真实本机 loopback SSH 认证专项通过。没有新增外部客户端格式读取或密码解密功能。
-- 本批精确计数、CI 基线和边界见[2026-12-10 记录](testing/records/2026-12-10-landing-and-connection-json.md)。完整门禁、独立复核、提交和推送后的 CI 结果待同记录收口。
+- 本批精确计数、CI 基线和边界见[2026-12-10 记录](testing/records/2026-12-10-landing-and-connection-json.md)。提交后两条 Windows 专项成功；`Quality` 的 macOS AI 隔离子进程夹具出现 pipe EOF 时序竞争，修正后完整门禁 `3508 passed / 0 failed / 68 ignored`，Python `546 tests / 3 skipped`，退出码 0。
 
 ## 2026-12-03 当前批次
 

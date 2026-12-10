@@ -4,26 +4,26 @@
     "name": "KeelShell",
     "repository": "https://github.com/cyruss648/keelshell",
     "branch": "main",
-    "revision": "c6f2eb80c6c4e178feef6bde66c4186d8a7fb8c8",
-    "revision_short": "c6f2eb8",
-    "updated_at": "2026-12-10T00:10:00+08:00",
+    "revision": "c0eb564525522900eee6a3c19138d444a7517b89",
+    "revision_short": "c0eb5645",
+    "updated_at": "2026-12-10T11:35:00+08:00",
     "timezone": "Asia/Shanghai"
   },
   "session": {
     "state": "in_progress",
-    "headline": "原生 SSH 编辑器三方合并、迟到保存和换行策略闭环已记录，产品验收继续进行",
-    "detail": "当前 main 的隔离 macOS arm64 包在本机真实 OpenSSH/SFTP 夹具上完成三方合并采用、审核确认后迟到草稿保留、下一次保存基线重建，以及 seed 加 LF、空内容、无末尾 LF 普通文本的连续保存。所有目标与备份均独立读回相等。物理 900×580、Windows/Linux 桌面、辅助技术、签名安装和发行验收仍开放。",
+    "headline": "空工作区改为连接库优先，自有连接 JSON 往返与 CI 夹具时序修复已完成",
+    "detail": "连接库成为空工作区入口，快速连接保留为工具栏和命令面板动作。自有连接 JSON 通过生产按钮导入导出并由真实本机 loopback SSH 完成认证；本机既有连接配置仅在测试素材准备阶段离线转换。提交后 macOS CI 的 AI 隔离子进程夹具出现 pipe EOF 与 try_wait 时序竞争，已修正分类并在当前源码重新通过完整门禁。",
     "started_at": "2026-11-07T14:05:09+08:00",
     "owner": "Codex local session",
     "next": "新主机或新 AI 会话读取交接文档后，从第一个未完成的产品验收阶段继续推进。"
   },
   "summary": {
-    "headline": "main 已完成当前批次整合，产品目标仍在进行中",
+    "headline": "main 已完成连接库入口与自有 JSON 往返，产品目标仍在进行中",
     "facts": [
-      "当前功能源码基线为 c6f2eb80c6c4e178feef6bde66c4186d8a7fb8c8；2026-12-09 原生编辑器验收绑定该提交之前的 2383ff8，两者 crates tree 与依赖清单相同，当前轮在 c6f2eb8 基础上继续修复和验证。",
+      "当前功能源码基线为 c0eb564525522900eee6a3c19138d444a7517b89；空工作区改为连接库优先，自有连接 JSON 使用离线转换的本机连接配置作为测试素材，生产端到端测试通过真实本机 loopback SSH 完成认证。",
       "本机实际使用 Rust/Cargo 1.100.1，workspace 集中声明最低 Rust 版本 1.100，仓库不固定精确 Rust 工具链，直接 registry 依赖继续集中在 workspace.dependencies 并使用 x.y 声明。",
       "当前续接专项为命令审核目标 1 项、片段编辑器 11 项、AI 片段保存 10 项、审核绑定 3 项、session tabs 9 项、tooltip i18n 5 项、生命周期回归 4 项、审核绑定回收 1 项、SSH bridge 15 项、ZModem 关闭控制 1 项和 worker 启动错误显示 1 项通过，相关源码已整合到 main。",
-      "当前源码的完整 scripts/check.py 最终门禁为 3506 passed / 0 failed / 68 ignored，其中 keelshell-app 为 1429 passed / 0 failed / 2 ignored，Python 工具测试为 546 tests / 3 skipped，doctest 为 15 passed / 0 failed。格式、严格 Clippy、依赖策略和三个 controller 阶段均通过；本轮全量评审修复与开放边界见 docs/testing/records/2026-12-09-full-code-design-review.md。三平台真实桌面、真实 SSH/Podman 长流程和发行验收仍开放。",
+      "当前源码的完整 scripts/check.py 最终门禁为 3508 passed / 0 failed / 68 ignored，其中 keelshell-app 为 1430 passed / 0 failed / 2 ignored，Python 工具测试为 546 tests / 3 skipped。格式、严格 Clippy、依赖策略和三个 controller 阶段均通过；CI 时序修复与边界见 docs/testing/records/2026-12-10-landing-and-connection-json.md。",
       "2026-12-09 的原生闭环绑定 main 2383ff889c49f41775a148790ae9ec2285bcbb92：app 摘要为 bf6778fabfc42bd61454f6a39197990a0cfe58cddcabd7bdcc215fffccef5dc0，mcp 摘要为 ddadff6ff0be14e3e8d78dc7f3aacbe090365c12ca7f2af93fd5d2d803958b7c。三方合并、迟到草稿重建基线和连续无末尾 LF 保存均由独立 SSH 读回确认，详见 docs/testing/records/2026-12-09-native-ssh-editor-merge-save.md。"
     ]
   },
@@ -124,7 +124,7 @@
     "gate": {
       "name": "current-worktree-full-gate",
       "status": "passed",
-      "details": "当前源码的完整 scripts/check.py 已返回 0。workspace 为 3506 passed / 0 failed / 68 ignored，其中 keelshell-app 为 1429 passed / 0 failed / 2 ignored，doctest 为 15 passed / 0 failed，Python 工具测试为 546 tests / 3 skipped，格式、严格 Clippy、依赖策略和三个 controller 阶段均通过。Windows CDB 脚本专项为 85 tests / 83 passed / 2 skipped，真实 Windows/CDB 运行仍开放。"
+      "details": "当前源码的完整 scripts/check.py 已返回 0。workspace 为 3508 passed / 0 failed / 68 ignored，其中 keelshell-app 为 1430 passed / 0 failed / 2 ignored，Python 工具测试为 546 tests / 3 skipped，格式、严格 Clippy、依赖策略和三个 controller 阶段均通过。Windows CDB 脚本专项历史结果为 85 tests / 83 passed / 2 skipped，真实 Windows/CDB 运行仍开放。"
     },
     "native": {
       "status": "limited",
@@ -157,6 +157,12 @@
     "secret_policy": "不写入凭据、主密码、私钥、nonce 或带访问权的 URL。"
   },
   "recent_commits": [
+    {
+      "sha": "c0eb564525522900eee6a3c19138d444a7517b89",
+      "short_sha": "c0eb5645",
+      "date": "2026-12-10T10:59:04+08:00",
+      "title": "Refine workspace entry and validate connection JSON round trip"
+    },
     {
       "sha": "c6f2eb80c6c4e178feef6bde66c4186d8a7fb8c8",
       "short_sha": "c6f2eb8",
