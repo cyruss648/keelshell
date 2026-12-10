@@ -293,3 +293,69 @@ fn command_palette_scrolls_keyboard_selection_into_view_when_results_overflow(
     })
     .checked("keep the keyboard-selected command visible in an overflowing result list");
 }
+
+#[gpui_kit::test]
+fn command_palette_opens_a_new_independent_workspace_window(cx: &mut TestAppContext) {
+    let fixture = mount_sized(cx, Vec::new(), 900., 580.);
+    open_palette(&fixture, cx);
+    search_palette(&fixture, "新建窗口", cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        let row = window.find("command-palette-item-new-workspace-window");
+        assert!(row.visible());
+        assert_eq!(row.label(), Some("新建工作区窗口"));
+        window.press("enter", cx);
+        window.render_frame(cx);
+    })
+    .checked("dispatch new workspace window from the palette");
+
+    let registration = fixture.workspace.read_with(cx, |view, cx| {
+        assert!(!view.show_command_palette);
+        let shared = view.app_windows.read(cx);
+        assert_eq!(shared.windows.len(), 2);
+        shared
+            .windows
+            .last()
+            .cloned()
+            .unwrap_or_else(|| panic!("new workspace registration missing"))
+    });
+    let second = registration
+        .workspace
+        .upgrade()
+        .unwrap_or_else(|| panic!("new workspace missing"));
+    cx.update(|cx| {
+        let first = fixture.workspace.read(cx);
+        let opened = second.read(cx);
+        assert_ne!(first.window_id, opened.window_id);
+        assert_ne!(first.layout_window_id, opened.layout_window_id);
+        assert_eq!(
+            first.app_windows.entity_id(),
+            opened.app_windows.entity_id()
+        );
+        assert!(opened.tabs.is_empty() && opened.command.read(cx).value().is_empty());
+    });
+}
+
+#[gpui_kit::test]
+fn command_palette_hides_new_workspace_window_when_configuration_is_stale(cx: &mut TestAppContext) {
+    let fixture = mount(cx, Vec::new());
+    open_palette(&fixture, cx);
+    search_palette(&fixture, "workspace window", cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        assert!(
+            window
+                .try_find("command-palette-item-new-workspace-window")
+                .is_some()
+        );
+        fixture.workspace.update(cx, |view, cx| {
+            view.configuration_invalidated = true;
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(
+            window
+                .try_find("command-palette-item-new-workspace-window")
+                .is_none()
+        );
+    })
+    .checked("hide new window action while configuration must be reloaded");
+}

@@ -14,6 +14,7 @@ SHA-256 为 `43c37301daf54260c50baead08b71ff49140bd4c96a0d45b3f82aa7b453d82d8`�
 - 连接 JSON 往返加入由本机连接配置离线转换的 KeelShell schema v1 测试夹具；领域往返、生产按钮剪贴板导入导出、重复跳过、无秘密字段和真实本机 loopback SSH 认证专项通过。没有新增外部客户端格式读取或密码解密功能。
 - 本批精确计数、CI 基线和边界见[2026-12-10 记录](testing/records/2026-12-10-landing-and-connection-json.md)。提交后 `Quality` 的 macOS AI 隔离子进程夹具出现 pipe EOF 时序竞争；`dd51d813` 修正后完整门禁 `3508 passed / 0 failed / 68 ignored`，Python `546 tests / 3 skipped`，退出码 0，且三平台 `Quality` 与两条 Windows 专项全部成功。
 - 连接库工具栏随后按“连接动作”和“连接库数据”分成两个带双语标签的语义组，按钮 ID、启用条件、点击动作和连接持久化状态机保持不变。480×580、中英文的元素路径测试覆盖六个按钮及两组归属；最终提交 `a86833958b7003903e47db1031889cd6939cfe3e` 的完整门禁与三平台 CI 均成功，详见[2026-12-10 记录](testing/records/2026-12-10-landing-and-connection-json.md)。
+- 快速操作中心新增“新建工作区窗口”，复用原有新建窗口动作；共享窗口额度或配置有效性不满足时隐藏，双语检索、Enter 执行、独立空窗口和失效状态过滤均有专项。
 
 ## 2026-12-03 当前批次
 

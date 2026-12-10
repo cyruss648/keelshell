@@ -27,6 +27,8 @@ pub struct CommandPaletteContext {
     pub can_previous_session: bool,
     /// Whether a next session tab exists from the active tab.
     pub can_next_session: bool,
+    /// Whether this workspace may open another independent window.
+    pub can_open_workspace_window: bool,
 }
 
 /// The context required before an item can be shown.
@@ -43,6 +45,8 @@ pub enum CommandPaletteContextRequirement {
     HasPreviousSession,
     /// The action needs a next session tab.
     HasNextSession,
+    /// The action needs the shared window authority to admit another window.
+    CanOpenWorkspaceWindow,
 }
 
 impl CommandPaletteContextRequirement {
@@ -54,6 +58,7 @@ impl CommandPaletteContextRequirement {
             Self::HasSession => context.has_session,
             Self::HasPreviousSession => context.can_previous_session,
             Self::HasNextSession => context.can_next_session,
+            Self::CanOpenWorkspaceWindow => context.can_open_workspace_window,
         }
     }
 }
@@ -94,6 +99,8 @@ pub enum CommandPaletteAction {
     OpenAiSettings,
     /// Open the existing about and updates panel.
     OpenUpdates,
+    /// Open another independent workspace window.
+    NewWorkspaceWindow,
 }
 
 impl CommandPaletteAction {
@@ -118,6 +125,7 @@ impl CommandPaletteAction {
             Self::OpenCredentialSettings => "vault-settings",
             Self::OpenAiSettings => "ai-settings",
             Self::OpenUpdates => "about-updates",
+            Self::NewWorkspaceWindow => "new-workspace-window",
         }
     }
 }
@@ -271,6 +279,8 @@ const AI_SETTINGS_KEYWORDS_ZH: &[&str] = &["设置", "ai 设置", "模型", "提
 const AI_SETTINGS_KEYWORDS_EN: &[&str] = &["settings", "ai settings", "model", "provider"];
 const UPDATE_KEYWORDS_ZH: &[&str] = &["更新", "关于", "版本", "检查更新"];
 const UPDATE_KEYWORDS_EN: &[&str] = &["update", "updates", "about", "check for updates"];
+const NEW_WINDOW_KEYWORDS_ZH: &[&str] = &["新建窗口", "工作区", "多窗口"];
+const NEW_WINDOW_KEYWORDS_EN: &[&str] = &["workspace", "window", "new window"];
 
 const CMD_T: ShortcutHint = ShortcutHint::new("⌘T", "Ctrl+Shift+T");
 const CMD_J: ShortcutHint = ShortcutHint::new("⌘J", "Ctrl+Shift+J");
@@ -482,6 +492,18 @@ pub const COMMAND_PALETTE_ITEMS: &[CommandPaletteItem] = &[
         None,
         CommandPaletteContextRequirement::Any,
     ),
+    item(
+        CommandPaletteAction::NewWorkspaceWindow,
+        BilingualText::new("新建工作区窗口", "New workspace window"),
+        BilingualText::new(
+            "打开一个新的独立工作区窗口",
+            "Open an independent workspace window",
+        ),
+        NEW_WINDOW_KEYWORDS_ZH,
+        NEW_WINDOW_KEYWORDS_EN,
+        None,
+        CommandPaletteContextRequirement::CanOpenWorkspaceWindow,
+    ),
 ];
 
 /// Return the immutable default registration list.
@@ -644,6 +666,13 @@ mod tests {
         results.iter().map(|result| result.item.action).collect()
     }
 
+    fn checked<T>(value: Option<T>) -> T {
+        match value {
+            Some(value) => value,
+            None => panic!("expected palette registration was absent"),
+        }
+    }
+
     #[test]
     fn chinese_and_english_queries_find_the_same_action() {
         let context = CommandPaletteContext {
@@ -651,6 +680,7 @@ mod tests {
             assistant_open: false,
             can_previous_session: true,
             can_next_session: true,
+            can_open_workspace_window: false,
         };
         assert_eq!(
             actions(&search("主机监控", context)),
@@ -660,6 +690,36 @@ mod tests {
             actions(&search("host monitor", context)),
             vec![CommandPaletteAction::OpenHostMonitor]
         );
+    }
+
+    #[test]
+    fn new_workspace_window_is_available_only_when_the_shared_window_admits_it() {
+        let context = CommandPaletteContext {
+            can_open_workspace_window: true,
+            ..CommandPaletteContext::default()
+        };
+        assert!(
+            actions(&search("新建窗口", context))
+                .contains(&CommandPaletteAction::NewWorkspaceWindow)
+        );
+        assert!(
+            actions(&search("workspace window", context))
+                .contains(&CommandPaletteAction::NewWorkspaceWindow)
+        );
+        assert!(
+            !default_items()
+                .iter()
+                .find(|item| item.action == CommandPaletteAction::NewWorkspaceWindow)
+                .is_some_and(|item| { item.requirement.matches(CommandPaletteContext::default()) })
+        );
+        let item = checked(
+            default_items()
+                .iter()
+                .find(|item| item.action == CommandPaletteAction::NewWorkspaceWindow),
+        );
+        assert_eq!(item.action.route_key(), "new-workspace-window");
+        assert_eq!(item.title.zh, "新建工作区窗口");
+        assert_eq!(item.title.en, "New workspace window");
     }
 
     #[test]
@@ -772,6 +832,7 @@ mod tests {
                 assistant_open: false,
                 can_previous_session: false,
                 can_next_session: false,
+                can_open_workspace_window: false,
             },
         );
         assert!(!actions(&no_session).contains(&CommandPaletteAction::OpenFilePanel));
@@ -786,6 +847,7 @@ mod tests {
                 assistant_open: false,
                 can_previous_session: true,
                 can_next_session: true,
+                can_open_workspace_window: false,
             },
         );
         assert!(actions(&with_session).contains(&CommandPaletteAction::OpenFilePanel));
@@ -844,6 +906,7 @@ mod tests {
                     assistant_open: false,
                     can_previous_session: true,
                     can_next_session: true,
+                    can_open_workspace_window: false,
                 },
                 DEFAULT_RESULT_LIMIT
             )),
@@ -864,6 +927,7 @@ mod tests {
                     assistant_open: false,
                     can_previous_session: true,
                     can_next_session: true,
+                    can_open_workspace_window: false,
                 }
             )
             .len(),
@@ -878,6 +942,7 @@ mod tests {
                     assistant_open: false,
                     can_previous_session: true,
                     can_next_session: true,
+                    can_open_workspace_window: false,
                 },
                 3
             )
@@ -893,6 +958,7 @@ mod tests {
                     assistant_open: false,
                     can_previous_session: false,
                     can_next_session: false,
+                    can_open_workspace_window: false,
                 },
                 0
             )
@@ -907,6 +973,7 @@ mod tests {
             assistant_open: true,
             can_previous_session: false,
             can_next_session: false,
+            can_open_workspace_window: false,
         };
         let results = search("", context);
         assert_eq!(
@@ -942,6 +1009,7 @@ mod tests {
                 assistant_open: false,
                 can_previous_session: false,
                 can_next_session: true,
+                can_open_workspace_window: false,
             },
         );
         assert!(!actions(&first).contains(&CommandPaletteAction::PreviousSession));
@@ -954,6 +1022,7 @@ mod tests {
                 assistant_open: false,
                 can_previous_session: true,
                 can_next_session: false,
+                can_open_workspace_window: false,
             },
         );
         assert!(actions(&last).contains(&CommandPaletteAction::PreviousSession));
@@ -966,6 +1035,7 @@ mod tests {
                 assistant_open: false,
                 can_previous_session: false,
                 can_next_session: false,
+                can_open_workspace_window: false,
             },
         );
         assert!(!actions(&only).contains(&CommandPaletteAction::PreviousSession));
@@ -989,6 +1059,7 @@ mod tests {
             assistant_open: false,
             can_previous_session: true,
             can_next_session: true,
+            can_open_workspace_window: false,
         };
         assert_eq!(
             actions(&search("⌘J", context)),

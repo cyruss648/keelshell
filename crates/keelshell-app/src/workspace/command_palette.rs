@@ -66,12 +66,14 @@ impl Workspace {
         self.focus_current_surface(window, cx);
     }
 
-    fn command_palette_context(&self) -> CommandPaletteContext {
+    fn command_palette_context(&self, cx: &App) -> CommandPaletteContext {
         CommandPaletteContext {
             has_session: !self.tabs.is_empty() || self.state.workspace_layout.is_some(),
             assistant_open: self.show_assistant,
             can_previous_session: self.tabs.len() > 1 && self.active > 0,
             can_next_session: self.tabs.len() > 1 && self.active + 1 < self.tabs.len(),
+            can_open_workspace_window: self.app_windows.read(cx).can_open()
+                && self.configuration_current(cx),
         }
     }
 
@@ -84,7 +86,7 @@ impl Workspace {
 
     fn command_palette_matches(&self, cx: &App) -> Vec<palette_model::CommandPaletteMatch> {
         let query = self.command_palette_query.read(cx).value();
-        palette_model::search(&query, self.command_palette_context())
+        palette_model::search(&query, self.command_palette_context(cx))
     }
 
     pub(super) fn command_palette_key_down(
@@ -184,6 +186,9 @@ impl Workspace {
             CommandPaletteAction::OpenCredentialSettings => self.open_vault_settings(window, cx),
             CommandPaletteAction::OpenAiSettings => self.open_ai_settings(window, cx),
             CommandPaletteAction::OpenUpdates => self.open_updates(window, cx),
+            CommandPaletteAction::NewWorkspaceWindow => {
+                self.new_workspace_window(&NewWorkspaceWindow, window, cx)
+            }
         }
         cx.notify();
     }
@@ -215,12 +220,13 @@ impl Workspace {
             CommandPaletteAction::OpenCredentialSettings => IconName::Lock,
             CommandPaletteAction::OpenAiSettings => IconName::Sparkles,
             CommandPaletteAction::OpenUpdates => IconName::Info,
+            CommandPaletteAction::NewWorkspaceWindow => IconName::Plus,
         }
     }
 
     pub(super) fn command_palette_modal(&self, cx: &mut Context<Self>) -> AnyElement {
         let visual = crate::design::palette(cx);
-        let context = self.command_palette_context();
+        let context = self.command_palette_context(cx);
         let language = self.command_palette_language(cx);
         let matches = self.command_palette_matches(cx);
         let selected = self
