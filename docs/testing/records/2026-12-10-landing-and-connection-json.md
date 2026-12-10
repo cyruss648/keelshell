@@ -138,10 +138,11 @@ observer IO-error 和 small-stack controller 三个独立阶段全部通过。�
 `Windows monitor integration` `48466410204` 和 `Windows OpenSSH monitor
 integration` `48466410248`。这组回执绑定包含夹具修复的精确提交。
 随后只修改证据文档的提交 `79e33246c911812ccd07fb186509b333397abfe4` 和
-`f2e6df3b46967efb2a9e47178b4115b232cde956` 已推送；GitHub 没有为这两个纯文档
+`f2e6df3b46967efb2a9e47178b4115b232cde956` 和
+`1ca9c9b2548c4bd6518ce97866c63574ac3052ce` 已推送；GitHub 没有为这些纯文档
 提交列出新的 workflow run。当前 HEAD 的 `--policy-only` 依赖政策、
 `git diff --check` 和 JSON 格式检查均通过，本地、tracking 和 `origin/main`
-回读为 `f2e6df3`。
+回读为 `1ca9c9b`。
 
 本机真实 loopback SSH 认证不等于用户 FinalShell 配置中生产服务器的连接测试。
 物理桌面窗口、Windows/Linux 原生矩阵、辅助技术和发行验收继续开放。
