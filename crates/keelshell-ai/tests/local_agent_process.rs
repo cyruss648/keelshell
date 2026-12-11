@@ -1412,6 +1412,14 @@ async fn progress_admission_cases() {
         assert_eq!(facts[0], LocalAskStage::WorkspaceReady);
         assert_eq!(facts[1], LocalAskStage::CheckingCli);
         assert!(facts.contains(&LocalAskStage::CliAdmitted));
+        // Lifecycle facts are nonblocking observations. The finalizing fact may
+        // still be in flight when the successful result is observed; drain its
+        // bounded channel again while the fixture owns the background worker.
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !facts.contains(&LocalAskStage::Finalizing) && Instant::now() < deadline {
+            tokio::task::yield_now().await;
+            drain_facts(&receiver, &mut facts);
+        }
         assert_eq!(facts.last(), Some(&LocalAskStage::Finalizing));
         fixture.assert_clean();
     }

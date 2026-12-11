@@ -61,6 +61,8 @@ collect/publish 被跳过。现已把远程补全等待改为同文件既有的 
 低于 workspace MSRV；`setup-build` 现在仅在此情况下刷新 stable，不固定精确工具链。
 第三次 Release run 的归档校验 Python 用例在慢速 runner 上超过 1 秒命令期限，
 现已仅放宽该测试到 9 秒，清理和输出断言不变；单独套件与完整门禁均通过。
+第四次 Release run 的进度事件断言存在非阻塞观察竞态，测试改为有界等待
+`Finalizing`，产品通道语义与请求结果断言不变；完整门禁通过。
 
 ## 2026-12-10 接续入口
 

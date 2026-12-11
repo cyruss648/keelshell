@@ -28,4 +28,10 @@ runner 工具链低于该值时刷新 stable；项目不增加精确工具链 pi
 单独 Python 套件 `30 tests / OK`，第三次完整门禁 `/tmp/keelshell-release-fix-gate-r2.log`
 为 `EXIT=0`。
 
+第四次 Release run `48717159746` 的 macOS arm64 在 `progress_admission_cases`
+断言最后一条进度为 `Finalizing` 时读到 `ProtocolCompleted`。进度通道按设计是
+非阻塞、无强顺序保证的观察事实；测试现在在 3 秒有界窗口内继续读取同一通道，
+直至观察到 `Finalizing`，请求结果与清理断言不变。完整门禁
+`/tmp/keelshell-release-fix-gate-r3.log` 为 `EXIT=0`。
+
 发布标签指向包含此修复的提交；发布完成后的资产、SHA-256、安装和启动证据在本文件续记。
