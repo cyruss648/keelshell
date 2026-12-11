@@ -254,7 +254,7 @@ async fn pending_cancel_input_and_tab_switch_discard_network_results(cx: &mut Te
     for action in ["escape", "typing", "tab"] {
         h.draft("cat rep", 7, cx);
         h.query(cx);
-        cx.wait_for(h.fixture.window, Duration::from_secs(3), |_, _| {
+        cx.wait_for(h.fixture.window, Duration::from_secs(6), |_, _| {
             h.server.filesystem.active_directory_handles() > 0
         })
         .await;

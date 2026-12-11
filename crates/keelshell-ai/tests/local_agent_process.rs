@@ -1748,6 +1748,11 @@ async fn progress_cases(fixture: &Fixture) {
 // Exercise the same user-facing factory used by the GPUI metadata adapter;
 // these are owned native fixture processes, not supplier or model acceptance.
 async fn configured_budget_cases(fixture: &Fixture) {
+    // CI runners pause owned fixture processes between frame writes. The
+    // budget assertions stay exact; only the request deadline is widened so a
+    // scheduling gap cannot be classified as an empty protocol reply.
+    const BUDGET_DEADLINE: Duration = Duration::from_secs(12);
+
     async fn ask(
         fixture: &Fixture,
         question: &str,
@@ -1755,7 +1760,7 @@ async fn configured_budget_cases(fixture: &Fixture) {
     ) -> Result<String, LocalAgentError> {
         mark(Some(fixture.kind), Stage::ConfiguredAsk, Phase::Begin, None);
         let review = fixture
-            .config(Duration::from_secs(5))
+            .config(BUDGET_DEADLINE)
             .with_limits(limits)
             .prepare(ContextDraft::new(question), &[], 8192)
             .unwrap();
@@ -1771,7 +1776,7 @@ async fn configured_budget_cases(fixture: &Fixture) {
         );
         result
     }
-    let limits = LocalAgentLimits::for_ask(Duration::from_secs(5), 1024, 8 * 1024).unwrap();
+    let limits = LocalAgentLimits::for_ask(BUDGET_DEADLINE, 1024, 8 * 1024).unwrap();
     assert_eq!(
         ask(fixture, "answer-exact-budget", limits)
             .await
@@ -1785,14 +1790,13 @@ async fn configured_budget_cases(fixture: &Fixture) {
         Some(LocalAgentError::OutputTooLarge)
     );
     fixture.assert_clean();
-    let combined = LocalAgentLimits::for_ask(Duration::from_secs(5), 1024, 1024).unwrap();
+    let combined = LocalAgentLimits::for_ask(BUDGET_DEADLINE, 1024, 1024).unwrap();
     assert_eq!(
         ask(fixture, "combined-budget", combined).await.err(),
         Some(LocalAgentError::OutputTooLarge)
     );
     fixture.assert_clean();
-    let output_large =
-        LocalAgentLimits::for_ask(Duration::from_secs(5), 1024, 1024 * 1024).unwrap();
+    let output_large = LocalAgentLimits::for_ask(BUDGET_DEADLINE, 1024, 1024 * 1024).unwrap();
     assert_eq!(
         ask(fixture, "fixed-line-flood", output_large).await.err(),
         Some(LocalAgentError::OutputTooLarge)

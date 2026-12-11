@@ -53,6 +53,11 @@ macOS 开发包已完成 AI 配置界面的 AX 输入、绝对 HTTP 地址保存
 也全部成功。精确证据见
 [magpie 网关验收记录](testing/records/2026-12-11-magpie-gateway-acceptance.md)。
 
+首个 `v0.1.0` Release run `48685905367` 在 x86_64 macOS Quality gate 两次因测试时序失败，
+collect/publish 被跳过。现已把远程补全等待改为同文件既有的 6 秒窗口，并把本地 CLI
+预算测试的请求期限改为 12 秒，输出预算与协议断言不变；本机完整门禁为 `EXIT=0`。
+证据见[Release CI 稳定性修复记录](testing/records/2026-12-11-release-ci-stability.md)。
+
 ## 2026-12-10 接续入口
 
 本机 macOS 开发包的基础界面、连接库入口、900×580 AX 尺寸、中英文、主题和双窗口
