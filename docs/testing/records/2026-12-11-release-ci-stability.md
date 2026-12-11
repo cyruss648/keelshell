@@ -42,4 +42,48 @@ runner 工具链低于该值时刷新 stable；项目不增加精确工具链 pi
 生产的 0.75 秒版本预算；该用例只验证解析与参数，现仅对它的版本阶段给出 5 秒窗口，
 生产预算和其他超时用例不变。
 
-发布标签指向包含此修复的提交；发布完成后的资产、SHA-256、安装和启动证据在本文件续记。
+发布标签指向包含此修复的提交。最终 Release workflow
+[48728843126](https://github.com/cyruss648/keelshell/actions/runs/48728843126)
+为 `completed/success`：六个平台构建和 collect 成功。publish 首次因 orphan draft 失败，
+只重跑失败的 publish job 后成功；最终 Release
+[v0.1.0](https://github.com/cyruss648/keelshell/releases/tag/v0.1.0) 为
+`draft=false`、`prerelease=false`，发布时间 `2026-12-11T08:19:49Z`。
+
+远端 annotated tag `v0.1.0` 为 `015bc9efbb1cdd58f0db99a00d9ae0005beb3cd2`，
+指向提交 `5b4b88a1baf682bcb18de8ce6ca7852a50f75693`；本地 `HEAD`、
+`origin/main` 和标签解引用后的提交一致。Release 包含六个平台包、六个单文件
+`.sha256` 和 `SHA256SUMS`，共 13 个资产。
+
+本机从 GitHub Release 下载
+`KeelShell-0.1.0-aarch64-apple-darwin.zip`，下载目录为
+`/tmp/keelshell-release-install-v0.1.0.nMVexT`。GitHub API 给出的资产摘要为
+`sha256:168e9ed3df08d4e1de60009817043401c940ade6c793e1ced62091ddd25b5052`；
+本地 `shasum -a 256` 得到同一值，`shasum -a 256 -c SHA256SUMS` 对该资产为 `OK`。
+由于只下载了本机平台资产，校验其余五个资产时出现 `FAILED open or read`
+属于预期，不代表资产摘要不符。
+
+包内 `package-manifest.json` 记录 `version=0.1.0`、
+`target=aarch64-apple-darwin`、`build.commit=5b4b88a1...`、
+`workflow_run=48728843126`、`rustc=1.100.1`、
+`signed_by_packaging_script=false`。安装前 `/Applications/KeelShell.app` 不存在，
+也没有运行中的实例。安装后读回：
+
+- `CFBundleShortVersionString=0.1.0`，`CFBundleIdentifier=app.keelshell.desktop`。
+- `keelshell-app` 与 `keelshell-mcp` 均为 Mach-O 64-bit arm64。
+- `keelshell-app` SHA-256 为
+  `ca1f823ea1714c5d768c07a9b9562b886495f26353a36e06199cc1e825670c55`，
+  `keelshell-mcp` 为
+  `da35e054a49ed6c5b415565277ad6d2e078e5192e34934109282b014ba057f7e`，
+  两者与包内清单一致。
+- 应用扩展属性只有 `com.apple.provenance`，没有 quarantine 标记。
+
+`open -n /Applications/KeelShell.app` 后进程 PID 为 `13208`，可执行文件为
+`/Applications/KeelShell.app/Contents/MacOS/keelshell-app`。辅助功能检查位于
+`/tmp/keelshell-release-ax.json`：`axTrusted=true`、`nodes=68`、`cgWindows=1`，
+前台 PID 为 `13208`，窗口标题为 `KeelShell`，bounds 为 `1440×933`，
+AX 节点包含 26 个 button、18 个 group、8 个 checkbox 和 6 个 static text。
+这证明本机 arm64 Release 包已安装并可进入原生界面；本次 AX 观察不代替完整
+业务功能验收。`codesign -dv --verbose=2` 显示 `Signature=adhoc`、
+`flags=adhoc,linker-signed`、`TeamIdentifier=not set`，打包脚本未做
+Developer ID 签名，也没有公证。`spctl` 的 `accepted/override=security disabled`
+只反映本机 Gatekeeper 策略，不能作为签名或公证证据。

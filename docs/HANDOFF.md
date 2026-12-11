@@ -67,6 +67,23 @@ collect/publish 被跳过。现已把远程补全等待改为同文件既有的 
 仅在测试中放宽到 5 秒。`/tmp/keelshell-release-fix-gate-r5.log` 为 `EXIT=0`，
 Rust `3515 passed / 0 failed / 73 ignored`。
 
+最终 [Release run 48728843126](https://github.com/cyruss648/keelshell/actions/runs/48728843126)
+为 `completed/success`，六个平台构建和 collect 成功；publish 首次因 orphan draft
+失败，重跑失败 job 后成功。正式
+[v0.1.0 Release](https://github.com/cyruss648/keelshell/releases/tag/v0.1.0)
+为 `draft=false`、`prerelease=false`，发布时间 `2026-12-11T08:19:49Z`。
+远端 annotated tag `015bc9efbb1cdd58f0db99a00d9ae0005beb3cd2` 指向
+`5b4b88a1baf682bcb18de8ce6ca7852a50f75693`，本地 `HEAD` 与 `origin/main` 一致。
+
+本机已从 Release 下载并安装
+`KeelShell-0.1.0-aarch64-apple-darwin.zip`（资产 SHA-256
+`168e9ed3df08d4e1de60009817043401c940ade6c793e1ced62091ddd25b5052`）：
+`/Applications/KeelShell.app` 版本 `0.1.0`，两个可执行文件均为 arm64，
+SHA-256 与包内清单一致。`open -n` 启动后 AX 检查为 `axTrusted=true`、
+68 个节点、前台 `KeelShell` 窗口 `1440×933`。安装包是 ad-hoc/linker-signed，
+没有 Developer ID 签名或公证。完整资产摘要、安装读回与边界见
+[Release CI 稳定性修复记录](testing/records/2026-12-11-release-ci-stability.md)。
+
 ## 2026-12-10 接续入口
 
 本机 macOS 开发包的基础界面、连接库入口、900×580 AX 尺寸、中英文、主题和双窗口
