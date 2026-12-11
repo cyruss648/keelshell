@@ -17,6 +17,9 @@
 - 主题选择面板使用同一套 registry 元数据绘制卡片、推荐外观、当前状态和可访问名称；
   新增主题时只需添加一条 `ThemeDefinition`，提供两套 `Palette`、组件形状、字体、
   工作区 chrome 几何和终端默认色，并加入 registry，业务视图与回归矩阵会自动消费它。
+- `selected` 专门表达选中项，与 `surface_hover` / `surface_active` 分开；六个主题变体的
+  选中背景必须与相邻表面明显区分，选中标签使用正文 token。2026-12-11 的对比度修复见
+  [ADR 0170](../adr/0170-visible-selection-surfaces.md)。
 
 主题不规定连接导航宽度、终端高度、AI 面板显隐或工具密度。HTML 中的布局实验分阶段迁入原生实现并独立验收，不能随主题切换重建工作区。主题入口、状态持久化、组件 token 和终端默认色已统一；连接/主机导航、独立会话栏和紧凑补全已在[原生工作区](../product/NATIVE_WORKBENCH.md)中实现，文件工具区继续沿用同一套语义 chrome 和组件 token。
 

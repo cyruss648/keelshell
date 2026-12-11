@@ -81,7 +81,7 @@ pub(super) fn install(p: Palette, shape: ComponentTokens, cx: &mut App) {
         c.list_head = rgb(p.toolbar).into();
         c.list_even = rgb(p.surface).into();
         c.list_hover = rgb(p.surface_hover).into();
-        c.list_active = rgb(p.surface_active).into();
+        c.list_active = rgb(p.selected).into();
         c.list_active_border = rgb(p.focus).into();
         c.table = rgb(p.surface).into();
         c.table_head = rgb(p.toolbar).into();
@@ -90,7 +90,7 @@ pub(super) fn install(p: Palette, shape: ComponentTokens, cx: &mut App) {
         c.table_foot_foreground = rgb(p.muted).into();
         c.table_even = rgb(p.surface).into();
         c.table_hover = rgb(p.surface_hover).into();
-        c.table_active = rgb(p.surface_active).into();
+        c.table_active = rgb(p.selected).into();
         c.table_active_border = rgb(p.focus).into();
         c.table_row_border = rgb(p.border).into();
         c.tab = rgb(p.toolbar).into();

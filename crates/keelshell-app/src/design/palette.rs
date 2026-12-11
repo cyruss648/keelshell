@@ -60,7 +60,7 @@ impl Palette {
         // Kit renders the ordinary focus ring at 50% alpha; keep the
         // composited ring visible against the light chrome and sidebar layers.
         focus: 0x002a56,
-        selected: 0xe8f0fc,
+        selected: 0xbfc8d5,
         primary: 0x2166c5,
         primary_hover: 0x1c58ad,
         primary_active: 0x16478d,
@@ -90,7 +90,7 @@ impl Palette {
         accent: 0x91bdff,
         resource: 0x67c7d9,
         focus: 0xa9ccff,
-        selected: 0x223e5b,
+        selected: 0x49617a,
         primary: 0x316fca,
         primary_hover: 0x2862b7,
         primary_active: 0x2255a0,

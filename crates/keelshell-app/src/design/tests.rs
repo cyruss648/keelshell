@@ -42,7 +42,6 @@ fn every_registered_variant_has_readable_text_actions_and_input_boundaries() {
                     p.surface,
                     p.surface_hover,
                     p.surface_active,
-                    p.selected,
                     p.chrome,
                     p.toolbar,
                     p.sidebar,
@@ -55,6 +54,33 @@ fn every_registered_variant_has_readable_text_actions_and_input_boundaries() {
                     );
                 }
             }
+            let neighboring_surfaces = [
+                p.canvas,
+                p.surface,
+                p.surface_hover,
+                p.surface_active,
+                p.chrome,
+                p.toolbar,
+                p.sidebar,
+            ];
+            for background in neighboring_surfaces {
+                assert!(
+                    contrast(p.selected, background) >= 1.5,
+                    "{}/{mode:?} selected surface: {:#x} on {:#x} = {}",
+                    theme.id,
+                    p.selected,
+                    background,
+                    contrast(p.selected, background)
+                );
+            }
+            assert!(
+                contrast(p.text, p.selected) >= 4.5,
+                "{}/{mode:?} selected foreground: {:#x} on {:#x} = {}",
+                theme.id,
+                p.text,
+                p.selected,
+                contrast(p.text, p.selected)
+            );
             for background in [p.primary, p.primary_hover, p.primary_active] {
                 assert!(
                     contrast(p.primary_text, background) >= 4.5,
@@ -200,13 +226,14 @@ fn kit_controls_and_custom_views_receive_the_same_family_snapshot(cx: &mut TestA
                 assert_eq!(kit.colors.background, rgb(p.surface).into());
                 assert_eq!(kit.colors.accent, rgb(p.surface_hover).into());
                 assert_eq!(kit.colors.button_active, rgb(p.surface_active).into());
+                assert_eq!(kit.colors.list_active, rgb(p.selected).into());
+                assert_eq!(kit.colors.table_active, rgb(p.selected).into());
                 assert_eq!(kit.colors.ring, rgb(p.focus).into());
                 assert_eq!(
                     kit.colors.button_primary_foreground,
                     rgb(p.primary_text).into()
                 );
                 assert_eq!(kit.colors.input, rgb(p.field_border).into());
-                assert_eq!(kit.colors.list_active, rgb(p.surface_active).into());
                 assert_eq!(kit.colors.table_head, rgb(p.toolbar).into());
                 assert_eq!(kit.colors.tab_bar, rgb(p.toolbar).into());
                 assert_eq!(kit.colors.popover, rgb(p.surface).into());

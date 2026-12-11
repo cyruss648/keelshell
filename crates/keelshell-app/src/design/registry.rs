@@ -93,7 +93,7 @@ const GRAPHITE: ThemeDefinition = ThemeDefinition {
         // Kit renders the ordinary focus ring at 50% alpha; keep the
         // composited ring visible against the light chrome and sidebar layers.
         focus: 0x3f2000,
-        selected: 0xf0e5d3,
+        selected: 0xc5bbab,
         primary: 0x89540f,
         primary_hover: 0x75470a,
         primary_active: 0x613b08,
@@ -122,7 +122,7 @@ const GRAPHITE: ThemeDefinition = ThemeDefinition {
         accent: 0xf1b36c,
         resource: 0x69c8c2,
         focus: 0xffc98c,
-        selected: 0x3a3024,
+        selected: 0x5e564a,
         primary: 0xefa95c,
         primary_hover: 0xf6bc7e,
         primary_active: 0xdc9850,
@@ -185,7 +185,7 @@ const LAVENDER: ThemeDefinition = ThemeDefinition {
         // Kit renders the ordinary focus ring at 50% alpha; keep the
         // composited ring visible against the light chrome and sidebar layers.
         focus: 0x37105f,
-        selected: 0xe4d8f2,
+        selected: 0xc1b5ce,
         primary: 0x7143b5,
         primary_hover: 0x60379d,
         primary_active: 0x502b87,
@@ -214,7 +214,7 @@ const LAVENDER: ThemeDefinition = ThemeDefinition {
         accent: 0xd4b5ff,
         resource: 0x9bd2d7,
         focus: 0xe0c5ff,
-        selected: 0x3c2e50,
+        selected: 0x605371,
         primary: 0xc9a3f4,
         primary_hover: 0xd9b9ff,
         primary_active: 0xb68bdf,

@@ -19,6 +19,12 @@ SHA-256 分别为 `a8287b43bd112ffa569bae6fe0dc1021e0341819e15b45425d5061048bbab
 
 ## 2026-12-11 接续入口
 
+用户反馈部分主题中的选中项不够明显。已全量排查三套主题的六个变体与 Kit/自定义视图的
+选中态映射，发现旧 `selected`/`surface_active` 与相邻表面只有约 `1.0–1.6:1`。
+现在六个变体的 `selected` 都至少与相邻表面达到 `1.5:1`，正文在其上至少 `4.5:1`；
+Kit 的 ghost 按钮、列表和表格共用该 token。设计专项 `4 passed`，记录和决定见
+[选中态可见性记录](testing/records/2026-12-11-selection-visibility.md)与[ADR 0170](adr/0170-visible-selection-surfaces.md)。
+
 用户要求所有可接入 CLI 均不按具体版本限制，并给出本机 magpie 网关用于真实 AI 验收。
 前一批已提交并推送 `c6b5f4023b0c268b0091813813c712243aba2896
 Allow compatible local CLI releases`，本机与远端 `main` 当时一致。
