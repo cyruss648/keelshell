@@ -14,4 +14,10 @@ Python `546 passed / 3 skipped`，Rust workspace 104 个测试组共
 `3515 passed / 0 failed / 73 ignored`，格式化、严格 Clippy、依赖政策和
 readiness/observer/small-stack 三个独立阶段全部通过。
 
+第二次 Release run `48701110626` 暴露 runner 差异：x86_64 macOS 的 active stable
+从 `1.100.1` 回退到 `1.98.0`，低于 workspace 的 `rust-version = "1.100"`，
+cargo 在 Clippy 阶段直接拒绝构建。`setup-build` 现在读取 workspace MSRV，仅在
+runner 工具链低于该值时刷新 stable；项目不增加精确工具链 pin。脚本语法、
+版本比较和 YAML 均已在本地校验。
+
 发布标签指向包含此修复的提交；发布完成后的资产、SHA-256、安装和启动证据在本文件续记。

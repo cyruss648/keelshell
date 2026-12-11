@@ -57,6 +57,8 @@ macOS 开发包已完成 AI 配置界面的 AX 输入、绝对 HTTP 地址保存
 collect/publish 被跳过。现已把远程补全等待改为同文件既有的 6 秒窗口，并把本地 CLI
 预算测试的请求期限改为 12 秒，输出预算与协议断言不变；本机完整门禁为 `EXIT=0`。
 证据见[Release CI 稳定性修复记录](testing/records/2026-12-11-release-ci-stability.md)。
+第二次 Release run 发现 x86_64 macOS runner 的 active stable 为 `1.98.0`，
+低于 workspace MSRV；`setup-build` 现在仅在此情况下刷新 stable，不固定精确工具链。
 
 ## 2026-12-10 接续入口
 
