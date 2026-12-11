@@ -59,6 +59,8 @@ collect/publish 被跳过。现已把远程补全等待改为同文件既有的 
 证据见[Release CI 稳定性修复记录](testing/records/2026-12-11-release-ci-stability.md)。
 第二次 Release run 发现 x86_64 macOS runner 的 active stable 为 `1.98.0`，
 低于 workspace MSRV；`setup-build` 现在仅在此情况下刷新 stable，不固定精确工具链。
+第三次 Release run 的归档校验 Python 用例在慢速 runner 上超过 1 秒命令期限，
+现已仅放宽该测试到 9 秒，清理和输出断言不变；单独套件与完整门禁均通过。
 
 ## 2026-12-10 接续入口
 

@@ -20,4 +20,12 @@ cargo 在 Clippy 阶段直接拒绝构建。`setup-build` 现在读取 workspace
 runner 工具链低于该值时刷新 stable；项目不增加精确工具链 pin。脚本语法、
 版本比较和 YAML 均已在本地校验。
 
+第三次 Release run `48702920448` 的五个平台构建成功，x86_64 macOS 在
+`archive_validation::tests::actual_archive_validation_python_safety_suite_runs_under_the_default_gate`
+失败：Python 的 `test_actual_review_command_has_no_user_arguments_or_persistent_script`
+在 CI 上超过默认 1 秒单命令预算，得到 `timed_out/-9`。现在只有该测试把命令期限
+提高到它已有的 9 秒总期限；固定审查命令、进程组清理和 32768 字节输出预算不变。
+单独 Python 套件 `30 tests / OK`，第三次完整门禁 `/tmp/keelshell-release-fix-gate-r2.log`
+为 `EXIT=0`。
+
 发布标签指向包含此修复的提交；发布完成后的资产、SHA-256、安装和启动证据在本文件续记。

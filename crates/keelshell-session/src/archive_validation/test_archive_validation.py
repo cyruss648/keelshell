@@ -42,9 +42,14 @@ class HelperTests(unittest.TestCase):
         argv = shlex.split(command)
         self.assertEqual(argv, ["python3", "-I", "-S", "-c", HELPER])
         # Run the actual complete review command, with the same subprocess ownership limits.
-        state, code, out, err = probe.run_owned(
-            ["/bin/sh", "-c", command], b"", probe.clean_environment(),
-            time.monotonic() + 9, [32768])
+        # CI runners can pause the shell and its seven version probes for
+        # longer than the production per-command budget. Keep the fixed
+        # command, cleanup and output assertions, but allow this one test to
+        # use its whole nine-second envelope.
+        with mock.patch.object(probe, "COMMAND_SECONDS", 9):
+            state, code, out, err = probe.run_owned(
+                ["/bin/sh", "-c", command], b"", probe.clean_environment(),
+                time.monotonic() + 9, [32768])
         self.assertEqual((state, code, err), ("passed", 0, b""))
         report = json.loads(out)
         self.assertEqual(set(report), {"protocol", "tools"})
