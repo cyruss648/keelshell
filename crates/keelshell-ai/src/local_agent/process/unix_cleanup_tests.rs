@@ -363,7 +363,10 @@ impl GroupFixture {
             nonce,
             deadline: Instant::now() + Duration::from_secs(8),
         };
-        let ready_deadline = (Instant::now() + Duration::from_secs(2)).min(fixture.deadline);
+        // A loaded CI runner can pause the owned helper before it publishes
+        // its authenticated identity. The fixture still binds the actual PID
+        // and process group before every cleanup assertion.
+        let ready_deadline = (Instant::now() + Duration::from_secs(8)).min(fixture.deadline);
         loop {
             if let Ok(bytes) = std::fs::read(fixture.path().join("member-ready.json"))
                 && let Ok(identity) = serde_json::from_slice::<MemberIdentity>(&bytes)

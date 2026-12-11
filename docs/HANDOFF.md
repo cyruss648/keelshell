@@ -63,6 +63,9 @@ collect/publish 被跳过。现已把远程补全等待改为同文件既有的 
 现已仅放宽该测试到 9 秒，清理和输出断言不变；单独套件与完整门禁均通过。
 第四次 Release run 的进度事件断言存在非阻塞观察竞态，测试改为有界等待
 `Finalizing`，产品通道语义与请求结果断言不变；完整门禁通过。
+第五次 run 的 Unix 清理夹具就绪窗口提高到 8 秒；traceroute 离线用例的版本探测
+仅在测试中放宽到 5 秒。`/tmp/keelshell-release-fix-gate-r5.log` 为 `EXIT=0`，
+Rust `3515 passed / 0 failed / 73 ignored`。
 
 ## 2026-12-10 接续入口
 

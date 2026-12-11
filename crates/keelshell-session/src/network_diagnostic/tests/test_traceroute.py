@@ -110,7 +110,19 @@ class AdapterTests(unittest.TestCase):
 
     def test_exact_upstream_stderr_version_runs_resolver_and_probe(self):
         self.write_tool(version=UPSTREAM_VERSION_STDERR)
-        report = self.run_adapter()
+        # Three real fixture processes must start on a loaded runner. This
+        # case verifies the parsed version, resolver and probe arguments, not
+        # the production 0.75-second version budget, which other cases cover.
+        started = time.monotonic()
+        actual_runner = self.actual_runner
+
+        def relaxed_version_runner(argv, until, *args, **kwargs):
+            if argv[:2] == ["/usr/bin/traceroute", "--version"]:
+                until = max(until, started + 5)
+            return actual_runner(argv, until, *args, **kwargs)
+
+        with mock.patch.object(self, "actual_runner", relaxed_version_runner):
+            report = self.run_adapter()
         self.assertEqual(report["status"], "success")
         self.assertEqual(report["traceroute"]["reason"], "destination_responded")
         self.assertEqual(report["traceroute"]["implementation"], "linux_traceroute_2_1_5")

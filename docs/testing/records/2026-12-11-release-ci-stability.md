@@ -34,4 +34,12 @@ runner 工具链低于该值时刷新 stable；项目不增加精确工具链 pi
 直至观察到 `Finalizing`，请求结果与清理断言不变。完整门禁
 `/tmp/keelshell-release-fix-gate-r3.log` 为 `EXIT=0`。
 
+第五次 Release run `48720064563` 的 x86_64 macOS 在四个
+`local_agent::process::unix_cleanup_tests` 用例上报告 `owned group readiness expired`：
+夹具要求 2 秒内读到 helper 发布的成员身份，慢速 runner 下没有达到。现把该夹具的
+就绪窗口提高到 8 秒，PID、进程组和 nonce 绑定断言不变。本机重跑时另发现
+`test_exact_upstream_stderr_version_runs_resolver_and_probe` 的版本子进程在负载下超过
+生产的 0.75 秒版本预算；该用例只验证解析与参数，现仅对它的版本阶段给出 5 秒窗口，
+生产预算和其他超时用例不变。
+
 发布标签指向包含此修复的提交；发布完成后的资产、SHA-256、安装和启动证据在本文件续记。
