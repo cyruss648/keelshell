@@ -543,7 +543,7 @@ impl Workspace {
             .child(self.library_import_toolbar(stacked,cx))
             .child(self.library_batch_toolbar(stacked, cx))
             .child(div().flex_1().min_h_0().min_w_0().flex().when(stacked,|body|body.flex_col()).child(tree)
-                .child(div().id("connection-table-scroll").test_support().flex_1().min_h_0().min_w_0().overflow_x_scroll()
+                .child(div().id("connection-table-scroll").test_support().flex_1().min_h_0().min_w_0().overflow_x_scroll().restrict_scroll_to_axis()
                     .child(div().min_w_0().size_full().flex().flex_col()
                         .when(!cards,|table|table.min_w(px(if trash {880.} else if recent {1070.} else {1010.})).child(header)).child(rows))))
             .child(div().h(px(28.)).flex_shrink_0().px_3().flex().items_center().text_xs().text_color(rgb(visual.muted))

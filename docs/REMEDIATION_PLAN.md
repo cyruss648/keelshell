@@ -21,9 +21,9 @@
 
 当前没有发现已确认的源码 P0 或 P1 缺陷。核心 SSH/SFTP、终端、文件、监控、隧道、AI 和 MCP 的工程实现较完整，安全审核、host key fail-closed、未知结果隔离和凭据保护设计成熟。
 
-完整的“FinalShell + AI”交付仍未完成。主要剩余项是三平台原生主路径、严格 Zmodem、真实供应商与外部客户端、流式 AI 体验、长流程网络与文件验收、辅助技术、签名公证和安装升级回滚。
+完整的目标 SSH 工作区与 AI 交付仍未完成。主要剩余项是三平台原生主路径、严格 Zmodem、真实供应商与外部客户端、流式 AI 体验、长流程网络与文件验收、辅助技术、签名公证和安装升级回滚。
 
-如果“对标 FinalShell”包含本地终端、串口或 RDP，需要把它们作为单独的产品范围扩展。当前仓库合同明确聚焦远程 SSH。
+如果外部对标目标包含本地终端、串口或 RDP，需要把它们作为单独的产品范围扩展。当前仓库合同明确聚焦远程 SSH。
 
 ## 4. 验收层次
 
@@ -46,7 +46,7 @@
 | ID | 目标 | 当前状态 | 关闭条件 |
 | --- | --- | --- | --- |
 | P1-01 | 三平台主路径 | OPEN | macOS、Windows、Linux 真实桌面完成启动、连接、终端输入、SFTP、编辑、关闭和自然退出 |
-| P1-02 | AI 流式体验 | OPEN | API 和 Local Agent 有界流式事件、增量正文、取消、错误和背压 UI，且不绕过审核 |
+| P1-02 | AI 流式体验 | OPEN | API 和 Local Agent 当前仍以完整回复为主。需要有界流式事件、增量正文、取消、错误和背压 UI，且不绕过审核 |
 | P1-03 | 真实供应商验收 | OPEN | Chat Completions、Responses、Anthropic Messages 覆盖成功、拒绝、超时、取消、限流、空响应和模型错误 |
 | P1-04 | 外部 AI/MCP 闭环 | OPEN | 真实 Codex、Claude 和至少一个外部 MCP 客户端完成授权、读取、提案、撤权、重连、取消和退出 |
 | P1-05 | 发行安全链 | OPEN | 六目标包完成架构、签名、公证或平台等价验证、隔离安装、升级、回滚和重启 |
@@ -69,10 +69,10 @@
 | --- | --- | --- | --- |
 | P3-01 | 文档基线 | CLOSED | PROJECT_STATUS、HANDOFF、ROADMAP 和本计划均指向当前源码并保留历史边界 |
 | P3-02 | host 校验一致性 | PASSED_S1 | session API 与 core Connection 使用一致的 host 语法校验和 typed error |
-| P3-03 | 对标矩阵 | OPEN | FinalShell 类能力、KeelShell 当前实现、验收层次和产品范围单页可追踪 |
+| P3-03 | 目标能力矩阵 | CLOSED | KeelShell 当前实现、验收层次、产品范围和目标能力单页可追踪 |
 | P3-04 | AI 知识跨设备设计 | OPEN | 明确同步模型、权限继承边界和不恢复旧 SSH 授权的产品决策 |
 
-## 6. FinalShell + AI 对标矩阵
+## 6. 目标 SSH 工作区与 AI 能力矩阵
 
 | 能力域 | 当前实现 | 当前证据 | 主要差距 |
 | --- | --- | --- | --- |
@@ -90,6 +90,24 @@
 | 知识库与片段 | 已实现 | S1/S2 | 跨设备同步和更多复用场景 |
 | 发行安装 | 部分实现 | S5 局部 macOS | 签名、公证、六目标安装升级回滚 |
 | 本地终端、串口、RDP | 当前不在范围 | 产品合同 | 若目标要求完整替代，需要新增路线 |
+
+## 11. 第二批本地可修复切片
+
+### 11.1 紧凑窗口布局
+
+本批只做可由 GPUI headless harness 证明的最小布局改造，不把它写成三平台原生验收。
+
+- `crates/keelshell-app/src/files/view.rs` 为文件浏览主体增加 `min_w_0()`，避免窄窗口下 flex 子树把父级撑出可视范围。
+- `crates/keelshell-app/src/workspace/library_view.rs` 为连接列表横向滚动面增加轴向限制，防止滚轮事件误传到外层工作区。
+- `crates/keelshell-app/src/workspace/view.rs` 为会话标签横向滚动面增加轴向限制。
+- `crates/keelshell-app/src/files/workspace_layout_tests.rs` 增加 480×580 文件区几何和远端表格滚动断言。
+- `crates/keelshell-app/src/workspace/tests/session_tabs.rs` 增加 480×580 多标签和活动关闭控件可达性断言。
+
+当前状态保持 `PASSED_S1`。真实 Finder、Explorer、Linux 文件管理器拖放、不同平台输入法和辅助技术仍是 `P1-01`、`P2-03`、`P2-04` 的外部验收项。
+
+### 11.2 AI 流式边界复核
+
+当前 API 路径在 `keelshell-app/src/assistant.rs` 中只等待 `send_approved().await` 的完整回复。`keelshell-ai` 的三种供应商解析器和 Local Agent UI 也没有传递正文增量事件。直接增加解析器会形成未接线 API，且无法证明取消、背压、分块边界、密钥审计和审核链安全。因此本批不做半成品流式改动，`P1-02` 继续保持 `OPEN`，后续必须先补协议 fixtures、`ProviderStreamDecoder`、runtime bridge 事件和审核态 UI，再接入真实供应商矩阵。
 
 ## 7. 默认推进顺序
 

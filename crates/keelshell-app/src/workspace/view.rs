@@ -635,6 +635,7 @@ impl Workspace {
             .items_center()
             .gap_1()
             .overflow_x_scroll()
+            .restrict_scroll_to_axis()
             .track_scroll(&self.session_tab_scroll);
         if self.tabs.is_empty() {
             tabs = tabs.child(

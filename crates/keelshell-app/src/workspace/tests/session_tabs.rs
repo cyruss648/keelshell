@@ -88,6 +88,45 @@ fn long_session_titles_keep_close_visible_in_both_languages_and_window_sizes(
 }
 
 #[gpui_kit::test]
+fn compact_session_tabs_keep_scroll_surface_and_close_controls_inside_strip(
+    cx: &mut TestAppContext,
+) {
+    let fixture = mount_sized(cx, Vec::new(), 480., 580.);
+    let panes: Vec<_> = (0..2)
+        .flat_map(|_| attach_remote_panes(&fixture, cx))
+        .collect();
+    cx.update_window(fixture.window, |_, window, cx| {
+        fixture.workspace.update(cx, |workspace, cx| {
+            workspace.tabs = panes.iter().map(|pane| pane.terminal.clone()).collect();
+            workspace.active = panes.len().saturating_sub(1);
+            cx.notify();
+        });
+        i18n::set_language(Language::En, cx);
+        render_and_reveal(window, cx);
+
+        let strip = window.find("session-strip").bounds();
+        let tabs = window.find("session-tabs").bounds();
+        let actions = window.find("session-actions-group").bounds();
+        assert!(tabs.size.width > px(0.) && tabs.size.height > px(0.));
+        assert!(tabs.left() >= strip.left() && tabs.right() <= strip.right());
+        assert!(actions.left() >= tabs.right() && actions.right() <= strip.right());
+        assert_active_close_visible(&fixture, window, cx);
+
+        // The active tab is deliberately the final item. A horizontal wheel
+        // must reveal it without remapping onto the surrounding workspace.
+        window.scroll(
+            "session-tabs",
+            ScrollDelta::Pixels(point(px(-100_000.), px(0.))),
+            cx,
+        );
+        render_and_reveal(window, cx);
+        assert_active_close_visible(&fixture, window, cx);
+    })
+    .checked("exercise compact session tab overflow and close reachability");
+    assert!(panes.iter().all(|pane| writes(pane).is_empty()));
+}
+
+#[gpui_kit::test]
 fn session_strip_groups_keep_navigation_accessible_at_compact_and_wide_widths(
     cx: &mut TestAppContext,
 ) {

@@ -11,9 +11,9 @@ SHA-256 为 `43c37301daf54260c50baead08b71ff49140bd4c96a0d45b3f82aa7b453d82d8`�
 
 ## 2026-12-26 评审改造批次
 
-- 已建立持续改造计划、FinalShell + AI 对标矩阵、S0–S6 证据层次和外部阻塞项记录。
+- 已建立持续改造计划、目标 SSH 工作区与 AI 能力矩阵、S0–S6 证据层次和外部阻塞项记录。
 - 已修复 AI Unix socket 测试的 nonblocking `WouldBlock` 竞态，并将 MCP owned output capture 的 EOF 观察期限扩大到仍有界的 5 秒。两项聚焦测试重复验证通过。
-- 已统一 `keelshell-core` 与 `keelshell-session` 的 host 校验，新增非法 URI 字符、命令行前缀、空白和非法 IPv6 的边界测试。工具栏已加入有界横向滚动并取得 480×580 工程测试，连接管理器、文件区和三平台原生紧凑窗口仍开放。
+- 已统一 `keelshell-core` 与 `keelshell-session` 的 host 校验，新增非法 URI 字符、命令行前缀、空白和非法 IPv6 的边界测试。工具栏、连接列表、会话标签和文件浏览区已加入有界横向滚动或窄宽度 flex 约束，并取得 480×580 工程测试。三平台原生紧凑窗口、拖放和辅助技术仍开放。
 - 当前仍开放三平台原生主路径、AI 流式体验、真实供应商和外部 MCP、Zmodem strict `OO`、签名公证、安装升级回滚以及其他外部环境验收。
 
 ## 2026-12-10 当前批次

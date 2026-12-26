@@ -167,5 +167,5 @@ integration` `48466410248`。这组回执绑定包含夹具修复的精确源码
 `Windows monitor integration` run `48495570760` 与 `Windows OpenSSH monitor
 integration` run `48495570762` 也全部成功。本地、tracking 与远端回执见末尾。
 
-本机真实 loopback SSH 认证不等于用户 FinalShell 配置中生产服务器的连接测试。
+本机真实 loopback SSH 认证不等于用户现有生产连接配置中的连接测试。
 物理桌面窗口、Windows/Linux 原生矩阵、辅助技术和发行验收继续开放。

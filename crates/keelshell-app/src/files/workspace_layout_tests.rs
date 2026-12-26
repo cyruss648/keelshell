@@ -3,6 +3,7 @@ use super::super::{
     sftp_test_filesystem::TransferWriteHold, test_server::pause_handoff_fixture::PauseHandoff,
 };
 use super::*;
+use gpui_kit::ScrollDelta;
 
 #[derive(Clone, Copy, Debug)]
 struct LayoutScene {
@@ -304,6 +305,63 @@ fn measure_state(h: &Harness, cx: &mut TestAppContext, state: &str, scene: Layou
                     "first_row":bounds_json(window.find(("remote-entry",0_usize)).bounds()),
                     "reachable_controls":controls}));
             }).checked("measure production themed layout after real remote state changes");
+}
+
+#[gpui_kit::test]
+async fn compact_file_pane_keeps_browsers_and_horizontal_table_scroll_inside_width(
+    cx: &mut TestAppContext,
+) {
+    for show_assistant in [false, true] {
+        let h = Harness::new_with(cx, |cx, session, runtime| {
+            mount_layout_scene(cx, session, runtime, 480., 580., show_assistant)
+        });
+        h.idle(cx).await;
+        h.seed("/compact-file-entry.txt", b"compact file row");
+        cx.update_window(h.window, |_, window, cx| {
+            h.panel.update(cx, |panel, cx| {
+                panel.run(Operation::List("/".into()), window, cx)
+            });
+        })
+        .checked("load compact production file pane data");
+        h.idle(cx).await;
+
+        cx.update_window(h.window, |_, window, cx| {
+            window.render_frame(cx);
+            let scene = window.find("files-layout-scene").bounds();
+            let body = window.find("file-browsing-area").bounds();
+            let local = window.find("local-files-pane").bounds();
+            let remote = window.find("remote-files-table").bounds();
+            assert!(
+                contains(body, scene),
+                "compact browsing body escaped scene: {body:?} / {scene:?}"
+            );
+            assert!(
+                contains(local, scene),
+                "compact local pane escaped scene: {local:?} / {scene:?}"
+            );
+            assert!(
+                contains(remote, scene),
+                "compact remote pane escaped scene: {remote:?} / {scene:?}"
+            );
+            assert!(
+                local.right() <= remote.left(),
+                "local and remote panes overlap: {local:?} / {remote:?}"
+            );
+            assert!(window.find(("remote-entry", 0_usize)).visible());
+
+            // The fixed-width remote table remains reachable through its own
+            // horizontal scroller when the production pane is only 480px wide.
+            window.scroll(
+                "remote-files-table",
+                ScrollDelta::Pixels(point(px(-100_000.), px(0.))),
+                cx,
+            );
+            window.render_frame(cx);
+            let open = window.find(("open-remote", 0_usize));
+            assert!(open.visible() && contains(open.bounds(), remote));
+        })
+        .checked("verify compact production file pane geometry and table scrolling");
+    }
 }
 
 #[gpui_kit::test]

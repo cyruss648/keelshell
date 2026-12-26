@@ -9,11 +9,13 @@
 - 目标：按全量评审结论维护可持续改造计划，并关闭当前环境可修复问题
 - 主计划：[REMEDIATION_PLAN.md](../../REMEDIATION_PLAN.md)
 
+第二批布局切片在第一批提交之上继续进行，冻结 SHA 将在完整门禁通过后补写。
+
 ## 评审结论摘要
 
 当前未发现已确认的 P0/P1 源码缺陷。SSH/SFTP、终端、文件、监控、隧道、AI 和 MCP 工程实现较完整，安全审核和 fail-closed 边界明确。
 
-仍开放的产品目标包括三平台原生主路径、AI 流式体验、真实供应商和外部 MCP、Zmodem strict `OO`、拖放、紧凑窗口、辅助技术、隧道长流程、发行签名公证和安装升级回滚。
+仍开放的产品目标包括三平台原生主路径、AI 流式体验、真实供应商和外部 MCP、Zmodem strict `OO`、拖放、辅助技术、隧道长流程、发行签名公证和安装升级回滚。窄窗口的文件区、连接列表和会话标签已达到 S1 工程证据，不能代替原生桌面验收。
 
 ## 当前验证证据
 
@@ -57,6 +59,14 @@
 | P1-04 | BLOCKED_EXTERNAL | 需要真实 Codex/Claude 和外部 MCP 客户端 |
 | P1-05 | BLOCKED_EXTERNAL | 需要签名、公证、六目标安装和升级环境 |
 | P2-01 | HOLD | strict `OO`、空文件和三平台原生仍未关闭 |
+
+## 第二批本地布局切片
+
+- 改动文件：`crates/keelshell-app/src/files/view.rs`、`crates/keelshell-app/src/files/workspace_layout_tests.rs`、`crates/keelshell-app/src/workspace/library_view.rs`、`crates/keelshell-app/src/workspace/tests/session_tabs.rs`、`crates/keelshell-app/src/workspace/view.rs`。
+- 生产改动：文件浏览主体增加 `min_w_0()`，连接列表和会话标签横向滚动面增加轴向限制。
+- 新增验证：480×580 文件区几何和远端表格滚动 1 项通过，480×580 会话标签和活动关闭控件可达性 1 项通过，workbench 专项 13 项通过，app 严格 Clippy 无警告。
+- AI 流式复核：当前 API 发送路径只等待完整 `send_approved()` 回复，Local Agent 只传递生命周期阶段和最终正文。流式实现需要协议 fixtures、三套供应商事件解码、runtime bridge、审核态 UI、取消和背压验证，本批没有引入未接线 parser。
+- 当前状态：P2-02 继续为 `PASSED_S1`，P1-02 继续为 `OPEN`。第二批完整 `scripts/check.py` 仍待冻结后执行。
 
 ## 下一轮执行顺序
 

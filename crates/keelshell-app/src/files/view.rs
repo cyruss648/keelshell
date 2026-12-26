@@ -811,6 +811,7 @@ impl Render for FilesPanel {
         let body = div()
             .id("file-browsing-area")
             .flex_1()
+            .min_w_0()
             // Reserve the 28px header, a real 28px entry and scrollbar space.
             // Toolbars and secondary cards must scroll instead of taking this.
             .min_h(px(64.))
