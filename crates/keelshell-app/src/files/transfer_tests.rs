@@ -1595,7 +1595,7 @@ async fn closing_the_paused_file_panel_releases_its_subsystem_without_closing_ss
         server,
         runtime,
         local,
-        mutation_group: _mutation_group,
+        mutation_group,
     } = h;
     let (other_window, other) = mount(cx, session.clone(), runtime.clone());
     cx.wait_for(other_window, Duration::from_secs(8), |_, cx| {
@@ -1607,7 +1607,7 @@ async fn closing_the_paused_file_panel_releases_its_subsystem_without_closing_ss
     drop(panel);
     cx.run_until_parked();
     cx.wait_for(other_window, Duration::from_secs(8), |_, _| {
-        server.active.load(Ordering::Acquire) == 0
+        mutation_group.retired_queues_closed(&runtime) && server.active.load(Ordering::Acquire) == 0
     })
     .await;
     assert!(!session.is_closed());
@@ -1754,7 +1754,8 @@ async fn suspended_paused_transfer_waits_for_cancel_ack_and_keeps_unsaved_draft(
     h.idle(cx).await;
     h.phase(cx, TransferPhase::Cancelled).await;
     cx.wait_for(h.window, Duration::from_secs(5), |_, _| {
-        h.server.active.load(Ordering::Acquire) == 0
+        h.mutation_group.retired_queues_closed(&h.runtime)
+            && h.server.active.load(Ordering::Acquire) == 0
     })
     .await;
     let writes = h.server.filesystem.transfer_writes_started();

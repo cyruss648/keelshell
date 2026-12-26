@@ -655,7 +655,8 @@ async fn real_file_rows_and_controls_survive_transfer_comparison_editor_and_revi
             );
         });
         cx.wait_for(h.window, Duration::from_secs(5), |_, _| {
-            h.server.active.load(Ordering::Acquire) == 0
+            h.mutation_group.retired_queues_closed(&h.runtime)
+                && h.server.active.load(Ordering::Acquire) == 0
                 && h.server.filesystem.active_directory_handles() == 0
         })
         .await;
@@ -853,7 +854,8 @@ async fn running_layout_rejects_repeated_appearance_and_release_before_session_p
     h.panel.update(cx, |panel, cx| panel.suspend(cx));
     h.idle(cx).await;
     cx.wait_for(h.window, Duration::from_secs(5), |_, _| {
-        h.server.active.load(Ordering::Acquire) == 0
+        h.mutation_group.retired_queues_closed(&h.runtime)
+            && h.server.active.load(Ordering::Acquire) == 0
             && h.server.filesystem.active_directory_handles() == 0
     })
     .await;
@@ -936,7 +938,8 @@ async fn owned_write_hold_releases_real_uploads_on_early_exit_and_cancel(cx: &mu
         )
         .await;
         cx.wait_for(h.window, Duration::from_secs(5), |_, _| {
-            h.server.active.load(Ordering::Acquire) == 0
+            h.mutation_group.retired_queues_closed(&h.runtime)
+                && h.server.active.load(Ordering::Acquire) == 0
                 && h.server.filesystem.active_directory_handles() == 0
         })
         .await;
@@ -950,7 +953,8 @@ async fn owned_write_hold_releases_real_uploads_on_early_exit_and_cancel(cx: &mu
             assert_eq!(actual, bytes);
         }
         cx.wait_for(h.window, Duration::from_secs(5), |_, _| {
-            h.server.active.load(Ordering::Acquire) == 0
+            h.mutation_group.retired_queues_closed(&h.runtime)
+                && h.server.active.load(Ordering::Acquire) == 0
                 && h.server.filesystem.active_directory_handles() == 0
         })
         .await;

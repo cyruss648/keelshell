@@ -38,8 +38,10 @@ pub(super) enum Kind {
     GroupLastOwnerDropped,
     CleanupStarted,
     QueueRegistered,
+    QueueRetirementPending,
     QueueReferencesPending,
     QueueCloseStarted,
+    QueueJoinWaitStarted,
     QueueCloseFailed,
     QueueSchedulerJoined,
     PermitReleased,
@@ -238,7 +240,7 @@ impl Observer {
                         group.queue_index = queue_index;
                         group.sampled_queue_strong_count = count;
                     }
-                    Kind::QueueCloseStarted => {
+                    Kind::QueueJoinWaitStarted => {
                         group.phase = Phase::QueueScheduler;
                         group.queue_index = queue_index;
                     }
@@ -565,6 +567,31 @@ mod tests {
     }
 
     #[test]
+    fn early_close_events_do_not_mark_the_group_as_cleaning_up() {
+        let observer = Observer::new();
+        let id = observer.request("live_owner").acquired();
+        let group = group(id);
+        observer.bound(id, &group);
+        observer.group_event(id, Kind::QueueRegistered, None, 1);
+        observer.group_event(id, Kind::QueueRetirementPending, Some(1), 2);
+        observer.group_event(id, Kind::QueueCloseStarted, Some(1), 0);
+        let live = observer.snapshot();
+        assert!(matches!(live.groups[&id].phase, Phase::Owned));
+        assert_eq!(live.groups[&id].queues, 1);
+        assert_eq!(
+            live.events.back().map(|e| e.kind),
+            Some(Kind::QueueCloseStarted)
+        );
+        drop(group);
+        observer.group_event(id, Kind::GroupLastOwnerDropped, None, 1);
+        observer.group_event(id, Kind::QueueJoinWaitStarted, Some(1), 0);
+        assert!(matches!(
+            observer.snapshot().groups[&id].phase,
+            Phase::QueueScheduler
+        ));
+    }
+
+    #[test]
     fn dropped_group_queue_cleanup_remains_visible_until_actual_release_event() {
         let observer = Observer::new();
         let id = observer.request("queue_owner").acquired();
@@ -575,6 +602,7 @@ mod tests {
             (Kind::GroupLastOwnerDropped, None, 1),
             (Kind::QueueReferencesPending, Some(1), 2),
             (Kind::QueueCloseStarted, Some(1), 0),
+            (Kind::QueueJoinWaitStarted, Some(1), 0),
             (Kind::QueueSchedulerJoined, Some(1), 0),
         ] {
             observer.group_event(id, kind, queue, count);

@@ -32,12 +32,7 @@ impl<T, E: std::fmt::Debug> Checked<T> for Result<T, E> {
     }
 }
 
-struct LiveSubsystem(Arc<AtomicUsize>);
-impl Drop for LiveSubsystem {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
-    }
-}
+use crate::files::test_server::tracked_subsystem;
 
 struct Peer {
     channels: HashMap<ChannelId, Channel<server::Msg>>,
@@ -103,12 +98,10 @@ impl server::Handler for Peer {
         };
         session.channel_success(id)?;
         self.opened.fetch_add(1, Ordering::AcqRel);
-        self.active.fetch_add(1, Ordering::AcqRel);
-        let guard = LiveSubsystem(self.active.clone());
+        let stream = tracked_subsystem(channel.into_stream(), &self.active);
         let filesystem = self.filesystem.clone();
         self.jobs.spawn(async move {
-            let _guard = guard;
-            russh_sftp::server::run(channel.into_stream(), CompletionFilesystem(filesystem)).await;
+            russh_sftp::server::run(stream, CompletionFilesystem(filesystem)).await;
         });
         Ok(())
     }

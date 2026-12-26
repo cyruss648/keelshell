@@ -336,6 +336,7 @@ pub struct Filesystem {
     transfer_read_gate: Arc<TransferWriteGate>,
     transfer_read_limit: Arc<AtomicUsize>,
     transfer_writes: Arc<AtomicUsize>,
+    mutation_requests: Arc<AtomicUsize>,
     prepared_successful_write_statuses: Arc<AtomicUsize>,
     invalid_transfer_read: Arc<AtomicUsize>,
     injected_name: Arc<std::sync::Mutex<Option<String>>>,
@@ -368,6 +369,7 @@ impl Clone for Filesystem {
             transfer_read_gate: self.transfer_read_gate.clone(),
             transfer_read_limit: self.transfer_read_limit.clone(),
             transfer_writes: self.transfer_writes.clone(),
+            mutation_requests: self.mutation_requests.clone(),
             prepared_successful_write_statuses: self.prepared_successful_write_statuses.clone(),
             invalid_transfer_read: self.invalid_transfer_read.clone(),
             injected_name: self.injected_name.clone(),
@@ -591,6 +593,16 @@ impl Filesystem {
     pub fn hold_atomic_writes_after_first(&self) -> Result<TransferWriteHold, &'static str> {
         self.hold_transfer_target(String::new(), false)
     }
+    /// Count requests capable of mutation at handler entry, including rejected
+    /// and malformed attempts. Every SSH subsystem clone shares this counter.
+    pub fn mutation_requests(&self) -> usize {
+        self.mutation_requests.load(Ordering::Acquire)
+    }
+
+    fn observe_mutation(&self) {
+        self.mutation_requests.fetch_add(1, Ordering::AcqRel);
+    }
+
     pub fn transfer_writes_started(&self) -> usize {
         self.transfer_writes.load(Ordering::Acquire)
     }
@@ -655,6 +667,17 @@ impl Filesystem {
     pub fn set_atomic_write_stall(&self, value: bool) {
         self.stall_atomic_write.store(value, Ordering::Release);
     }
+    // Both rename entry points count the incoming packet before validation.
+    fn rename_file(&self, id: u32, old: String, new: String) -> Result<Status, StatusCode> {
+        let mut state = self.state.lock().map_err(|_| StatusCode::Failure)?;
+        let data = state.files.remove(&old).ok_or(StatusCode::NoSuchFile)?;
+        if let Some(mode) = state.modes.remove(&old) {
+            state.modes.insert(new.clone(), mode);
+        }
+        state.files.insert(new, data);
+        Ok(ok(id))
+    }
+
     pub fn atomic_writes_started(&self) -> usize {
         self.atomic_writes.load(Ordering::Acquire)
     }
@@ -737,6 +760,18 @@ impl russh_sftp::server::Handler for Filesystem {
         request: String,
         data: Vec<u8>,
     ) -> Result<Packet, StatusCode> {
+        // Treat unrecognized extensions conservatively, even when unsupported.
+        if !matches!(
+            request.as_str(),
+            "limits@openssh.com"
+                | "statvfs@openssh.com"
+                | "fstatvfs@openssh.com"
+                | "expand-path@openssh.com"
+                | "users-groups-by-id@openssh.com"
+                | "home-directory"
+        ) {
+            self.observe_mutation();
+        }
         if request != "posix-rename@openssh.com" || self.unsupported_atomic.load(Ordering::Acquire)
         {
             return Err(StatusCode::OpUnsupported);
@@ -762,7 +797,7 @@ impl russh_sftp::server::Handler for Filesystem {
         if !input.is_empty() {
             return Err(StatusCode::BadMessage);
         }
-        let status = self.rename(id, from, to.clone()).await?;
+        let status = self.rename_file(id, from, to.clone())?;
         {
             let mut state = self.state.lock().map_err(|_| StatusCode::Failure)?;
             if let Some(replacement) = state.after_atomic_rename.remove(&to) {
@@ -785,6 +820,15 @@ impl russh_sftp::server::Handler for Filesystem {
         flags: OpenFlags,
         attrs: FileAttributes,
     ) -> Result<Handle, StatusCode> {
+        if flags.intersects(
+            OpenFlags::WRITE
+                | OpenFlags::APPEND
+                | OpenFlags::CREATE
+                | OpenFlags::TRUNCATE
+                | OpenFlags::EXCLUDE,
+        ) {
+            self.observe_mutation();
+        }
         let readonly =
             !flags.intersects(OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::TRUNCATE);
         if readonly {
@@ -858,6 +902,7 @@ impl russh_sftp::server::Handler for Filesystem {
         offset: u64,
         bytes: Vec<u8>,
     ) -> Result<Status, StatusCode> {
+        self.observe_mutation();
         let handle = sftp_handle::decode(handle)?;
         self.transfer_writes.fetch_add(1, Ordering::AcqRel);
         self.transfer_write_gate
@@ -932,6 +977,7 @@ impl russh_sftp::server::Handler for Filesystem {
         path: String,
         _: FileAttributes,
     ) -> Result<Status, StatusCode> {
+        self.observe_mutation();
         let mut state = self.state.lock().map_err(|_| StatusCode::Failure)?;
         if state.files.contains_key(&path) || !state.directories.insert(path) {
             return Err(StatusCode::Failure);
@@ -939,6 +985,7 @@ impl russh_sftp::server::Handler for Filesystem {
         Ok(ok(id))
     }
     async fn rmdir(&mut self, id: u32, path: String) -> Result<Status, StatusCode> {
+        self.observe_mutation();
         self.remove_path_gate
             .hold(&path, Duration::from_secs(10))
             .await
@@ -959,6 +1006,7 @@ impl russh_sftp::server::Handler for Filesystem {
         Ok(ok(id))
     }
     async fn remove(&mut self, id: u32, path: String) -> Result<Status, StatusCode> {
+        self.observe_mutation();
         self.remove_path_gate
             .hold(&path, Duration::from_secs(10))
             .await
@@ -968,13 +1016,8 @@ impl russh_sftp::server::Handler for Filesystem {
         Ok(ok(id))
     }
     async fn rename(&mut self, id: u32, old: String, new: String) -> Result<Status, StatusCode> {
-        let mut state = self.state.lock().map_err(|_| StatusCode::Failure)?;
-        let data = state.files.remove(&old).ok_or(StatusCode::NoSuchFile)?;
-        if let Some(mode) = state.modes.remove(&old) {
-            state.modes.insert(new.clone(), mode);
-        }
-        state.files.insert(new, data);
-        Ok(ok(id))
+        self.observe_mutation();
+        self.rename_file(id, old, new)
     }
     async fn setstat(
         &mut self,
@@ -982,6 +1025,7 @@ impl russh_sftp::server::Handler for Filesystem {
         path: String,
         attrs: FileAttributes,
     ) -> Result<Status, StatusCode> {
+        self.observe_mutation();
         let mut state = self.state.lock().map_err(|_| StatusCode::Failure)?;
         if path == "/" || state.directories.contains(&path) {
             if let Some(mode) = attrs.permissions {
@@ -996,6 +1040,19 @@ impl russh_sftp::server::Handler for Filesystem {
             state.modes.insert(path, mode & 0o7777);
         }
         Ok(ok(id))
+    }
+    async fn fsetstat(
+        &mut self,
+        _: u32,
+        _: SftpHandle,
+        _: FileAttributes,
+    ) -> Result<Status, StatusCode> {
+        self.observe_mutation();
+        Err(self.unimplemented())
+    }
+    async fn symlink(&mut self, _: u32, _: String, _: String) -> Result<Status, StatusCode> {
+        self.observe_mutation();
+        Err(self.unimplemented())
     }
     async fn opendir(&mut self, id: u32, path: String) -> Result<Handle, StatusCode> {
         self.metadata_cadence.wait(MetadataKind::OpenDir).await?;

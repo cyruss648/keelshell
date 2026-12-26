@@ -9,7 +9,10 @@ use keelshell_core::{BatchTaskSkipReason, Language};
 use keelshell_session::{
     BatchOutcome, BatchUnknownReason, WorkflowReceipt, WorkflowTaskReceipt, WorkflowTaskResult,
 };
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use uuid::Uuid;
 
 use crate::workspace::tests::batch_peer as peer;
@@ -290,10 +293,25 @@ impl Harness {
         cx.run_until_parked();
     }
     async fn complete(&self, cx: &mut TestAppContext) {
-        cx.wait_for(self.window, Duration::from_secs(8), |_, cx| {
-            self.panel.read(cx).complete
-        })
-        .await;
+        // SSH deadlines run on Tokio. GPUI's simulated clock can consume
+        // hundreds of frames before even a one-second transport timeout.
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            let complete = cx
+                .update_window(self.window, |_, window, cx| {
+                    window.render_frame(cx);
+                    self.panel.read(cx).complete
+                })
+                .checked("render workflow while awaiting its actual transport");
+            assert!(
+                Instant::now() < deadline,
+                "workflow transport did not finish in 8s"
+            );
+            if complete {
+                return;
+            }
+            cx.executor().timer(Duration::from_millis(10)).await;
+        }
     }
     fn receipt(&self, index: usize, cx: &mut TestAppContext) -> Arc<WorkflowTaskReceipt> {
         self.panel.read_with(cx, |panel, _| {
@@ -401,15 +419,18 @@ async fn workflow_unknown_timeout_and_cancellation_never_release_descendants(
     for cancel in [false, true] {
         let h = Harness::new(cx, &[0], 960., 720.);
         h.graph(cx, &[("hold", 0, &[]), ("must-not-run", 0, &[0])], false);
+        // A missed click cannot pass by reaching the row timeout instead.
+        let timeout = if cancel { 30 } else { 1 };
         cx.update_window(h.window, |_, window, cx| {
             h.panel.update(cx, |panel, cx| {
-                panel
-                    .timeout
-                    .update(cx, |field, cx| field.set_value("1", window, cx))
+                panel.timeout.update(cx, |field, cx| {
+                    field.set_value(timeout.to_string(), window, cx)
+                })
             })
         })
         .checked("bounded timeout");
         let review = h.review(cx);
+        assert_eq!(review.options.timeout, Duration::from_secs(timeout));
         h.start(&review, cx);
         cx.wait_for(h.window, Duration::from_secs(5), |_, _| {
             !h.servers[0].requests().is_empty()
@@ -424,13 +445,28 @@ async fn workflow_unknown_timeout_and_cancellation_never_release_descendants(
         }
         h.complete(cx).await;
         assert_eq!(h.servers[0].requests(), vec![b"hold".to_vec()]);
-        assert!(
-            matches!(&h.receipt(0,cx).result,WorkflowTaskResult::Transport {row} if matches!(row.outcome,BatchOutcome::Unknown {reason:BatchUnknownReason::Cancelled|BatchUnknownReason::Timeout}))
-        );
-        assert!(matches!(
+        let root = h.receipt(0, cx);
+        let WorkflowTaskResult::Transport { row } = &root.result else {
+            panic!("hold must have reached the transport");
+        };
+        let (reason, skipped) = if cancel {
+            (
+                BatchUnknownReason::Cancelled,
+                BatchTaskSkipReason::Cancelled,
+            )
+        } else {
+            (
+                BatchUnknownReason::Timeout,
+                BatchTaskSkipReason::DependencyNotSucceeded {
+                    dependency: root.id,
+                },
+            )
+        };
+        assert_eq!(row.outcome, BatchOutcome::Unknown { reason });
+        assert_eq!(
             h.receipt(1, cx).result,
-            WorkflowTaskResult::Skipped { .. }
-        ));
+            WorkflowTaskResult::Skipped { reason: skipped }
+        );
         let previous = h.panel.read_with(cx, |panel, _| panel.run_id);
         h.panel
             .update(cx, |panel, cx| assert!(!panel.poll(Uuid::new_v4(), cx)));

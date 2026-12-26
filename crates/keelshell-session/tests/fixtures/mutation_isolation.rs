@@ -654,3 +654,202 @@ async fn unexpected_rename_packet_retains_unknown_even_after_observed_publicatio
     session.close().await?;
     Ok(())
 }
+
+// Only ssh_loopback imports this module. The shared packet handler itself is
+// compiled into several independent test binaries.
+mod incoming_mutations {
+    use crate::sftp_fixture::Filesystem;
+    use russh_sftp::protocol::{FileAttributes, OpenFlags, StatusCode};
+    use russh_sftp::server::Handler;
+
+    async fn counted<T>(
+        observer: &Filesystem,
+        request: impl Future<Output = Result<T, StatusCode>>,
+    ) -> Result<T, StatusCode> {
+        let before = observer.mutation_requests();
+        let result = request.await;
+        assert_eq!(observer.mutation_requests(), before + 1);
+        result
+    }
+
+    #[tokio::test]
+    async fn read_only_handles_and_metadata_do_not_count() -> Result<(), StatusCode> {
+        let observer = Filesystem::default();
+        observer
+            .replace_external_file("/a", b"fixture")
+            .map_err(|_| StatusCode::Failure)?;
+        let mut fs = observer.clone();
+        fs.realpath(1, "/a".into()).await?;
+        fs.lstat(2, "/a".into()).await?;
+        let file = fs
+            .open(3, "/a".into(), OpenFlags::READ, FileAttributes::empty())
+            .await?
+            .handle;
+        fs.fstat(4, file.clone()).await?;
+        fs.read(5, file.clone(), 0, 7).await?;
+        fs.close(6, file).await?;
+        let directory = fs.opendir(7, "/".into()).await?.handle;
+        fs.readdir(8, directory.clone()).await?;
+        fs.close(9, directory).await?;
+        assert!(
+            fs.extended(10, "statvfs@openssh.com".into(), vec![])
+                .await
+                .is_err()
+        );
+        assert_eq!(observer.mutation_requests(), 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn open_alone_can_mutate_even_without_a_write_packet() -> Result<(), StatusCode> {
+        let observer = Filesystem::default();
+        let mut fs = observer.clone();
+        for flags in [
+            OpenFlags::CREATE,
+            OpenFlags::APPEND,
+            OpenFlags::WRITE,
+            OpenFlags::TRUNCATE,
+        ] {
+            if flags.contains(OpenFlags::TRUNCATE) {
+                observer
+                    .replace_external_file("/a", b"existing")
+                    .map_err(|_| StatusCode::Failure)?;
+            }
+            let file = counted(
+                &observer,
+                fs.open(1, "/a".into(), flags, FileAttributes::empty()),
+            )
+            .await?;
+            fs.close(2, file.handle).await?;
+            assert_eq!(fs.lstat(3, "/a".into()).await?.attrs.size, Some(0));
+        }
+        assert!(
+            counted(
+                &observer,
+                fs.open(4, "/a".into(), OpenFlags::EXCLUDE, FileAttributes::empty())
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(observer.mutation_requests(), 5);
+        assert_eq!(observer.transfer_writes_started(), 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn writes_directory_changes_and_both_renames_count_once() -> Result<(), StatusCode> {
+        let observer = Filesystem::default();
+        let mut fs = observer.clone();
+        let file = counted(
+            &observer,
+            fs.open(
+                1,
+                "/a".into(),
+                OpenFlags::CREATE | OpenFlags::WRITE,
+                FileAttributes::empty(),
+            ),
+        )
+        .await?;
+        counted(&observer, fs.write(2, file.handle.clone(), 0, vec![1])).await?;
+        fs.close(3, file.handle).await?;
+        let mut attrs = FileAttributes::empty();
+        attrs.permissions = Some(0o600);
+        counted(&observer, fs.setstat(4, "/a".into(), attrs)).await?;
+        counted(&observer, fs.rename(5, "/a".into(), "/b".into())).await?;
+        let payload = b"\0\0\0\x02/b\0\0\0\x02/c".to_vec();
+        counted(
+            &observer,
+            fs.extended(6, "posix-rename@openssh.com".into(), payload),
+        )
+        .await?;
+        counted(&observer, fs.remove(7, "/c".into())).await?;
+        counted(
+            &observer,
+            fs.mkdir(8, "/dir".into(), FileAttributes::empty()),
+        )
+        .await?;
+        counted(&observer, fs.rmdir(9, "/dir".into())).await?;
+        assert_eq!(observer.transfer_writes_started(), 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn remove_counts_while_held_before_validation() -> Result<(), StatusCode> {
+        let observer = Filesystem::default();
+        let mut fs = observer.clone();
+        let hold = observer
+            .hold_remove_path("/missing")
+            .map_err(|_| StatusCode::Failure)?;
+        let mut request = std::pin::pin!(fs.remove(1, "/missing".into()));
+        std::future::poll_fn(|cx| {
+            assert!(request.as_mut().poll(cx).is_pending());
+            std::task::Poll::Ready(())
+        })
+        .await;
+        assert!(hold.entered() == 1 && !hold.expired());
+        assert_eq!(observer.mutation_requests(), 1);
+        hold.release();
+        assert!(
+            request
+                .await
+                .is_err_and(|code| code == StatusCode::NoSuchFile)
+        );
+        assert_eq!(observer.mutation_requests(), 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn invalid_and_unsupported_attempts_count_before_validation() {
+        let observer = Filesystem::default();
+        let mut fs = observer.clone();
+        assert!(
+            counted(&observer, fs.write(1, vec![0].into(), 0, vec![]))
+                .await
+                .is_err()
+        );
+        assert_eq!(observer.transfer_writes_started(), 0);
+        assert!(
+            counted(
+                &observer,
+                fs.fsetstat(2, vec![0].into(), FileAttributes::empty())
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            counted(&observer, fs.symlink(3, "/s".into(), "/a".into()))
+                .await
+                .is_err()
+        );
+        assert!(
+            counted(&observer, fs.remove(4, "/missing".into()))
+                .await
+                .is_err()
+        );
+        assert!(
+            counted(
+                &observer,
+                fs.extended(5, "posix-rename@openssh.com".into(), vec![])
+            )
+            .await
+            .is_err()
+        );
+        fs.set_atomic_unsupported(true);
+        assert!(
+            counted(
+                &observer,
+                fs.extended(6, "posix-rename@openssh.com".into(), vec![])
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            counted(
+                &observer,
+                fs.extended(7, "hardlink@openssh.com".into(), vec![])
+            )
+            .await
+            .is_err()
+        );
+    }
+}

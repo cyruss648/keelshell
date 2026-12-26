@@ -21,6 +21,7 @@ use std::{
 };
 use tokio::{
     net::TcpListener,
+    sync::oneshot,
     task::{JoinHandle, JoinSet},
 };
 use zeroize::Zeroizing;
@@ -60,9 +61,13 @@ struct Observed {
     active: AtomicUsize,
     opens: AtomicUsize,
     reads: AtomicUsize,
+    // The query budget combines LSTAT and STAT. Only STAT follows a link.
     stats: AtomicUsize,
+    stat_calls: AtomicUsize,
     closes: AtomicUsize,
     channel_closes: AtomicUsize,
+    stalls_entered: AtomicUsize,
+    stalls_closed: AtomicUsize,
     unexpected: AtomicUsize,
 }
 #[derive(Clone)]
@@ -88,6 +93,21 @@ struct Filesystem {
     config: Config,
     offset: usize,
     directory: String,
+    closed: Option<oneshot::Receiver<()>>,
+}
+impl Filesystem {
+    async fn stall_until_close(&mut self) -> StatusCode {
+        // A peer drop also wakes the handler, but only an explicit CLOSE can
+        // satisfy the test. The watchdog never counts as a successful release.
+        if let Some(closed) = self.closed.take() {
+            let observed = &self.config.observed;
+            observed.stalls_entered.fetch_add(1, Ordering::AcqRel);
+            if let Ok(Ok(())) = tokio::time::timeout(Duration::from_secs(10), closed).await {
+                observed.stalls_closed.fetch_add(1, Ordering::AcqRel);
+            }
+        }
+        StatusCode::Failure
+    }
 }
 impl Drop for Filesystem {
     fn drop(&mut self) {
@@ -114,7 +134,7 @@ impl russh_sftp::server::Handler for Filesystem {
     }
     async fn init(&mut self, _: u32, _: HashMap<String, String>) -> Result<Version, StatusCode> {
         if self.config.mode == Mode::StallInit {
-            std::future::pending::<()>().await;
+            return Err(self.stall_until_close().await);
         }
         if self.config.mode == Mode::SlowSteps {
             tokio::time::sleep(Duration::from_millis(1800)).await;
@@ -165,7 +185,7 @@ impl russh_sftp::server::Handler for Filesystem {
             tokio::time::sleep(Duration::from_millis(1800)).await;
         }
         if self.config.mode == Mode::StallRead {
-            std::future::pending::<()>().await;
+            return Err(self.stall_until_close().await);
         }
         if self.config.mode == Mode::EmptyPage {
             return Ok(Name { id, files: vec![] });
@@ -267,8 +287,12 @@ impl russh_sftp::server::Handler for Filesystem {
     }
     async fn stat(&mut self, id: u32, path: String) -> Result<Attrs, StatusCode> {
         self.config.observed.stats.fetch_add(1, Ordering::AcqRel);
+        self.config
+            .observed
+            .stat_calls
+            .fetch_add(1, Ordering::AcqRel);
         if self.config.mode == Mode::StallStat {
-            std::future::pending::<()>().await;
+            return Err(self.stall_until_close().await);
         }
         if path.ends_with("/broken") {
             return Err(StatusCode::NoSuchFile);
@@ -300,6 +324,7 @@ impl russh_sftp::server::Handler for Filesystem {
 struct Handler {
     config: Config,
     channels: HashMap<ChannelId, Channel<server::Msg>>,
+    stalled: HashMap<ChannelId, oneshot::Sender<()>>,
     jobs: JoinSet<()>,
 }
 impl Drop for Handler {
@@ -380,13 +405,29 @@ impl server::Handler for Handler {
         session.channel_success(id)?;
         let channel = self.channels.remove(&id).ok_or(russh::Error::Disconnect)?;
         let config = self.config.clone();
-        config.observed.active.fetch_add(1, Ordering::AcqRel);
-        self.jobs.spawn(async move {
-            let filesystem = Filesystem {
-                config,
-                offset: 0,
-                directory: String::new(),
+        // server::run detaches its handler. Keep a distinct owner per stalled
+        // channel, even if the same numeric ID is reused after a prior CLOSE.
+        let closed = if matches!(
+            config.mode,
+            Mode::StallInit | Mode::StallRead | Mode::StallStat
+        ) {
+            let std::collections::hash_map::Entry::Vacant(slot) = self.stalled.entry(id) else {
+                return Err(russh::Error::Disconnect);
             };
+            let (sender, receiver) = oneshot::channel();
+            slot.insert(sender);
+            Some(receiver)
+        } else {
+            None
+        };
+        config.observed.active.fetch_add(1, Ordering::AcqRel);
+        let filesystem = Filesystem {
+            config,
+            offset: 0,
+            directory: String::new(),
+            closed,
+        };
+        self.jobs.spawn(async move {
             if matches!(
                 filesystem.config.mode,
                 Mode::BadUtf8
@@ -408,6 +449,9 @@ impl server::Handler for Handler {
         _: &mut server::Session,
     ) -> Result<(), Self::Error> {
         self.channels.remove(&id);
+        if let Some(sender) = self.stalled.remove(&id) {
+            let _ = sender.send(());
+        }
         self.config
             .observed
             .channel_closes
@@ -442,6 +486,7 @@ async fn connect(config: Config) -> TestResult<(SshSession, Server)> {
                 Handler {
                     config,
                     channels: HashMap::new(),
+                    stalled: HashMap::new(),
                     jobs: JoinSet::new(),
                 },
             )
@@ -680,34 +725,62 @@ async fn lossy_wire_filename_is_never_returned_as_a_different_path() -> TestResu
     .await
 }
 
+async fn wait_stalled_close(server: &Server) -> TestResult {
+    wait_count(&server.observed.channel_closes, 1).await?;
+    wait_closed(server).await?;
+    assert_eq!(server.observed.stalls_entered.load(Ordering::Acquire), 1);
+    assert_eq!(server.observed.stalls_closed.load(Ordering::Acquire), 1);
+    Ok(())
+}
+
 #[tokio::test]
 async fn cancelled_read_and_stat_close_owned_subsystems_but_keep_shared_ssh() -> TestResult {
-    bounded(async{
-    for mode in [Mode::StallRead,Mode::StallStat,Mode::StallInit] {
-        let(ssh,server)=connect(Config::new(mode)).await?;
-        let mut request=Box::pin(ssh.complete_remote(paths("")));
-        tokio::select! { result=&mut request=>return Err(format!("unexpected completion {result:?}").into()), observed=async{
-            match mode {Mode::StallRead=>wait_count(&server.observed.reads,1).await,Mode::StallStat=>wait_count(&server.observed.stats,1).await,_=>wait_count(&server.observed.active,1).await}
-        }=>{observed?;} }
-        drop(request);
-        wait_count(&server.observed.channel_closes, 1).await?;
-        // A stalled server handler can retain its own future after EOF. The SSH
-        // channel still closes independently; unrelated exec must remain usable.
-        assert_eq!(ssh.exec("survives").await?.stdout,b"survives");assert!(!ssh.is_closed());ssh.close().await?;
-    }Ok(())
-}).await
+    bounded(async {
+        for mode in [Mode::StallRead, Mode::StallStat, Mode::StallInit] {
+            let (ssh, server) = connect(Config::new(mode)).await?;
+            let observed = &server.observed;
+            let mut request = Box::pin(ssh.complete_remote(paths("")));
+            tokio::select! {
+                biased;
+                result = &mut request => return Err(format!("unexpected completion {result:?}").into()),
+                entered = wait_count(&observed.stalls_entered, 1) => entered?,
+            }
+            assert_eq!(observed.active.load(Ordering::Acquire), 1);
+            assert_eq!(observed.channel_closes.load(Ordering::Acquire), 0);
+            assert_eq!(observed.stalls_closed.load(Ordering::Acquire), 0);
+            match mode {
+                Mode::StallRead => assert_eq!(observed.reads.load(Ordering::Acquire), 1),
+                Mode::StallStat => {
+                    assert_eq!(observed.stats.load(Ordering::Acquire), 2);
+                    assert_eq!(observed.stat_calls.load(Ordering::Acquire), 1);
+                }
+                _ => assert_eq!(observed.reads.load(Ordering::Acquire), 0),
+            }
+            drop(request);
+            wait_stalled_close(&server).await?;
+            if mode == Mode::StallStat {
+                assert_eq!(observed.stat_calls.load(Ordering::Acquire), 1);
+            }
+            assert_eq!(ssh.exec("survives").await?.stdout, b"survives");
+            assert!(!ssh.is_closed());
+            ssh.close().await?;
+        }
+        Ok(())
+    })
+    .await
 }
 
 #[tokio::test]
 async fn stalled_query_uses_a_whole_operation_deadline() -> TestResult {
     bounded(async {
-        let (ssh, _server) = connect(Config::new(Mode::StallRead)).await?;
+        let (ssh, server) = connect(Config::new(Mode::StallRead)).await?;
         let started = tokio::time::Instant::now();
         assert_eq!(
             ssh.complete_remote(paths("")).await,
             Err(CompletionError::Timeout)
         );
         assert!(started.elapsed() < Duration::from_secs(7));
+        wait_stalled_close(&server).await?;
         assert_eq!(ssh.exec("survives").await?.stdout, b"survives");
         ssh.close().await?;
         Ok(())

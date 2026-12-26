@@ -17,8 +17,15 @@ macOS 与 Linux arm64 已通过默认隔离目录和合成项目目录回环、�
 三种 API 协议的普通、严格 SSE 和六类负向结果也已按本轮 AI 输入核对。
 macOS 局部窗口和本机工程门禁已通过，[本机回执](testing/records/2026-12-27-local-agent-gates.json)
 包括 Rust 3,624 项、Python 562 项和另外启用的 24 项 OpenSSH 验收。
-外部 Claude Code 在 macOS、Codex 在 Linux 已验证默认拒绝。Windows 原生执行、
-外部客户端授权后的操作、完整跨平台桌面、签名和发行仍单独跟踪。
+后续以 [98b5584b 的原生门禁](https://github.com/cyruss648/keelshell/actions/runs/52011247451)
+和[外部客户端与桌面授权记录](testing/records/2026-12-27-mcp-client-acceptance.md)接续。
+Windows x64、ARM64 各通过两款实装 CLI 的 8 项受控回环和 1 项认证拒绝。
+macOS 上的 Claude Code 与 Linux 上的 Codex 已完成 24 轮受控拒绝与模拟批准，
+客户端下一次请求含待审结果后，测试桌面才点击。核对拒绝、成功或文件读回后，再撤权或替换认证连接。
+Codex 3 轮确认匹配取消通知。Claude 直连 3 轮确认信号退出及桌面回收，常驻中继严格实验 0/10。
+[本轮回执](testing/records/2026-12-27-mcp-client-evidence.json)含 3,638 项 Rust 通过、
+89 项忽略、569 项脚本测试中 3 项跳过，另有 24 项 OpenSSH 和 57 项打包回归通过。
+人工审批、完整跨平台桌面、签名和发行仍开放。
 
 [ADR 0172](adr/0172-local-ask-preview-and-owned-cleanup.md)说明预览、审核与清理回执的关系。
 [ADR 0173](adr/0173-async-windows-and-transport-fixtures.md)记录异步开窗、精确输入与 SSH/SFTP 回归约束。
@@ -276,7 +283,7 @@ skipped38／3／3，macOS／Linux真实OpenSSH interop各18项通过。
 | 优先级 | 范围 | 当前边界与下一步 |
 | --- | --- | --- |
 | P1 | 工作区 | 分屏、逐叶标签、显式保存／恢复、独立窗口与窗口切换器已有实现；继续多 OS 窗口、外框、完整关闭／重连审核和 worker 回收原生矩阵，见[窗口指南](product/WORKSPACE_WINDOW_SWITCHER.md)。 |
-| P1 | 外部 AI／MCP | API／受控 CLI Ask、逐步审核 Agent、对外 MCP 已实现；继续供应商账户、真实外部客户端和文件提案闭环、撤权／重连／取消；CLI 登录身份复用启用前仍需请求前隔离证明，见[能力计划](product/DESIGN_AND_AGENT_PLAN.md)。 |
+| P1 | 外部 AI／MCP | 已验证网关、两款实装 CLI 的隔离问答、外部命令与文件提案的模拟批准和拒绝、撤权及认证更替。继续核实供应商账户、人工审批、安装发现、完整重连界面和异常中断。启用 CLI 登录身份复用前仍需独立确认请求隔离，见[能力计划](product/DESIGN_AND_AGENT_PLAN.md)。 |
 | P2 | 日常文件与编辑器 | UTF-16 LE/BE、五种显式旧编码、审核保存／备份／合并／读回和键盘已有实现；继续更多编码边界、原生文件管理器拖放、完整键盘／辅助技术和其他平台，保持原字节与备份合同，见[文本格式](product/REMOTE_TEXT_FORMAT.md)及[文件键盘](product/FILE_BROWSER_KEYBOARD.md)。 |
 | P2 | 监控与网络 | 按项能力、缓存、Linux 恢复、远端 macOS 只读资源及账户可见 TCP/UDP端口与缓存分页已有实现；UDP专项、真实SSH、最终门禁及两位独立复核通过，原生另验。Windows只读采集及界面已整合，本批精确真实OpenSSH两次成功，原件非作者复核批准、新Quality三平台成功并封存；更多工具缺失后恢复、真实错误／取消和ICMP矩阵仍开放，Darwin主动探测／终止及不支持指标保持未知，见[Windows SSH记录](testing/records/2026-11-17-windows-openssh-monitor.md)、[UDP记录](testing/records/2026-11-17-darwin-udp-sockets.md)、[监听记录](testing/records/2026-11-17-darwin-tcp-listeners.md)与[资源记录](testing/records/2026-11-16-host-monitor.md)。 |
 | P2 | 持久化隧道 | 命名规则、三方向转发、流量、审核／停止及运行快照显式恢复已有实现；继续完整重连／管理、owner 失效、真实远端和跨平台验收，见[隧道指南](product/NAMED_TUNNEL_RULE_MANAGEMENT.md)。 |

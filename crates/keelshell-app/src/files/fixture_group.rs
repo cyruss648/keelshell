@@ -1,7 +1,11 @@
 //! Setup admission for fixtures sharing the process-wide local mutation registry.
 use super::test_server::Checked;
+use keelshell_session::sftp::TransferQueue;
 use std::{
-    sync::{Arc, Mutex, OnceLock, Weak},
+    sync::{
+        Arc, Mutex, OnceLock, TryLockError, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -17,7 +21,51 @@ pub(crate) struct FixtureGroup {
 
 struct RegisteredQueue {
     runtime: Arc<tokio::runtime::Runtime>,
-    queue: Arc<keelshell_session::sftp::TransferQueue>,
+    state: QueueState,
+    retirement_observed: bool,
+}
+
+enum QueueState {
+    Retained(Arc<TransferQueue>),
+    Closing {
+        task: tokio::task::JoinHandle<keelshell_session::Result<()>>,
+        succeeded: Arc<AtomicBool>,
+    },
+}
+
+impl QueueState {
+    // Only the fixture's last reference may retire the control SFTP session.
+    // Keep the task for Cleanup even after a GPUI predicate observes success.
+    fn try_close(
+        self,
+        runtime: &tokio::runtime::Runtime,
+        group: observation::GroupId,
+        index: usize,
+    ) -> Self {
+        let Self::Retained(queue) = self else {
+            return self;
+        };
+        let queue = match Arc::try_unwrap(queue) {
+            Ok(queue) => queue,
+            Err(queue) => return Self::Retained(queue),
+        };
+        let succeeded = Arc::new(AtomicBool::new(false));
+        let result = succeeded.clone();
+        let task = runtime.spawn(async move {
+            // This can precede cleanup of the group. Record the actual close
+            // separately from waiting for its retained result at final drop.
+            observation::group_event(group, Kind::QueueCloseStarted, Some(index), 0);
+            let closed = queue.close().await;
+            result.store(closed.is_ok(), Ordering::Release);
+            closed
+        });
+        Self::Closing { task, succeeded }
+    }
+
+    fn succeeded(&self) -> bool {
+        matches!(self, Self::Closing { task, succeeded }
+            if task.is_finished() && succeeded.load(Ordering::Acquire))
+    }
 }
 
 impl std::fmt::Debug for FixtureGroup {
@@ -94,13 +142,16 @@ impl Cleanup {
             None,
             self.queues.len(),
         );
-        while let Some(RegisteredQueue { runtime, mut queue }) = self.queues.pop() {
+        while let Some(RegisteredQueue {
+            runtime, mut state, ..
+        }) = self.queues.pop()
+        {
             let queue_index = self.queues.len() + 1;
             let mut pending_observed = false;
-            let queue = loop {
-                queue = match Arc::try_unwrap(queue) {
-                    Ok(queue) => break queue,
-                    Err(queue) => queue,
+            let task = loop {
+                let queue = match state.try_close(&runtime, self.observation, queue_index) {
+                    QueueState::Closing { task, .. } => break task,
+                    QueueState::Retained(queue) => queue,
                 };
                 if !pending_observed {
                     observation::group_event(
@@ -114,21 +165,23 @@ impl Cleanup {
                 if Instant::now() >= deadline {
                     return Err("fixture queue still has a live owner after 120 seconds".into());
                 }
+                state = QueueState::Retained(queue);
                 std::thread::sleep(Duration::from_millis(1));
             };
             let remaining = deadline.saturating_duration_since(Instant::now());
             observation::group_event(
                 self.observation,
-                Kind::QueueCloseStarted,
+                Kind::QueueJoinWaitStarted,
                 Some(queue_index),
                 0,
             );
             let close_result = runtime.block_on(async {
-                tokio::time::timeout(remaining, queue.close())
+                tokio::time::timeout(remaining, task)
                     .await
                     .map_err(|_| {
                         "fixture queue scheduler did not terminate in 120 seconds".to_owned()
                     })?
+                    .map_err(|error| format!("fixture queue close task failed: {error}"))?
                     .map_err(|error| format!("fixture queue scheduler join failed: {error}"))
             });
             if close_result.is_err() {
@@ -276,19 +329,52 @@ impl FixtureGroup {
     pub(crate) fn retain_queue(
         &self,
         runtime: &Arc<tokio::runtime::Runtime>,
-        queue: &Arc<keelshell_session::sftp::TransferQueue>,
+        queue: &Arc<TransferQueue>,
     ) {
         let mut queues = self.queues.lock().checked("retain actual fixture queue");
         if !queues
             .iter()
-            .any(|registered| Arc::ptr_eq(&registered.queue, queue))
+            .any(|registered| matches!(&registered.state, QueueState::Retained(owned) if Arc::ptr_eq(owned, queue)))
         {
             queues.push(RegisteredQueue {
                 runtime: runtime.clone(),
-                queue: queue.clone(),
+                state: QueueState::Retained(queue.clone()),
+                retirement_observed: false,
             });
             observation::group_event(self.observation, Kind::QueueRegistered, None, queues.len());
         }
+    }
+
+    /// Nonblocking GPUI poll. Leave sibling runtimes and admission untouched.
+    pub(super) fn retired_queues_closed(&self, runtime: &Arc<tokio::runtime::Runtime>) -> bool {
+        let mut queues = match self.queues.try_lock() {
+            Ok(queues) => queues,
+            Err(TryLockError::WouldBlock) => return false,
+            Err(TryLockError::Poisoned(_)) => panic!("fixture queue registry poisoned"),
+        };
+        let mut complete = true;
+        for mut entry in std::mem::take(&mut *queues) {
+            if Arc::ptr_eq(&entry.runtime, runtime) {
+                let index = queues.len() + 1;
+                entry.state = entry.state.try_close(runtime, self.observation, index);
+                if let QueueState::Retained(queue) = &entry.state
+                    && !entry.retirement_observed
+                {
+                    // This sample belongs to a live fixture. The final release
+                    // records its own first failed unwrap independently.
+                    observation::group_event(
+                        self.observation,
+                        Kind::QueueRetirementPending,
+                        Some(index),
+                        Arc::strong_count(queue),
+                    );
+                    entry.retirement_observed = true;
+                }
+                complete &= entry.state.succeeded();
+            }
+            queues.push(entry);
+        }
+        complete
     }
 }
 
@@ -330,6 +416,92 @@ mod tests {
     }
 
     #[test]
+    fn retired_queues_close_per_runtime_and_accept_another_registration() {
+        let first = Arc::new(runtime());
+        let sibling = Arc::new(runtime());
+        let group = FixtureGroup::acquire(&first);
+        let server = super::super::test_server::Server::new(&first);
+        let session = server.connect(&first);
+        let other = super::super::test_server::Server::new(&sibling);
+        let other_session = other.connect(&sibling);
+        let register = |runtime: &Arc<tokio::runtime::Runtime>,
+                        session: &keelshell_session::SshSession| {
+            let queue = runtime.block_on(async {
+                let sftp = Arc::new(session.sftp().await.checked("queue control SFTP"));
+                Arc::new(sftp.transfer_queue())
+            });
+            group.retain_queue(runtime, &queue);
+            group.retain_queue(runtime, &queue);
+            assert_eq!(Arc::strong_count(&queue), 2, "registered only once");
+            assert!(!group.retired_queues_closed(runtime));
+            assert_eq!(Arc::strong_count(&queue), 2, "still externally owned");
+        };
+        let drain = |runtime: &Arc<tokio::runtime::Runtime>,
+                     peer: &super::super::test_server::Server| {
+            runtime.block_on(async {
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    while !group.retired_queues_closed(runtime)
+                        || peer.active.load(Ordering::Acquire) != 0
+                    {
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await
+                .checked("scheduler joined and real SFTP stream released");
+            });
+            assert!(group.retired_queues_closed(runtime));
+        };
+        register(&sibling, &other_session);
+        for _ in 0..2 {
+            register(&first, &session);
+            drain(&first, &server);
+            assert_eq!(other.active.load(Ordering::Acquire), 1);
+            assert!(!session.is_closed());
+        }
+        drain(&sibling, &other);
+        assert!(!other_session.is_closed());
+        assert_eq!(
+            group.queues.lock().checked("retained close receipts").len(),
+            3
+        );
+    }
+
+    #[test]
+    fn failed_or_aborted_early_close_keeps_admission_closed() {
+        let runtime = Arc::new(runtime());
+        for abort in [false, true] {
+            let admission = Arc::new(tokio::sync::Semaphore::new(1));
+            let permit = admission
+                .clone()
+                .try_acquire_owned()
+                .checked("private failure permit");
+            let task = if abort {
+                let task = runtime.spawn(std::future::pending());
+                task.abort();
+                task
+            } else {
+                runtime.spawn(async { Err(keelshell_session::SessionError::Worker) })
+            };
+            let state = QueueState::Closing {
+                task,
+                succeeded: Arc::new(AtomicBool::new(false)),
+            };
+            assert!(!state.succeeded());
+            let cleanup = Cleanup {
+                permit: Some(permit),
+                queues: vec![RegisteredQueue {
+                    runtime: runtime.clone(),
+                    state,
+                    retirement_observed: false,
+                }],
+                observation: observation::GroupId::UNOBSERVED,
+            };
+            assert!(cleanup.finish().is_err());
+            assert!(admission.try_acquire_owned().is_err());
+        }
+    }
+
+    #[test]
     fn registered_live_queue_keeps_admission_until_last_reference_and_scheduler_join() {
         use keelshell_session::sftp::{TransferEvent, TransferSpec};
         let runtime = Arc::new(runtime());
@@ -359,6 +531,7 @@ mod tests {
             .checked("actual existing local resume plan");
         let queue = Arc::new(runtime.block_on(async { sftp.clone().transfer_queue() }));
         group.retain_queue(&runtime, &queue);
+        assert!(!group.retired_queues_closed(&runtime));
         let mut job = runtime
             .block_on(queue.enqueue_resume(plan))
             .checked("real admitted continuation");

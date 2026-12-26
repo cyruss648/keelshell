@@ -25,11 +25,19 @@ macOS 与 Linux arm64 已通过默认隔离目录和合成项目目录回环、�
 三种 API 协议的普通、严格 SSE 和六类负向结果也已按本轮 AI 输入核对。
 macOS 局部窗口和本机工程门禁已通过，[本机回执](testing/records/2026-12-27-local-agent-gates.json)
 包括 Rust 3,624 项、Python 562 项和另外启用的 24 项 OpenSSH 验收。
-外部 Claude Code 在 macOS、Codex 在 Linux 已验证默认拒绝。Windows 原生执行、
-外部客户端授权后的操作、完整跨平台桌面、签名和发行仍单独跟踪。
+后续以 [98b5584b 的原生门禁](https://github.com/cyruss648/keelshell/actions/runs/52011247451)
+和[外部客户端与桌面授权记录](testing/records/2026-12-27-mcp-client-acceptance.md)接续。
+Windows x64、ARM64 各通过两款实装 CLI 的 8 项受控回环和 1 项认证拒绝。
+macOS 上的 Claude Code 与 Linux 上的 Codex 已完成 24 轮受控拒绝与模拟批准，
+客户端下一次请求含待审结果后，测试桌面才点击。核对拒绝、成功或文件读回后，再撤权或替换认证连接。
+Codex 3 轮确认匹配取消通知。Claude 直连 3 轮确认信号退出及桌面回收，常驻中继严格实验 0/10。
+[本轮回执](testing/records/2026-12-27-mcp-client-evidence.json)含 3,638 项 Rust 通过、
+89 项忽略、569 项脚本测试中 3 项跳过，另有 24 项 OpenSSH 和 57 项打包回归通过。
+人工审批、完整跨平台桌面、签名和发行仍开放。
 
 [ADR 0172](adr/0172-local-ask-preview-and-owned-cleanup.md)说明预览、审核与清理回执的关系。
 [ADR 0173](adr/0173-async-windows-and-transport-fixtures.md)记录异步开窗、精确输入与 SSH/SFTP 回归约束。
+[ADR 0174](adr/0174-mcp-companion-and-transfer-test-lifetimes.md)区分进程退出、桌面撤权和传输释放。
 
 ## 2026-12-11 接续入口
 

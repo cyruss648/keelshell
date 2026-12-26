@@ -25,7 +25,8 @@ fn probe_review(h: &Harness, cx: &mut TestAppContext) -> Operation {
 async fn archive_tools_require_complete_review_and_run_once_without_sftp(cx: &mut TestAppContext) {
     let h = Harness::new(cx);
     h.idle(cx).await;
-    let before = h.server.active.load(Ordering::Acquire);
+    // A short-lived subsystem could open and close between two live counts.
+    let requests = h.server.sftp_requests.load(Ordering::Acquire);
     h.click(cx, "review-archive-tool-inspection");
     probe_review(&h, cx);
     assert_eq!(calls(&h), 0);
@@ -73,7 +74,11 @@ async fn archive_tools_require_complete_review_and_run_once_without_sftp(cx: &mu
         assert!(!panel.window_close_busy());
         assert!(panel.transfer.is_none());
     });
-    assert_eq!(h.server.active.load(Ordering::Acquire), before);
+    cx.wait_for(h.window, Duration::from_secs(5), |_, _| {
+        h.server.active.load(Ordering::Acquire) == 0
+    })
+    .await;
+    assert_eq!(h.server.sftp_requests.load(Ordering::Acquire), requests);
     assert_eq!(h.server.filesystem.atomic_writes_started(), 0);
 }
 

@@ -1031,7 +1031,8 @@ async fn suspension_cancels_all_jobs_and_revokes_a_new_pending_review(cx: &mut T
     });
     hold.release();
     cx.wait_for(h.window, Duration::from_secs(5), |_, _| {
-        h.server.active.load(Ordering::Acquire) == 0
+        h.mutation_group.retired_queues_closed(&h.runtime)
+            && h.server.active.load(Ordering::Acquire) == 0
     })
     .await;
     h.missing("/retire-one.bin");

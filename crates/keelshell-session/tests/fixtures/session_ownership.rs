@@ -17,7 +17,7 @@ use russh::{
     keys::{HashAlg, PrivateKey, ssh_key::Algorithm},
     server,
 };
-use tokio::{net::TcpListener, task::JoinHandle};
+use tokio::{net::TcpListener, sync::watch, task::JoinHandle};
 use zeroize::Zeroizing;
 
 #[derive(Default)]
@@ -26,11 +26,14 @@ struct Observed {
     init_delay: AtomicUsize,
     init_started: AtomicBool,
     init_finished: AtomicBool,
+    init_dropped: AtomicBool,
     opened: Mutex<Vec<ChannelId>>,
     closed: Mutex<HashSet<ChannelId>>,
     disconnected: AtomicBool,
     stall_next_sftp: AtomicBool,
     stalled_write: AtomicBool,
+    active_writers: AtomicUsize,
+    pending_writes: AtomicUsize,
     stalled_bytes: AtomicUsize,
 }
 
@@ -39,9 +42,30 @@ struct Delayed {
     observed: Arc<Observed>,
     tasks: Vec<JoinHandle<()>>,
     unconfirmed: Vec<server::ChannelOpenHandle>,
-    stalled_channels: HashMap<ChannelId, JoinHandle<()>>,
-    stalled_packets: HashMap<ChannelId, PacketMonitor>,
+    stalled_channels: HashMap<ChannelId, StalledChannel>,
 }
+
+// russh-sftp starts a detached packet loop. The future returned by run()
+// only launches it. Keep a distinct owner for each stalled subsystem so
+// CLOSE, channel replacement and peer teardown all wake its actual handler.
+struct StalledChannel {
+    _owner: watch::Sender<()>,
+    packets: PacketMonitor,
+}
+impl StalledChannel {
+    fn pair(observed: Arc<Observed>) -> (Self, StalledWrites) {
+        let (owner, released) = watch::channel(());
+        observed.active_writers.fetch_add(1, Ordering::AcqRel);
+        (
+            Self {
+                _owner: owner,
+                packets: PacketMonitor::default(),
+            },
+            StalledWrites { observed, released },
+        )
+    }
+}
+
 #[derive(Default)]
 struct PacketMonitor {
     header: Vec<u8>,
@@ -82,9 +106,6 @@ impl Drop for Delayed {
         for task in &self.tasks {
             task.abort();
         }
-        for task in self.stalled_channels.values() {
-            task.abort();
-        }
     }
 }
 impl server::Handler for Delayed {
@@ -102,6 +123,11 @@ impl server::Handler for Delayed {
         reply: server::ChannelOpenHandle,
         _: &mut server::Session,
     ) -> Result<(), Self::Error> {
+        // A reused numeric id cannot inherit a previous packet header or CLOSE.
+        self.stalled_channels.remove(&channel.id());
+        if let Ok(mut closed) = self.observed.closed.lock() {
+            closed.remove(&channel.id());
+        }
         if let Ok(mut opened) = self.observed.opened.lock() {
             opened.push(channel.id());
         }
@@ -125,9 +151,7 @@ impl server::Handler for Delayed {
             closed.insert(id);
         }
         self.inner.channels.remove(&id);
-        if let Some(task) = self.stalled_channels.remove(&id) {
-            task.abort();
-        }
+        self.stalled_channels.remove(&id);
         Ok(())
     }
     fn adjust_window(&mut self, id: ChannelId, current: u32) -> u32 {
@@ -146,14 +170,11 @@ impl server::Handler for Delayed {
         data: &[u8],
         _: &mut server::Session,
     ) -> Result<(), Self::Error> {
-        if self.stalled_channels.contains_key(&id) {
+        if let Some(channel) = self.stalled_channels.get_mut(&id) {
             self.observed
                 .stalled_bytes
                 .fetch_add(data.len(), Ordering::Release);
-            self.stalled_packets
-                .entry(id)
-                .or_default()
-                .observe(data, &self.observed);
+            channel.packets.observe(data, &self.observed);
         }
         Ok(())
     }
@@ -199,14 +220,9 @@ impl server::Handler for Delayed {
                 .remove(&id)
                 .ok_or(russh::Error::Disconnect)?;
             session.channel_success(id)?;
-            let observed = self.observed.clone();
-            self.stalled_channels.insert(
-                id,
-                tokio::spawn(async move {
-                    let _ = russh_sftp::server::run(channel.into_stream(), StalledWrites(observed))
-                        .await;
-                }),
-            );
+            let (owner, handler) = StalledChannel::pair(self.observed.clone());
+            self.stalled_channels.insert(id, owner);
+            russh_sftp::server::run(channel.into_stream(), handler).await;
             return Ok(());
         }
         let delay = self.observed.init_delay.swap(0, Ordering::AcqRel);
@@ -224,11 +240,9 @@ impl server::Handler for Delayed {
             .ok_or(russh::Error::Disconnect)?;
         session.channel_success(id)?;
         let observed = self.observed.clone();
-        self.tasks.push(tokio::spawn(async move {
-            let _ =
-                russh_sftp::server::run(channel.into_stream(), DelayedVersion { delay, observed })
-                    .await;
-        }));
+        // Keep the original finite delay even after CLOSE. The test requires
+        // the late VERSION attempt as well as retirement of the actual handler.
+        russh_sftp::server::run(channel.into_stream(), DelayedVersion { delay, observed }).await;
         Ok(())
     }
 }
@@ -236,6 +250,11 @@ impl server::Handler for Delayed {
 struct DelayedVersion {
     delay: usize,
     observed: Arc<Observed>,
+}
+impl Drop for DelayedVersion {
+    fn drop(&mut self) {
+        self.observed.init_dropped.store(true, Ordering::Release);
+    }
 }
 impl russh_sftp::server::Handler for DelayedVersion {
     type Error = russh_sftp::protocol::StatusCode;
@@ -254,7 +273,15 @@ impl russh_sftp::server::Handler for DelayedVersion {
     }
 }
 
-struct StalledWrites(Arc<Observed>);
+struct StalledWrites {
+    observed: Arc<Observed>,
+    released: watch::Receiver<()>,
+}
+impl Drop for StalledWrites {
+    fn drop(&mut self) {
+        self.observed.active_writers.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 impl russh_sftp::server::Handler for StalledWrites {
     type Error = russh_sftp::protocol::StatusCode;
     fn unimplemented(&self) -> Self::Error {
@@ -286,8 +313,16 @@ impl russh_sftp::server::Handler for StalledWrites {
         _: u64,
         _: Vec<u8>,
     ) -> Result<russh_sftp::protocol::Status, Self::Error> {
-        self.0.stalled_write.store(true, Ordering::Release);
-        std::future::pending().await
+        self.observed.pending_writes.fetch_add(1, Ordering::AcqRel);
+        // A closed watch also wakes any following request already in the pipe.
+        // The independent fallback cannot satisfy the release assertion.
+        if matches!(
+            tokio::time::timeout(Duration::from_secs(20), self.released.changed()).await,
+            Ok(Err(_))
+        ) {
+            self.observed.pending_writes.fetch_sub(1, Ordering::AcqRel);
+        }
+        Err(Self::Error::Failure)
     }
 }
 
@@ -356,7 +391,6 @@ async fn serve() -> Result<Server, Box<dyn Error>> {
             tasks: Vec::new(),
             unconfirmed: Vec::new(),
             stalled_channels: HashMap::new(),
-            stalled_packets: HashMap::new(),
         };
         if let Ok(mut running) = server::run_stream(config, socket, handler).await {
             let handle = running.handle();
@@ -469,6 +503,7 @@ async fn sftp_initialization_cancellation_closes_stream_before_late_version()
         "channel cleanup must not wait for SFTP version"
     );
     wait_until(|| server.observed.init_finished.load(Ordering::Acquire)).await?;
+    wait_until(|| server.observed.init_dropped.load(Ordering::Acquire)).await?;
     assert!(!session.is_closed());
     assert_eq!(
         session.exec("after cancelled init").await?.stdout,
@@ -541,6 +576,8 @@ async fn high_level_close_or_drop_cancels_a_zero_window_sftp_writer() -> Result<
             );
         wait_until(|| {
             server.observed.stalled_write.load(Ordering::Acquire)
+                && server.observed.pending_writes.load(Ordering::Acquire) > 0
+                && server.observed.active_writers.load(Ordering::Acquire) == 1
                 && server.observed.stalled_bytes.load(Ordering::Acquire) >= 64 * 1024
         })
         .await.inspect_err(|_| {
@@ -572,11 +609,13 @@ async fn high_level_close_or_drop_cancels_a_zero_window_sftp_writer() -> Result<
             // The live session and write task still hold their owners here.
             // Explicit close must work without relying on their subsequent Drop.
             wait_until(|| server.was_closed(channel)).await?;
+            wait_for_writer_drop(&server).await?;
         }
         drop(sftp);
         writing.abort();
         let _ = writing.await;
         wait_until(|| server.was_closed(channel)).await?;
+        wait_for_writer_drop(&server).await?;
         assert!(
             !session.is_closed(),
             "normal SFTP release must preserve SSH"
@@ -588,4 +627,53 @@ async fn high_level_close_or_drop_cancels_a_zero_window_sftp_writer() -> Result<
         session.close().await?;
     }
     Ok(())
+}
+
+async fn wait_for_writer_drop(server: &Server) -> Result<(), Box<dyn Error>> {
+    wait_until(|| server.observed.active_writers.load(Ordering::Acquire) == 0).await?;
+    assert_eq!(server.observed.pending_writes.load(Ordering::Acquire), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn peer_shutdown_releases_an_entered_sftp_write() -> Result<(), Box<dyn Error>> {
+    let server = serve().await?;
+    let session = SshSession::connect(server.options(Duration::from_secs(10))).await?;
+    let sftp = session.sftp().await?;
+    server
+        .observed
+        .stall_next_sftp
+        .store(true, Ordering::Release);
+    let writing = tokio::spawn(async move { sftp.write("/blocked", b"fixture").await });
+    wait_until(|| server.observed.pending_writes.load(Ordering::Acquire) > 0).await?;
+    assert!(!writing.is_finished());
+    assert_eq!(server.observed.active_writers.load(Ordering::Acquire), 1);
+    server.stop.send_replace(true);
+    wait_until(|| server.observed.disconnected.load(Ordering::Acquire)).await?;
+    wait_for_writer_drop(&server).await?;
+    assert!(
+        tokio::time::timeout(Duration::from_secs(5), writing)
+            .await??
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn replacing_a_stalled_channel_keeps_packet_and_release_state_per_generation() {
+    let observed = Arc::new(Observed::default());
+    let (mut owner, first) = StalledChannel::pair(observed.clone());
+    owner.packets.observe(&[0, 0, 0], &observed);
+    let mut channels = HashMap::from([(1, owner)]);
+    let (owner, next) = StalledChannel::pair(observed.clone());
+    channels.insert(1, owner);
+    assert!(first.released.has_changed().is_err());
+    drop(first);
+    assert_eq!(observed.active_writers.load(Ordering::Acquire), 1);
+    assert!(matches!(next.released.has_changed(), Ok(false)));
+    assert!(channels[&1].packets.header.is_empty());
+    drop(channels);
+    assert!(next.released.has_changed().is_err());
+    drop(next);
+    assert_eq!(observed.active_writers.load(Ordering::Acquire), 0);
 }

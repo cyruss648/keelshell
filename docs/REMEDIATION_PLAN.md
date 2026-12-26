@@ -16,13 +16,15 @@
 - 工作树：评审开始时干净
 - 发布基线：`v0.1.0` 指向 `5b4b88a1`
 - 产品定位：开发预览中的远程 SSH/SFTP 工作区与审阅式 AI 助手
-- 本轮从 `a57e210dda7456f43ccd2a51175870f214b66ac9` 继续。当前验收以[安装记录](testing/records/2026-12-27-local-agent-acceptance.md)和[脱敏回执](testing/records/2026-12-27-local-agent-evidence.json)为准。早期记录仅适用于各自源码。
+- 安装环境切片从 `a57e210dda7456f43ccd2a51175870f214b66ac9` 继续。该轮以[安装记录](testing/records/2026-12-27-local-agent-acceptance.md)和[脱敏回执](testing/records/2026-12-27-local-agent-evidence.json)为准。早期记录仅适用于各自源码。
+
+- 外部 MCP 和进程回收切片接续 [98b5584b](https://github.com/cyruss648/keelshell/commit/98b5584bb1e602203efa354cf9147dffa61b777e)。[分平台结果与接续步骤](testing/records/2026-12-27-mcp-client-acceptance.md)保留严格失败、受控回环和待验收项。
 
 ## 3. 总体判断
 
 当前没有发现已确认的源码 P0 或 P1 缺陷。核心 SSH/SFTP、终端、文件、监控、隧道、AI 和 MCP 的工程实现较完整，安全审核、host key fail-closed、未知结果隔离和凭据保护设计成熟。
 
-当前网关三协议已通过正向与六类负向验证。macOS 和 Linux arm64 上的两款原生 CLI 均已通过受控回环及真实网关验证。后续重点为 Windows 实际运行、外部 MCP 客户端、三平台桌面、严格 Zmodem、长流程网络与文件操作、辅助技术、签名及安装升级回滚。
+当前网关三协议已通过正向与六类负向验证。macOS 和 Linux arm64 上的两款原生 CLI 均已通过受控回环及真实网关验证。Windows x64、ARM64 的两款实装 CLI 通过受控回环。后续重点为外部 MCP 中断与原生桌面、三平台主路径、严格 Zmodem、长流程网络与文件操作、辅助技术、签名及安装升级回滚。
 
 如果外部对标目标包含本地终端、串口或 RDP，需要把它们作为单独的产品范围扩展。当前仓库合同明确聚焦远程 SSH。
 
@@ -49,7 +51,7 @@
 | P1-01 | 三平台主路径 | OPEN | macOS、Windows、Linux 真实桌面完成启动、连接、终端输入、SFTP、编辑、关闭和自然退出 |
 | P1-02 | AI 流式体验 | PASSED_S1 | API 已完成审核绑定的 `stream=true` 预览、三协议 SSE 解码、有界背压、取消、增量正文和审核态 UI。真实供应商见 P1-03，安装环境见 P1-04，原生桌面单列 |
 | P1-03 | 真实供应商验收 | PASSED_S3 | 三协议各覆盖普通、严格 SSE、拒绝、限流、超时、取消、空回复和错误模型。超时和取消只确认客户端结果，详见第 11.3 节 |
-| P1-04 | 外部 AI/MCP 闭环 | IN_PROGRESS | 两款 CLI 在 macOS 与 Linux arm64 通过 S2 和 S3，macOS 原生窗口局部 S4。Windows 原生与外部 MCP 客户端分别签收，详见[安装记录](testing/records/2026-12-27-local-agent-acceptance.md) |
+| P1-04 | 外部 AI/MCP 闭环 | IN_PROGRESS | 两款 CLI 在 macOS 与 Linux arm64 通过 S2 和 S3，macOS 原生窗口局部 S4。Windows x64 和 ARM64 已通过实装回环。外部客户端按[授权和中断记录](testing/records/2026-12-27-mcp-client-acceptance.md)分项签收 |
 | P1-05 | 发行安全链 | OPEN | 六目标包完成架构、签名、公证或平台等价验证、隔离安装、升级、回滚和重启 |
 
 ### P2 产品可用性和协议完成项
@@ -85,9 +87,9 @@
 | 监控和网络诊断 | 已实现 | S1/S2，部分 S3 | 发行版差异、长采样、取消和原生可读性 |
 | 隧道 | 已实现 | S1/S2 | 真实远端恢复、owner 失效和多窗口 |
 | API AI | 流式预览、审核与取消 | S1/S2，当前网关 S3 | 其他网关、费用与配额、三平台完整交互 |
-| Local Agent | 增量、清理与登录隔离 | macOS 和 Linux arm64 S2/S3，macOS 局部 S4 | Windows 原生、更多 CLI 版本和其余平台窗口 |
+| Local Agent | 增量、清理与登录隔离 | macOS 和 Linux arm64 S2/S3，Windows 双架构 S2，macOS 局部 S4 | Windows 真实网关、其他版本与跨平台窗口 |
 | Agent 审核 | 已实现 | S1/S2 | 真实多轮业务验收 |
-| 外部 MCP | 已实现 | S1/S2，局部原生 | 真实外部客户端和撤权重连闭环 |
+| 外部 MCP | 已实现 | S1/S2，实装客户端受控回环 | 人工审核、安装发现、完整重连界面与异常矩阵 |
 | 知识库与片段 | 已实现 | S1/S2 | 跨设备同步和更多复用场景 |
 | 发行安装 | 部分实现 | S5 局部 macOS | 签名、公证、六目标安装升级回滚 |
 | 本地终端、串口、RDP | 当前不在范围 | 产品合同 | 若目标要求完整替代，需要新增路线 |
@@ -199,10 +201,11 @@
 | CLI 协议、增量、取消 | AI 与应用集成 | PASSED_S3 | 两平台两款 CLI 各成功与首段取消一次，成功均核对逐段重建，取消均核对清理 |
 | 登录隔离 | 安装环境与本机回环 | PASSED_S2 | 两平台共 16 项，另有 2 项认证负例。覆盖隔离及指定目录、认证头、工具与上下文边界 |
 | macOS 窗口 | 桌面验收 | 局部 S4 | 使用真实 CLI 和受控回环检查预览、审核锁、取消、终态与退出。三平台主路径另见 P1-01 |
-| Windows 进程 | 平台验收 | VERIFYING | x64、ARM64 已交叉检查与链接。Windows 原生 Job 和实际 CLI 分开记账 |
+| Windows 进程 | 平台验收 | PASSED_S2 | x64、ARM64 各 8 项实装 CLI 和 1 项认证拒绝通过。两种栈、就绪与后代进程回收逐项核对，未运行 Windows 真实网关或 GUI |
 | 依赖与兼容性 | 工作区、传输、窗口 | 本机通过 | 37 个直接依赖已核对。窗口预留、配置原值及 SSH/SFTP 见 [ADR 0173](adr/0173-async-windows-and-transport-fixtures.md)，[本机全仓与 24 项 OpenSSH](testing/records/2026-12-27-local-agent-gates.json) 已通过 |
 | 外部 MCP 默认拒绝 | 独立场景 | 局部 S2 | macOS Claude Code、Linux Codex 发现 8 项工具，空参数会话查询得到拒绝。macOS Codex 外部客户端在设备偏好同步时中止 |
-| 外部 MCP 授权后操作 | 独立场景 | OPEN | 需在受控环境覆盖授权、读取、人工提案、撤权、重连、取消和退出 |
+| 外部 MCP 授权后操作 | 独立场景 | 局部 S2 | Codex 与 Claude Code 拒绝与模拟批准 24/24，客户端请求含待审结果后再模拟决定，批准前无提案效果，发布及认证重连后核对文件。人工审批与业务读回仍开放 |
+| 外部 MCP 中断 | 客户端和桌面 | PARTIAL | 中继 3/3 收到 Codex 发出的匹配取消通知。Claude Code 直连 3/3 观察到伴随进程信号退出，未观察协议帧。常驻中继严格检查 0/10。[进程与桌面证据](testing/records/2026-12-27-mcp-client-evidence.json)分列 |
 
-跨会话接续先查[本轮安装记录](testing/records/2026-12-27-local-agent-acceptance.md)中的输入摘要、
+跨会话接续先查[外部客户端记录](testing/records/2026-12-27-mcp-client-acceptance.md)和[本轮安装记录](testing/records/2026-12-27-local-agent-acceptance.md)中的输入摘要、
 失败与修复、平台边界及复现命令。若输入已变更，按受影响范围重新取证。

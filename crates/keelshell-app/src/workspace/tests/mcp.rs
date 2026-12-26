@@ -3,6 +3,8 @@
 mod action_history;
 #[path = "mcp_client_settings.rs"]
 mod client_settings;
+#[path = "mcp_companion_process.rs"]
+mod companion_process;
 #[path = "mcp_file_changes.rs"]
 mod file_changes;
 #[path = "mcp_first_proposal.rs"]
@@ -58,6 +60,7 @@ struct Harness {
     files: file_peer::Server,
     runtime: Arc<tokio::runtime::Runtime>,
     initial_writes: usize,
+    initial_mutations: usize,
     file_mutation_group: Option<Arc<crate::files::fixture_group::FixtureGroup>>,
 }
 
@@ -169,6 +172,7 @@ impl Harness {
             cx.notify();
         });
         let initial_writes = files.filesystem.transfer_writes_started();
+        let initial_mutations = files.filesystem.mutation_requests();
         Self {
             fixture,
             panes,
@@ -176,6 +180,7 @@ impl Harness {
             files,
             runtime,
             initial_writes,
+            initial_mutations,
             file_mutation_group: None,
         }
     }

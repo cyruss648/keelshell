@@ -103,7 +103,7 @@ def native(path, label):
     return path
 
 
-def run(label, command, *, timeout=30, cwd=ROOT, env=None):
+def run(label, command, *, timeout=30, cwd=ROOT, env=None, failure_source=None):
     # Neither Rust panic messages nor arbitrary compiler output belong in a receipt.
     try:
         result = subprocess.run(command, env=env, cwd=cwd, stdin=subprocess.DEVNULL,
@@ -129,6 +129,13 @@ def run(label, command, *, timeout=30, cwd=ROOT, env=None):
                 in_list = line == b"failures:"
         failed = [name for name in sorted(allowed)
                   if name.encode() in listed or f"test {name} ... FAILED".encode() in lines]
+        if failure_source is not None:
+            # A timeout inside GPUI's wait_for hides the caller. Return only
+            # the first bounded source line number, never a path or panic text.
+            pattern = rb"(?:^|[/\\])" + re.escape(failure_source.encode()) + rb":([1-9][0-9]{0,3}):[0-9]+\b"
+            site = re.search(pattern, result.stdout, re.MULTILINE)
+            if site:
+                failed.append("line_" + site[1].decode("ascii"))
         raise CheckFailed("_".join([f"{label}_exit_{result.returncode}", *failed]))
     return result.stdout.decode("utf-8")
 

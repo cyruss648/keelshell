@@ -5,6 +5,7 @@ use russh::{
     keys::{HashAlg, PrivateKey, ssh_key::private::Ed25519Keypair},
     server,
 };
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     sync::{
@@ -44,12 +45,9 @@ impl<T, E: std::fmt::Debug> Checked<T> for Result<T, E> {
     }
 }
 
-struct LiveSubsystem(Arc<AtomicUsize>);
-impl Drop for LiveSubsystem {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
-    }
-}
+#[path = "sftp_test_stream.rs"]
+mod sftp_test_stream;
+pub(crate) use sftp_test_stream::tracked_subsystem;
 
 struct Peer {
     channels: HashMap<ChannelId, Channel<server::Msg>>,
@@ -60,6 +58,7 @@ struct Peer {
     archive_tools: Arc<archive_tools_fixture::Fixture>,
     archive_validation: Arc<archive_tools_fixture::Fixture>,
     exec_requests: Arc<AtomicUsize>,
+    non_monitor_exec: Arc<AtomicUsize>,
     server_archives: Arc<server_archive_fixture::Fixture>,
 }
 impl server::Handler for Peer {
@@ -100,12 +99,10 @@ impl server::Handler for Peer {
         };
         session.channel_success(id)?;
         self.sftp_requests.fetch_add(1, Ordering::AcqRel);
-        self.active.fetch_add(1, Ordering::AcqRel);
-        let guard = LiveSubsystem(self.active.clone());
+        let stream = tracked_subsystem(channel.into_stream(), &self.active);
         let filesystem = self.filesystem.clone();
         self.jobs.spawn(async move {
-            let _guard = guard;
-            russh_sftp::server::run(channel.into_stream(), filesystem).await;
+            russh_sftp::server::run(stream, filesystem).await;
         });
         Ok(())
     }
@@ -116,6 +113,18 @@ impl server::Handler for Peer {
         command: &[u8],
         session: &mut server::Session,
     ) -> Result<(), Self::Error> {
+        // Reconnect starts a monitor even if no MCP command was approved. Pin
+        // the complete POSIX_PROBE from keelshell-session/src/monitor/platform.rs
+        // so a prefix or an appended command cannot count as the probe.
+        const PROBE_SHA256: [u8; 32] = [
+            0xc2, 0x1c, 0x2b, 0x79, 0x6f, 0x96, 0xa4, 0x7b, 0x4f, 0xb9, 0xb4, 0xc3, 0xc2, 0xfd,
+            0x69, 0x0c, 0xe0, 0x64, 0x80, 0xbc, 0x25, 0x39, 0x35, 0x04, 0x10, 0x0d, 0x27, 0xba,
+            0xe4, 0x6d, 0x72, 0x32,
+        ];
+        if Sha256::digest(command).as_slice() != PROBE_SHA256 {
+            self.non_monitor_exec.fetch_add(1, Ordering::Relaxed);
+        }
+        // Publish the classification before observers see the new total.
         self.exec_requests.fetch_add(1, Ordering::AcqRel);
         if let Some(recipe) = self.server_archives.lookup(command) {
             let Some(channel) = self.channels.remove(&id) else {
@@ -182,6 +191,7 @@ pub(crate) struct Server {
     pub(super) archive_tools: Arc<archive_tools_fixture::Fixture>,
     pub(super) archive_validation: Arc<archive_tools_fixture::Fixture>,
     pub(super) exec_requests: Arc<AtomicUsize>,
+    non_monitor_exec: Arc<AtomicUsize>,
     #[cfg(unix)]
     pub(super) server_archives: Arc<server_archive_fixture::Fixture>,
     address: std::net::SocketAddr,
@@ -195,6 +205,16 @@ impl Drop for Server {
     }
 }
 impl Server {
+    /// Count SSH exec attempts independently of SFTP activity on this peer.
+    pub(crate) fn exec_request_count(&self) -> usize {
+        self.exec_requests.load(Ordering::Acquire)
+    }
+
+    /// Only the exact, read-only platform probe is excluded from this count.
+    pub(crate) fn non_monitor_exec_count(&self) -> usize {
+        self.non_monitor_exec.load(Ordering::Acquire)
+    }
+
     pub(crate) fn new(runtime: &tokio::runtime::Runtime) -> Self {
         let listener = runtime
             .block_on(TcpListener::bind("127.0.0.1:0"))
@@ -224,6 +244,8 @@ impl Server {
         let shared_archive_validation = archive_validation.clone();
         let exec_requests = Arc::new(AtomicUsize::new(0));
         let shared_exec_requests = exec_requests.clone();
+        let non_monitor_exec = Arc::new(AtomicUsize::new(0));
+        let shared_non_monitor_exec = non_monitor_exec.clone();
         let sftp_requests = Arc::new(AtomicUsize::new(0));
         let shared_sftp_requests = sftp_requests.clone();
         let server_archives = Arc::new(server_archive_fixture::Fixture::default());
@@ -254,6 +276,7 @@ impl Server {
                             archive_tools: shared_archive_tools.clone(),
                             archive_validation: shared_archive_validation.clone(),
                             exec_requests: shared_exec_requests.clone(),
+                            non_monitor_exec: shared_non_monitor_exec.clone(),
                             server_archives: shared_server_archives.clone(),
                         };
                         clients.spawn(async move {
@@ -275,6 +298,7 @@ impl Server {
             archive_tools,
             archive_validation,
             exec_requests,
+            non_monitor_exec,
             sftp_requests,
             #[cfg(unix)]
             server_archives,

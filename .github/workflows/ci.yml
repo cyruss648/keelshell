@@ -72,6 +72,10 @@ jobs:
           exit $LASTEXITCODE
       - name: Rust quality gate
         run: python scripts/check.py
+      # The real companion talks only to the isolated GPUI test and its
+      # loopback SSH peers. This step never starts a vendor CLI.
+      - name: Desktop MCP companion over owned SSH
+        run: python -B scripts/check_mcp_companion.py
       # The signed CLI downloads are opt-in. A normal CI run or a pull
       # request must not fetch or launch either vendor's distribution.
       - name: Windows installed CLI loopback
@@ -141,7 +145,29 @@ jobs:
           !cancelled() && steps.host.outcome == 'success'
         shell: bash
         run: |
-          cargo test --locked -p keelshell-session --lib --test ssh_loopback -- \
-            shell_output_ ssh::channel::tests:: session_lifecycle:: | tee shell-tests.txt
+          cargo test --locked -p keelshell-session --lib --test ssh_loopback --test remote_completion -- \
+            shell_output_ ssh::channel::tests:: session_lifecycle:: incoming_mutations:: session_ownership:: \
+            cancelled_read_and_stat_close_owned_subsystems_but_keep_shared_ssh \
+            stalled_query_uses_a_whole_operation_deadline --test-threads=4 | tee shell-tests.txt
           grep -F 'ssh::tests::shell_output_skips_empty_data_and_releases_a_blocked_reservation ... ok' shell-tests.txt
           grep -F 'session_lifecycle::coalesced_shell_output_is_bounded_and_ordered_before_exit ... ok' shell-tests.txt
+          test "$(grep -Fc 'test mutation_isolation::incoming_mutations::' shell-tests.txt)" -eq 5
+          for case in \
+            invalid_and_unsupported_attempts_count_before_validation \
+            open_alone_can_mutate_even_without_a_write_packet \
+            read_only_handles_and_metadata_do_not_count \
+            remove_counts_while_held_before_validation \
+            writes_directory_changes_and_both_renames_count_once
+          do
+            grep -Fq "test mutation_isolation::incoming_mutations::${case} ... ok" shell-tests.txt
+          done
+          for case in \
+            session_ownership::sftp_initialization_cancellation_closes_stream_before_late_version \
+            session_ownership::high_level_close_or_drop_cancels_a_zero_window_sftp_writer \
+            session_ownership::peer_shutdown_releases_an_entered_sftp_write \
+            session_ownership::replacing_a_stalled_channel_keeps_packet_and_release_state_per_generation \
+            cancelled_read_and_stat_close_owned_subsystems_but_keep_shared_ssh \
+            stalled_query_uses_a_whole_operation_deadline
+          do
+            grep -Fq "test ${case} ... ok" shell-tests.txt
+          done

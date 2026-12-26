@@ -7,6 +7,13 @@ P1-04 已进入分平台验收。Codex 0.180.0 和 Claude Code 2.1.358 在 macOS
 全仓门禁第 6 轮通过。额外启用的 24 项 OpenSSH 通过，外部 Claude Code 与 Codex
 在对应平台分别确认未授权拒绝。参见[安装验收记录](2026-12-27-local-agent-acceptance.md)、
 [协议与 CLI 回执](2026-12-27-local-agent-evidence.json)和[本机门禁回执](2026-12-27-local-agent-gates.json)。
+后续 [98b5584b 原生 CI](https://github.com/cyruss648/keelshell/actions/runs/52011247451)
+已验证 Windows x64 和 ARM64 的实际 CLI、登录隔离和进程回收。
+[外部客户端与桌面授权](2026-12-27-mcp-client-acceptance.md)记录直接伴随进程、外部调用、SFTP 实际回收和严格失败。
+命令与文件的受控拒绝和模拟批准合计 24/24。Codex 中断通知 3/3，Claude Code 直连进程清理 3/3，
+常驻中继严格实验 0/10。第 8 轮失败的 7 项已在第 10、11 轮及 3 组并发复测中通过。
+[第 10、11 轮及客户端回执](2026-12-27-mcp-client-evidence.json)记录 3,638 项 Rust 通过、89 忽略、
+脚本 569 项中 3 项跳过、独立 OpenSSH 24 项和打包回归 57 项。
 下列历史计数和临时路径仅对应各自批次。
 
 ## 2026-12-26 批次
