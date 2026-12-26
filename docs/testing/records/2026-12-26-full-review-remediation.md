@@ -55,6 +55,7 @@
 | P2-07 | PASSED_S1 | 两项时序修复已完成，AI/MCP 聚焦测试各重复 20/20 通过，最终完整当前源码门禁已通过，app 主测试 1436 passed / 0 failed / 2 ignored |
 | P2-02 | PASSED_S1 | 工具栏、连接列表、会话标签和文件区具备有界横向滚动或窄宽度约束，新增 480×580 文件区与标签测试，workbench 专项 13 passed |
 | P3-02 | PASSED_S1 | core 导出共享 host 校验，session 直接复用并增加边界测试。core/session 改造后聚焦测试 687 passed，4 ignored |
+| P3-04 | CLOSED | [ADR0171](../../adr/0171-ai-knowledge-sync-boundary.md) 固化本地优先、显式导入、冲突处理、权限不继承和不恢复旧 SSH 授权的设计边界 |
 | P1-01 | BLOCKED_EXTERNAL | 需要 Windows/Linux 实体桌面和完整 macOS 矩阵 |
 | P1-03 | BLOCKED_EXTERNAL | 需要真实供应商账户和网络 |
 | P1-04 | BLOCKED_EXTERNAL | 需要真实 Codex/Claude 和外部 MCP 客户端 |
@@ -66,7 +67,7 @@
 - 改动文件：`crates/keelshell-app/src/files/view.rs`、`crates/keelshell-app/src/files/workspace_layout_tests.rs`、`crates/keelshell-app/src/workspace/library_view.rs`、`crates/keelshell-app/src/workspace/tests/session_tabs.rs`、`crates/keelshell-app/src/workspace/view.rs`。
 - 生产改动：文件浏览主体增加 `min_w_0()`，连接列表和会话标签横向滚动面增加轴向限制。
 - 新增验证：480×580 文件区几何和远端表格滚动 1 项通过，480×580 会话标签和活动关闭控件可达性 1 项通过，workbench 专项 13 项通过，app 严格 Clippy 无警告。
-- AI 流式复核：当前 API 发送路径只等待完整 `send_approved()` 回复，Local Agent 只传递生命周期阶段和最终正文。流式实现需要协议 fixtures、三套供应商事件解码、runtime bridge、审核态 UI、取消和背压验证，本批没有引入未接线 parser。
+- AI 流式复核：当前 API 发送路径只等待完整 `send_approved()` 回复，Local Agent 只传递生命周期阶段和最终正文。P3-04 的跨设备知识设计已由 ADR0171 固化，具体同步实现仍需单独路线。流式实现需要协议 fixtures、三套供应商事件解码、runtime bridge、审核态 UI、取消和背压验证，本批没有引入未接线 parser。
 - 当前状态：P2-02 继续为 `PASSED_S1`，P1-02 继续为 `OPEN`。第二批完整 `scripts/check.py` 已在提交 `876a427db9145e2e0a2461e254858a6919ccd1ac` 的源码上通过，日志为 `/tmp/keelshell-remediation-gate-r3.log`。
 
 ## 下一轮执行顺序
