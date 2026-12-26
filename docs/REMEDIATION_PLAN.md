@@ -71,7 +71,7 @@
 | P3-01 | 文档基线 | CLOSED | PROJECT_STATUS、HANDOFF、ROADMAP 和本计划均指向当前源码并保留历史边界 |
 | P3-02 | host 校验一致性 | PASSED_S1 | session API 与 core Connection 使用一致的 host 语法校验和 typed error |
 | P3-03 | 目标能力矩阵 | CLOSED | KeelShell 当前实现、验收层次、产品范围和目标能力单页可追踪 |
-| P3-04 | AI 知识跨设备设计 | OPEN | 明确同步模型、权限继承边界和不恢复旧 SSH 授权的产品决策 |
+| P3-04 | AI 知识跨设备设计 | CLOSED | ADR0171 明确本地优先、显式导入、冲突处理、权限不继承和不恢复旧 SSH 授权。具体同步实现仍需单独路线 |
 
 ## 6. 目标 SSH 工作区与 AI 能力矩阵
 
@@ -108,7 +108,7 @@
 
 ### 11.2 AI 流式边界复核
 
-当前 API 路径在 `keelshell-app/src/assistant.rs` 中只等待 `send_approved().await` 的完整回复。`keelshell-ai` 的三种供应商解析器和 Local Agent UI 也没有传递正文增量事件。直接增加解析器会形成未接线 API，且无法证明取消、背压、分块边界、密钥审计和审核链安全。因此本批不做半成品流式改动，`P1-02` 继续保持 `OPEN`，后续必须先补协议 fixtures、`ProviderStreamDecoder`、runtime bridge 事件和审核态 UI，再接入真实供应商矩阵。
+P3-04 的产品设计已在 [ADR0171](adr/0171-ai-knowledge-sync-boundary.md) 固化。当前 API 路径在 `keelshell-app/src/assistant.rs` 中只等待 `send_approved().await` 的完整回复。`keelshell-ai` 的三种供应商解析器和 Local Agent UI 也没有传递正文增量事件。直接增加解析器会形成未接线 API，且无法证明取消、背压、分块边界、密钥审计和审核链安全。因此本批不做半成品流式改动，`P1-02` 继续保持 `OPEN`，后续必须先补协议 fixtures、`ProviderStreamDecoder`、runtime bridge 事件和审核态 UI，再接入真实供应商矩阵。
 
 ## 7. 默认推进顺序
 
