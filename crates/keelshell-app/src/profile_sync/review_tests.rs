@@ -131,26 +131,24 @@ fn mount(
             .build()
             .checked(),
     );
-    cx.update(|cx| {
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(width), px(height)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |window, cx| {
-                cx.new(|cx| {
-                    let mut panel = ProfileSyncPanel::new(store, &state, runtime, window, cx);
-                    panel.complete(Ok(Report::Review(review)), window, cx);
-                    panel
-                })
-            },
-        )
-        .checked()
-    })
+    crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(width), px(height)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |window, cx| {
+            cx.new(|cx| {
+                let mut panel = ProfileSyncPanel::new(store, &state, runtime, window, cx);
+                panel.complete(Ok(Report::Review(review)), window, cx);
+                panel
+            })
+        },
+    )
+    .checked()
 }
 fn footer(window: &gpui_kit::Window, controls: &[&'static str]) {
     let body = window.find("profile-sync-body").bounds();

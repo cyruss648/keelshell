@@ -83,34 +83,34 @@ fn mount(cx: &mut TestAppContext, in_use: BTreeSet<Uuid>) -> Fixture {
     );
     let panel_path = path.clone();
     let panel_state = state_path.clone();
-    let (window, panel) = cx.update(|cx| {
+    cx.update(|cx| {
         gpui_kit::init(cx);
         crate::i18n::set_language(Language::ZhCn, cx);
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(1100.), px(820.)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |window, cx| {
-                cx.new(|cx| {
-                    VaultSettings::new(
-                        panel_path,
-                        panel_state,
-                        runtime,
-                        in_use,
-                        BTreeMap::from([(OWNER, "测试配置".to_owned())]),
-                        window,
-                        cx,
-                    )
-                })
-            },
-        )
-        .checked("mount vault maintenance")
     });
+    let (window, panel) = crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(1100.), px(820.)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |window, cx| {
+            cx.new(|cx| {
+                VaultSettings::new(
+                    panel_path,
+                    panel_state,
+                    runtime,
+                    in_use,
+                    BTreeMap::from([(OWNER, "测试配置".to_owned())]),
+                    window,
+                    cx,
+                )
+            })
+        },
+    )
+    .checked("mount vault maintenance");
     Fixture {
         path,
         state_path,

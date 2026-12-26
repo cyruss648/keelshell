@@ -301,12 +301,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         fingerprint,
         root.display()
     );
-    let config = Arc::new(server::Config {
-        keys: vec![key],
-        auth_rejection_time: Duration::from_millis(100),
-        auth_rejection_time_initial: Some(Duration::from_millis(100)),
-        ..Default::default()
-    });
+    let mut config = server::Config::default();
+    config.keys = vec![key];
+    config.auth_rejection_time = Duration::from_millis(100);
+    config.auth_rejection_time_initial = Some(Duration::from_millis(100));
+    let config = Arc::new(config);
     let mut clients = JoinSet::new();
     let (stop, _) = tokio::sync::watch::channel(false);
     let deadline = tokio::time::sleep(Duration::from_secs(seconds));

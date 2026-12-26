@@ -15,31 +15,29 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
     cx.update(gpui_kit::init);
     let (output, incoming) = mpsc::sync_channel(4);
     let (outgoing, commands) = mpsc::sync_channel(32);
-    let opened = cx.update(|cx| {
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(800.), px(480.)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |_, cx| {
-                cx.new(|cx| {
-                    TerminalView::from_transport(
-                        "Text protocol fixture".into(),
-                        14.,
-                        100,
-                        incoming,
-                        outgoing,
-                        Arc::new(AtomicBool::new(false)),
-                        cx,
-                    )
-                })
-            },
-        )
-    });
+    let opened = crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(800.), px(480.)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |_, cx| {
+            cx.new(|cx| {
+                TerminalView::from_transport(
+                    "Text protocol fixture".into(),
+                    14.,
+                    100,
+                    incoming,
+                    outgoing,
+                    Arc::new(AtomicBool::new(false)),
+                    cx,
+                )
+            })
+        },
+    );
     let (window, terminal) =
         opened.unwrap_or_else(|error| panic!("open rendered terminal text fixture: {error:?}"));
     cx.update_window(window, |_, window, cx| {

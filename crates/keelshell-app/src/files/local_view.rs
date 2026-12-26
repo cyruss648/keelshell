@@ -125,7 +125,7 @@ impl FilesPanel {
                     .flex()
                     .items_center()
                     .child(
-                        Input::new(&self.local_browser.path)
+                        crate::input_guard::exact(Input::new(&self.local_browser.path))
                             .id("local-folder-path-input")
                             .w_full()
                             .small()

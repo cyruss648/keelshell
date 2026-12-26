@@ -1,4 +1,4 @@
-# KeelShell 当前交接 — 2026-12-03
+# KeelShell 当前交接 — 2026-12-27
 
 完整产品、FILE-05/M4、三平台原生桌面与发行仍进行中。
 本页维护当前入口；先读[路线](ROADMAP.md)，再查对应精确记录。
@@ -17,6 +17,20 @@ SHA-256 分别为 `a8287b43bd112ffa569bae6fe0dc1021e0341819e15b45425d5061048bbab
 `43c37301daf54260c50baead08b71ff49140bd4c96a0d45b3f82aa7b453d82d8`。
 更早历史从对应归档及 Git 查阅，不再整段追加历史成绩。
 
+## 2026-12-27 本地智能体验收
+
+P1-04 接续 `a57e210d` 上的流式改造。[本轮安装验收记录](testing/records/2026-12-27-local-agent-acceptance.md)
+列出固定输入、失败复现、回归与重新验证步骤。Codex 0.180.0 和 Claude Code 2.1.358 在
+macOS 与 Linux arm64 已通过默认隔离目录和合成项目目录回环、合成登录隔离、真实网关问答及首段取消。
+三种 API 协议的普通、严格 SSE 和六类负向结果也已按本轮 AI 输入核对。
+macOS 局部窗口和本机工程门禁已通过，[本机回执](testing/records/2026-12-27-local-agent-gates.json)
+包括 Rust 3,624 项、Python 562 项和另外启用的 24 项 OpenSSH 验收。
+外部 Claude Code 在 macOS、Codex 在 Linux 已验证默认拒绝。Windows 原生执行、
+外部客户端授权后的操作、完整跨平台桌面、签名和发行仍单独跟踪。
+
+[ADR 0172](adr/0172-local-ask-preview-and-owned-cleanup.md)说明预览、审核与清理回执的关系。
+[ADR 0173](adr/0173-async-windows-and-transport-fixtures.md)记录异步开窗、精确输入与 SSH/SFTP 回归约束。
+
 ## 2026-12-11 接续入口
 
 用户反馈部分主题中的选中项不够明显。已全量排查三套主题的六个变体与 Kit/自定义视图的
@@ -33,7 +47,7 @@ Allow compatible local CLI releases`，本机与远端 `main` 当时一致。
 端口 0 仍被拒绝，重定向、自动重试与环境代理仍关闭。中英文界面错误文案同步更新。
 密钥只通过仓库外文件和进程环境传入，未写入源码、文档或日志。
 
-本机 `10.253.3.86:3425` 确认为本机网卡与网关地址，`workbuddy/hy4flash-free` 在 25 个模型目录中存在。
+已确认本机网关地址，`workbuddy/hy4flash-free` 在 25 个模型目录中存在。
 三种 API 协议 ChatCompletions、Responses、Anthropic Messages 已用用户给出的直连地址通过
 真实连接测试与固定回答问答；审核预览确认不含密钥且包含所选上下文。Claude Code 2.1.341
 的真实网关问答也已通过直连地址；其 bare 模式新增 `ui_invalidate`、三个内置插件和顶层
@@ -230,8 +244,7 @@ IME、VoiceOver、签名、公证和安装验收仍开放。
 当前基础仓库已切换到 `main`，本地与远端各只保留 main 分支。
 完整门禁结果见[main 整合门禁记录](testing/records/2026-12-03-main-integration-gate.md)。
 
-最终交接状态已在 2026-12-03 完成。基础仓库为
-`/Users/hdh/work/develop/projects/keelshell`，唯一 Git worktree 为该目录。
+2026-12-03 的交接结束时，项目主目录是唯一的 Git 工作树。
 清理开始前的源码基线、local branch、tracking branch 和 `origin/main` 已读回一致。
 所有其它本地与远端分支已删除，分支尖端通过远端 `archive/2026-12-03/` tag 保留。
 KeelShell 专属 Cargo `target`、忽略的历史 `work`、临时 worktree 目录和 `/tmp` 临时项

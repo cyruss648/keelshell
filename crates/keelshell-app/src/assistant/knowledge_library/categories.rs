@@ -302,10 +302,12 @@ impl KnowledgeLibrary {
         let expected = target.clone();
         let body = div().min_w_0().flex().flex_col().gap_2()
             .child(div().child(t(cx, "分类（留空即未分类）", "Category (empty means uncategorized)")))
-            .child(Input::new(&self.category_input)
-                .id("knowledge-category-input")
-                .aria_label(t(cx, "本地知识分类", "Local knowledge category"))
-                .disabled(!ready))
+            .child(div().id("knowledge-category-input").child(
+                Textarea::new(&self.category_input)
+                    .accessibility_id("knowledge-category-input")
+                    .aria_label(t(cx, "本地知识分类", "Local knowledge category"))
+                    .disabled(!ready),
+            ))
             .child(div().text_xs().child(t(
                 cx,
                 "最多 128 个 UTF-8 字节；去除首尾空白，区分大小写。仅保存分类，不提交标题或正文草稿。",

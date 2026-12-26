@@ -7,17 +7,18 @@ use std::{
 };
 
 use reqwest::{
-    Client, Method,
+    Client, Method, Response,
     header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue},
 };
 use serde::Deserialize;
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use url::Url;
 use zeroize::Zeroizing;
 
 use crate::provider::{
     ProviderProtocol, parse_assistant_response, payload_contains_secret, valid_model,
 };
+use crate::stream::{ProviderStreamDecoder, ProviderStreamEvent};
 use crate::{AiError, ApprovedRequest, AssistantReply, ProviderConfig, Redactor, RequestOptions};
 
 /// Exact prompt used only after the user explicitly requests a connection test.
@@ -225,7 +226,12 @@ impl fmt::Debug for ConnectivityReport {
     }
 }
 
-/// Cancellable asynchronous Chat Completions transport for settings and chat.
+enum StreamFallback {
+    Reject,
+    BoundedJson,
+}
+
+/// Cancellable asynchronous provider transport for settings and chat.
 ///
 /// Creating this client makes no request. Every operation must be explicitly
 /// requested by the user. Redirects, retries, environment proxies and cookies
@@ -491,7 +497,7 @@ impl ProviderClient {
                 )
                 .await?;
             let response = parse_assistant_response(&body, protocol, api_key)?;
-            let (text, _) = Redactor::new(
+            let text = Redactor::new(
                 &self
                     .options
                     .secrets()
@@ -499,8 +505,174 @@ impl ProviderClient {
                     .chain(api_key)
                     .collect::<Vec<_>>(),
             )
-            .redact(&response.text);
+            .redact_bounded(&response.text, self.max_response_bytes)
+            .ok_or(AiError::ResponseTooLarge)?;
             Ok(AssistantReply { text })
+        })
+        .await
+    }
+
+    /// Consume an explicitly streaming approved request through a bounded event channel.
+    ///
+    /// The request JSON must already contain `"stream": true`, usually from
+    /// [`PreparedRequest::with_streaming`]. The channel provides backpressure;
+    /// cancellation drops the HTTP future and no event is replayed. A server
+    /// returning a single JSON response can produce a synthetic delta and end
+    /// event. Use [`Self::send_approved_sse`] to require a genuine SSE response.
+    pub async fn send_approved_streaming(
+        &self,
+        request: ApprovedRequest,
+        api_key: Option<&str>,
+        cancellation: &RequestCancellation,
+        events: mpsc::Sender<ProviderStreamEvent>,
+    ) -> Result<AssistantReply, AiError> {
+        self.stream_approved(
+            request,
+            api_key,
+            cancellation,
+            events,
+            StreamFallback::BoundedJson,
+        )
+        .await
+    }
+
+    /// Consume a reviewed streaming request only if the response explicitly
+    /// declares `text/event-stream` and the protocol decoder validates its frames.
+    /// A missing, conflicting or different media type fails before any event.
+    /// This verifies the response format, not how often the server flushes data.
+    pub async fn send_approved_sse(
+        &self,
+        request: ApprovedRequest,
+        api_key: Option<&str>,
+        cancellation: &RequestCancellation,
+        events: mpsc::Sender<ProviderStreamEvent>,
+    ) -> Result<AssistantReply, AiError> {
+        self.stream_approved(
+            request,
+            api_key,
+            cancellation,
+            events,
+            StreamFallback::Reject,
+        )
+        .await
+    }
+
+    async fn stream_approved(
+        &self,
+        request: ApprovedRequest,
+        api_key: Option<&str>,
+        cancellation: &RequestCancellation,
+        events: mpsc::Sender<ProviderStreamEvent>,
+        fallback: StreamFallback,
+    ) -> Result<AssistantReply, AiError> {
+        let request = request.0;
+        if request.provider.request_options() != &self.options {
+            return Err(AiError::RequestOptionsMismatch);
+        }
+        let protocol = request.provider.protocol();
+        let endpoint = request.provider.endpoint().to_owned();
+        let json = request.json;
+        let payload: serde_json::Value =
+            serde_json::from_str(&json).map_err(|_| AiError::InvalidResponse)?;
+        if payload.get("stream") != Some(&serde_json::Value::Bool(true)) {
+            return Err(AiError::InvalidResponse);
+        }
+        self.reject_context_secrets(&json, api_key)?;
+        self.bounded(cancellation, async {
+            let mut response = self
+                .open_request(
+                    Method::POST,
+                    &endpoint,
+                    Some(json),
+                    api_key,
+                    protocol,
+                    self.max_response_bytes,
+                )
+                .await?;
+            let secrets = self
+                .options
+                .secrets()
+                .into_iter()
+                .chain(api_key)
+                .collect::<Vec<_>>();
+            let mut media_types = response.headers().get_all(CONTENT_TYPE).iter();
+            let is_sse = media_types
+                .next()
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.split(';').next())
+                .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("text/event-stream"));
+            if media_types.next().is_some() {
+                return Err(AiError::InvalidResponse);
+            }
+            if !is_sse {
+                if matches!(fallback, StreamFallback::Reject) {
+                    return Err(AiError::InvalidResponse);
+                }
+                let mut bytes = Zeroizing::new(Vec::new());
+                while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
+                    if chunk.len() > self.max_response_bytes.saturating_sub(bytes.len()) {
+                        return Err(AiError::ResponseTooLarge);
+                    }
+                    bytes.extend_from_slice(&chunk);
+                }
+                let response = parse_assistant_response(&bytes, protocol, api_key)?;
+                let text = Redactor::new(&secrets)
+                    .redact_bounded(&response.text, self.max_response_bytes)
+                    .ok_or(AiError::ResponseTooLarge)?;
+                if text.trim().is_empty() {
+                    return Err(AiError::EmptyReply);
+                }
+                let model = response.model.filter(|model| {
+                    valid_model(model)
+                        && !secrets
+                            .iter()
+                            .any(|secret| !secret.is_empty() && model.contains(secret))
+                });
+                tokio::select! {
+                    biased;
+                    _ = cancellation.cancelled() => return Err(AiError::Cancelled),
+                    result = events.send(ProviderStreamEvent::Delta(text.clone())) => {
+                        if result.is_err() { return Err(AiError::Cancelled); }
+                    }
+                }
+                tokio::select! {
+                    biased;
+                    _ = cancellation.cancelled() => return Err(AiError::Cancelled),
+                    result = events.send(ProviderStreamEvent::Completed { model }) => {
+                        if result.is_err() { return Err(AiError::Cancelled); }
+                    }
+                }
+                return Ok(AssistantReply { text });
+            }
+            let mut decoder =
+                ProviderStreamDecoder::new(protocol, &secrets, self.max_response_bytes)?;
+            while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
+                if secrets.iter().any(|secret| {
+                    !secret.is_empty() && String::from_utf8_lossy(&chunk).contains(secret)
+                }) {
+                    return Err(AiError::CredentialInContext);
+                }
+                for event in decoder.feed(&chunk)? {
+                    tokio::select! {
+                        biased;
+                        _ = cancellation.cancelled() => return Err(AiError::Cancelled),
+                        result = events.send(event) => {
+                            if result.is_err() { return Err(AiError::Cancelled); }
+                        }
+                    }
+                }
+            }
+            let (reply, final_events) = decoder.finish_with_events()?;
+            for event in final_events {
+                tokio::select! {
+                    biased;
+                    _ = cancellation.cancelled() => return Err(AiError::Cancelled),
+                    result = events.send(event) => {
+                        if result.is_err() { return Err(AiError::Cancelled); }
+                    }
+                }
+            }
+            Ok(reply)
         })
         .await
     }
@@ -547,10 +719,30 @@ impl ProviderClient {
         protocol: ProviderProtocol,
         response_limit: usize,
     ) -> Result<Zeroizing<Vec<u8>>, AiError> {
+        let mut response = self
+            .open_request(method, url, body, api_key, protocol, response_limit)
+            .await?;
+        let mut bytes = Zeroizing::new(Vec::new());
+        while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
+            if chunk.len() > response_limit.saturating_sub(bytes.len()) {
+                return Err(AiError::ResponseTooLarge);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(bytes)
+    }
+
+    async fn open_request(
+        &self,
+        method: Method,
+        url: &str,
+        body: Option<String>,
+        api_key: Option<&str>,
+        protocol: ProviderProtocol,
+        response_limit: usize,
+    ) -> Result<Response, AiError> {
         self.options
             .reject_header_name_secrets(api_key.as_slice())?;
-        // Recheck every outgoing URL, including generated pagination URLs, before
-        // request construction; explicit auth/header values are delivered separately.
         if self.contains_secret(url, api_key)
             || self
                 .options
@@ -591,7 +783,7 @@ impl ProviderClient {
         if let Some(body) = body {
             builder = builder.header(CONTENT_TYPE, "application/json").body(body);
         }
-        let mut response = builder.send().await.map_err(transport_error)?;
+        let response = builder.send().await.map_err(transport_error)?;
         if !response.status().is_success() {
             return Err(AiError::HttpStatus(response.status().as_u16()));
         }
@@ -601,14 +793,7 @@ impl ProviderClient {
         {
             return Err(AiError::ResponseTooLarge);
         }
-        let mut bytes = Zeroizing::new(Vec::new());
-        while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
-            if chunk.len() > response_limit.saturating_sub(bytes.len()) {
-                return Err(AiError::ResponseTooLarge);
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        Ok(bytes)
+        Ok(response)
     }
 }
 

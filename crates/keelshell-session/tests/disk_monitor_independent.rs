@@ -208,10 +208,9 @@ async fn optional_collector_does_not_renew_exec_deadline_on_partial_data()
     let address = listener.local_addr()?;
     let key = PrivateKey::from(Ed25519Keypair::from_seed(&[0x39; 32]));
     let fingerprint = key.public_key().fingerprint(HashAlg::Sha256).to_string();
-    let config = Arc::new(server::Config {
-        keys: vec![key],
-        ..Default::default()
-    });
+    let mut config = server::Config::default();
+    config.keys = vec![key];
+    let config = Arc::new(config);
     let commands = Arc::new(Mutex::new(Vec::new()));
     let peer = SlowPeer {
         commands: commands.clone(),

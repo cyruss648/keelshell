@@ -248,11 +248,10 @@ impl Fixture {
         let port = listener.local_addr()?.port();
         let observed = Arc::new(Observed::default());
         let gate = Arc::new(Semaphore::new(0));
-        let config = Arc::new(server::Config {
-            keys: vec![key],
-            auth_rejection_time: Duration::from_millis(1),
-            ..Default::default()
-        });
+        let mut config = server::Config::default();
+        config.keys = vec![key];
+        config.auth_rejection_time = Duration::from_millis(1);
+        let config = Arc::new(config);
         let peer = Peer {
             mode,
             observed: observed.clone(),

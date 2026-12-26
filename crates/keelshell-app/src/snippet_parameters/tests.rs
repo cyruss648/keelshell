@@ -37,27 +37,29 @@ fn mount(cx: &mut TestAppContext, snippet: Snippet) -> Harness {
     cx.update(|cx| {
         gpui_kit::init(cx);
         set_language(Language::ZhCn, cx);
-        let (window, panel) = gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(820.), px(640.)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |window, cx| {
-                cx.new(|cx| {
-                    SnippetParameters::new(
-                        snippet,
-                        "生产 · operator@ssh.example.test:22".into(),
-                        window,
-                        cx,
-                    )
-                })
-            },
-        )
-        .checked("mount production parameter panel");
+    });
+    let (window, panel) = crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(820.), px(640.)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |window, cx| {
+            cx.new(|cx| {
+                SnippetParameters::new(
+                    snippet,
+                    "生产 · operator@ssh.example.test:22".into(),
+                    window,
+                    cx,
+                )
+            })
+        },
+    )
+    .checked("mount production parameter panel");
+    cx.update(|cx| {
         let events = Rc::new(RefCell::new(Events::default()));
         let received = events.clone();
         let subscription = cx.subscribe(&panel, move |_, event, _| match event {

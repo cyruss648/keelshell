@@ -90,10 +90,9 @@ async fn dynamic_panel_starts_real_proxy_copies_address_switches_language_and_st
     // Deterministic, public test-only host key. No user credential or host is used.
     let key = PrivateKey::from(Ed25519Keypair::from_seed(&[0x53; 32]));
     let fingerprint = key.public_key().fingerprint(HashAlg::Sha256).to_string();
-    let config = Arc::new(russh::server::Config {
-        keys: vec![key],
-        ..Default::default()
-    });
+    let mut config = russh::server::Config::default();
+    config.keys = vec![key];
+    let config = Arc::new(config);
     let server = runtime.spawn(async move {
         let (socket, _) = listener.accept().await.checked("fixture accept");
         let session = russh::server::run_stream(config, socket, Server)
@@ -131,34 +130,34 @@ async fn dynamic_panel_starts_real_proxy_copies_address_switches_language_and_st
     named_state.validate().checked("named rule state");
     let panel_session = session.clone();
     let panel_runtime = runtime.clone();
-    let (window, panel) = cx.update(|cx| {
+    cx.update(|cx| {
         gpui_kit::init(cx);
         crate::i18n::set_language(Language::ZhCn, cx);
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(1200.), px(500.)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |window, cx| {
-                cx.new(|cx| {
-                    TunnelsPanel::new_with_state(
-                        panel_session,
-                        "SSH fixture".into(),
-                        panel_runtime,
-                        Some(named_state),
-                        Some(connection_id),
-                        window,
-                        cx,
-                    )
-                })
-            },
-        )
-        .checked("mount tunnels")
     });
+    let (window, panel) = crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(1200.), px(500.)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |window, cx| {
+            cx.new(|cx| {
+                TunnelsPanel::new_with_state(
+                    panel_session,
+                    "SSH fixture".into(),
+                    panel_runtime,
+                    Some(named_state),
+                    Some(connection_id),
+                    window,
+                    cx,
+                )
+            })
+        },
+    )
+    .checked("mount tunnels");
     cx.update_window(window, |_, window, cx| {
         window.activate_window();
         window.render_frame(cx);
@@ -568,10 +567,9 @@ async fn suspended_tunnels_wait_for_cleanup_close_owned_streams_and_never_restar
     let address = listener.local_addr().checked("SSH address");
     let key = PrivateKey::from(Ed25519Keypair::from_seed(&[0x64; 32]));
     let fingerprint = key.public_key().fingerprint(HashAlg::Sha256).to_string();
-    let config = Arc::new(russh::server::Config {
-        keys: vec![key],
-        ..Default::default()
-    });
+    let mut config = russh::server::Config::default();
+    config.keys = vec![key];
+    let config = Arc::new(config);
     let server = runtime.spawn(async move {
         if let Ok((socket, _)) = listener.accept().await
             && let Ok(running) = russh::server::run_stream(config, socket, Server).await
@@ -590,34 +588,36 @@ async fn suspended_tunnels_wait_for_cleanup_close_owned_streams_and_never_restar
             timeout: Duration::from_secs(3),
         }))
         .checked("suspended tunnel SSH");
-    let (window, panel) = cx.update(|cx| {
+    cx.update(|cx| {
         gpui_kit::init(cx);
         crate::i18n::set_language(Language::ZhCn, cx);
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(1000.), px(500.)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |window, cx| {
-                cx.new(|cx| {
-                    TunnelsPanel::new_with_state(
-                        session.clone(),
-                        "suspend fixture".into(),
-                        runtime.clone(),
-                        None,
-                        None,
-                        window,
-                        cx,
-                    )
-                })
-            },
-        )
-        .checked("mount real suspended tunnel panel")
     });
+    let panel_session = session.clone();
+    let panel_runtime = runtime.clone();
+    let (window, panel) = crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(1000.), px(500.)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |window, cx| {
+            cx.new(|cx| {
+                TunnelsPanel::new_with_state(
+                    panel_session,
+                    "suspend fixture".into(),
+                    panel_runtime,
+                    None,
+                    None,
+                    window,
+                    cx,
+                )
+            })
+        },
+    )
+    .checked("mount real suspended tunnel panel");
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.click("tunnel-dynamic", cx);

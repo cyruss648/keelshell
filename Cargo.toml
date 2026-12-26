@@ -9,7 +9,7 @@ rust-version = "1.100"
 publish = false
 
 [workspace.dependencies]
-gpui-kit = { version = "0.10", features = [
+gpui-kit = { version = "1.1", features = [
     "tree-sitter",
     "tree-sitter-bash",
     "tree-sitter-python",
@@ -28,25 +28,25 @@ argon2 = { version = "0.6", features = ["zeroize"] }
 base64 = "0.23"
 chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
 rand = "0.10"
-uuid = { version = "1.29", features = ["v4", "serde"] }
+uuid = { version = "1.30", features = ["v4", "serde"] }
 directories = "6.0"
 tempfile = "3.27"
 chrono = "0.4"
 alacritty_terminal = "0.26"
-tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "time", "sync", "io-util", "fs"] }
+tokio = { version = "1.55", features = ["rt-multi-thread", "macros", "net", "time", "sync", "io-util", "fs"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "blocking", "socks"] }
-russh = "0.65"
-russh-sftp = "3.0"
+russh = "0.67"
+russh-sftp = "4.0"
 url = "2.5"
 zeroize = "1.9"
 sha2 = "0.11"
 flate2 = "1.1"
 tar = { version = "0.4", default-features = false }
-zip = { version = "9.6", default-features = false, features = ["deflate-flate2"] }
-rmcp = { version = "3.10", default-features = false, features = ["server", "transport-io"] }
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }
+rmcp = { version = "3.17", default-features = false, features = ["server", "transport-io"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 toml = "1.2"
-process-wrap = { version = "10.0", default-features = false, features = [
+process-wrap = { version = "11.1", default-features = false, features = [
     "tokio1",
     "kill-on-drop",
     "process-group",
@@ -63,7 +63,7 @@ nix = { version = "0.32", default-features = false, features = [
 win32job = "2.1"
 winresource = "0.1"
 hmac = "0.13"
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Wdk_Foundation",
     "Wdk_Storage_FileSystem",
     "Wdk_System_SystemServices",

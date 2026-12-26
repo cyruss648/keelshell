@@ -7,14 +7,15 @@ use keelshell_core::{ConnectionProxy, ProxyKind};
 
 #[gpui_kit::test]
 fn proxy_editor_preserves_raw_draft_across_collapse_type_and_language(cx: &mut TestAppContext) {
-    let (window, editor) = cx.update(|cx| {
+    cx.update(|cx| {
         gpui_kit::init(cx);
         i18n::set_language(Language::ZhCn, cx);
-        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+    });
+    let (window, editor) =
+        crate::open_test_window(WindowOptions::default(), cx, move |window, cx| {
             cx.new(|cx| ProxyEditor::new(None, window, cx))
         })
-        .checked("mount proxy draft")
-    });
+        .checked("mount proxy draft");
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.click("toggle-proxy-editor", cx);
@@ -69,9 +70,9 @@ fn proxy_editor_preserves_raw_draft_across_collapse_type_and_language(cx: &mut T
 
 #[gpui_kit::test]
 fn proxy_editor_rejects_invalid_fields_without_rewriting_them(cx: &mut TestAppContext) {
-    let (window, editor) = cx.update(|cx| {
-        gpui_kit::init(cx);
-        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+    cx.update(gpui_kit::init);
+    let (window, editor) =
+        crate::open_test_window(WindowOptions::default(), cx, move |window, cx| {
             cx.new(|cx| {
                 ProxyEditor::new(
                     Some(&ConnectionProxy::new(
@@ -84,8 +85,7 @@ fn proxy_editor_rejects_invalid_fields_without_rewriting_them(cx: &mut TestAppCo
                 )
             })
         })
-        .checked("mount HTTP draft")
-    });
+        .checked("mount HTTP draft");
     cx.update_window(window, |_, window, cx| {
         editor.update(cx, |editor, cx| {
             editor.authenticated = true;

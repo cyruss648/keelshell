@@ -318,6 +318,12 @@ impl FilesPanel {
             (BrowserSide::Remote, Command::Rename) => {
                 if let Some(entry) = self.selected.clone() {
                     let name = entry.name.clone();
+                    if name.chars().any(char::is_control) {
+                        self.browser_rename_intent = None;
+                        self.status = PathError::InvalidName.message();
+                        cx.notify();
+                        return;
+                    }
                     self.tool_section = Some(action_view::ToolSection::File);
                     self.tools_scroll.set_offset(point(px(0.), px(0.)));
                     self.name

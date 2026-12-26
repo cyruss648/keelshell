@@ -28,23 +28,21 @@ fn mount(
             .checked("owned trace runtime"),
     );
     let panel_runtime = runtime.clone();
-    let (window, panel) = cx.update(|cx| {
-        gpui_kit::init(cx);
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(900.), px(580.)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |window, cx| {
-                cx.new(|cx| ProfileSyncPanel::new(store, &state, panel_runtime, window, cx))
-            },
-        )
-        .checked("owned trace window")
-    });
+    cx.update(gpui_kit::init);
+    let (window, panel) = crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(900.), px(580.)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |window, cx| {
+            cx.new(|cx| ProfileSyncPanel::new(store, &state, panel_runtime, window, cx))
+        },
+    )
+    .checked("owned trace window");
     (temporary, window, panel, runtime)
 }
 

@@ -19,6 +19,7 @@ mod directory_compare;
 mod emulator;
 mod files;
 mod i18n;
+mod input_guard;
 mod jump_host_picker;
 mod mcp_bridge;
 mod monitor;
@@ -93,12 +94,28 @@ fn main() {
             i18n::set_language(state.settings.language, cx);
             workspace::bind_keys(cx);
             terminal::install_shutdown(cx);
-            if let Err(error) = app_windows::open(store, state, load_error, runtime, true, cx) {
-                eprintln!("Unable to open KeelShell: {error}");
-                cx.quit();
-            }
-            cx.activate(true);
+            let opening = app_windows::open(store, state, load_error, runtime, None, cx.to_async());
+            cx.spawn(async move |cx| match opening.await {
+                Ok(_) => cx.update(|cx| cx.activate(true)),
+                Err(error) => {
+                    eprintln!("Unable to open KeelShell: {error}");
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
         });
+}
+
+// Drive the same asynchronous Kit window builder from synchronous test fixtures.
+// Release the App borrow before the test executor dispatches foreground tasks.
+#[cfg(test)]
+fn open_test_window<V: gpui_kit::Render>(
+    options: gpui_kit::WindowOptions,
+    cx: &gpui_kit::TestAppContext,
+    build: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App) -> gpui_kit::Entity<V> + 'static,
+) -> gpui_kit::Result<(gpui_kit::AnyWindowHandle, gpui_kit::Entity<V>)> {
+    let opening = cx.update(|cx| gpui_kit::open_window(options, cx, build));
+    cx.foreground_executor().block_test(opening)
 }
 
 // The component-default bundle omits application icons such as split, AI and

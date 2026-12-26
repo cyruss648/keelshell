@@ -364,6 +364,114 @@ async fn browser_keyboard_delete_repeats_only_review_and_cancel_keeps_remote_byt
 }
 
 #[gpui_kit::test]
+async fn file_path_paste_and_selection_never_turn_control_characters_into_aliases(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::component::WindowExt;
+
+    let h = Harness::new(cx);
+    h.idle(cx).await;
+    let parent = tempfile::tempdir().checked("local transfer paths");
+    let alias = parent.path().join("alias");
+    std::fs::write(&alias, b"unchanged").checked("normalization alias");
+    let original = parent.path().join("reviewed file");
+    let paste = if cfg!(target_os = "macos") {
+        "cmd-v"
+    } else {
+        "ctrl-v"
+    };
+    h.in_window(cx, |window, cx| {
+        h.panel.update(cx, |panel, cx| {
+            panel.tool_section = Some(action_view::ToolSection::Transfer);
+            panel.use_local_path(original.clone(), window, cx);
+        });
+        window.render_frame(cx);
+        let field = h.panel.read(cx).local.clone();
+        field.read(cx).focus_handle(cx).focus(window, cx);
+        field.update(cx, |input, cx| input.select_all(window, cx));
+        window.render_frame(cx);
+        for name in ["al\tias", "al\rias", "al\nias"] {
+            let invalid = parent.path().join(name);
+            cx.write_to_clipboard(ClipboardItem::new_string(
+                invalid.to_str().unwrap().to_owned(),
+            ));
+            window.press(paste, cx);
+            window.render_frame(cx);
+            assert_eq!(field.read(cx).value().as_ref(), original.to_str().unwrap());
+            assert!(!window.notifications(cx).is_empty());
+            h.panel.update(cx, |panel, cx| {
+                panel.use_local_path(invalid, window, cx);
+                assert_eq!(
+                    panel.local.read(cx).value().as_ref(),
+                    original.to_str().unwrap()
+                );
+                assert!(panel.local_browser.status.render(cx).contains("UTF-8"));
+                assert!(panel.pending.is_none());
+                assert!(panel.operation_id.is_none());
+            });
+        }
+        field.update(cx, |input, cx| input.select_all(window, cx));
+        cx.write_to_clipboard(ClipboardItem::new_string(
+            alias.to_str().unwrap().to_owned(),
+        ));
+        window.press(paste, cx);
+        assert_eq!(field.read(cx).value().as_ref(), alias.to_str().unwrap());
+    });
+    assert_eq!(
+        std::fs::read(&alias).checked("unchanged alias"),
+        b"unchanged"
+    );
+    assert_eq!(h.server.filesystem.atomic_writes_started(), 0);
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+async fn native_folder_refresh_uses_the_exact_path_even_when_the_field_is_blank(
+    cx: &mut TestAppContext,
+) {
+    let h = Harness::new(cx);
+    h.idle(cx).await;
+    let parent = tempfile::tempdir().checked("native folder paths");
+    let original = parent.path().join("al\tias");
+    std::fs::create_dir(&original).checked("original native directory");
+    std::fs::create_dir(parent.path().join("alias")).checked("normalized alias");
+    browse_local(&h, original.clone(), cx).await;
+    h.in_window(cx, |window, cx| {
+        h.panel.update(cx, |panel, cx| {
+            assert!(panel.local_browser.path.read(cx).value().is_empty());
+            assert!(panel.local_browser.status.render(cx).contains("UTF-8"));
+            panel.refresh_local_folder(window, cx);
+        });
+    });
+    cx.wait_for(h.window, Duration::from_secs(12), |_, cx| {
+        !h.panel.read(cx).local_browser.reading()
+    })
+    .await;
+    h.panel.read_with(cx, |panel, cx| {
+        assert_eq!(
+            panel.local_browser.listing.as_ref().unwrap().directory,
+            original
+        );
+        assert!(panel.local_browser.path.read(cx).value().is_empty());
+    });
+}
+
+#[gpui_kit::test]
+async fn rename_shortcut_does_not_prefill_a_different_remote_filename(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    h.idle(cx).await;
+    install_remote(&h, vec![entry("al\tias", false)], cx);
+    h.press(cx, "down");
+    h.press(cx, "f2");
+    h.panel.read_with(cx, |panel, cx| {
+        assert!(panel.name.read(cx).value().is_empty());
+        assert!(panel.browser_rename_intent.is_none());
+        assert_eq!(panel.status, PathError::InvalidName.message());
+        assert!(panel.pending.is_none());
+    });
+}
+
+#[gpui_kit::test]
 async fn browser_keyboard_rename_reveals_prefilled_name_without_proposing_mutation(
     cx: &mut TestAppContext,
 ) {

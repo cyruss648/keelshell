@@ -30,6 +30,60 @@ mod tests {
         assert!(replace_editor_draft("a", "a", &"b".repeat(DRAFT_LIMIT + 1), false).is_err());
     }
 
+    #[gpui_kit::test]
+    async fn editor_search_paste_keeps_both_inputs_and_draft_exact(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::files::editor_keyboard_tests::Harness;
+        use gpui_kit::{ClipboardItem, Focusable, component::WindowExt, test::TestWindowExt};
+
+        const DRAFT: &str = "one other one";
+        let h = Harness::new(cx);
+        h.open(cx, "/search.txt", b"original", DRAFT).await;
+        let paste = if cfg!(target_os = "macos") {
+            "cmd-v"
+        } else {
+            "ctrl-v"
+        };
+        h.in_window(cx, |window, cx| {
+            window.click("focus-file-draft", cx);
+            window.render_frame(cx);
+            let find = h.panel.read(cx).editor_find.clone();
+            let replace = h.panel.read(cx).editor_replace.clone();
+            for (query, replacement) in [
+                ("one", "two"),
+                ("o\tther", "ba\td"),
+                ("o\nther", "ba\nd"),
+                ("o\rther", "ba\rd"),
+                ("o\r\nther", "ba\r\nd"),
+            ] {
+                for (field, text) in [(&find, query), (&replace, replacement)] {
+                    field.read(cx).focus_handle(cx).focus(window, cx);
+                    field.update(cx, |input, cx| input.select_all(window, cx));
+                    window.render_frame(cx);
+                    cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+                    window.press(paste, cx);
+                    window.render_frame(cx);
+                }
+                assert_eq!(
+                    (
+                        find.read(cx).value().as_str(),
+                        replace.read(cx).value().as_str()
+                    ),
+                    ("one", "two")
+                );
+                assert_eq!(h.panel.read(cx).editor.read(cx).value(), DRAFT);
+            }
+            assert!(!window.notifications(cx).is_empty());
+            window.click("replace-editor-matches", cx);
+            let panel = h.panel.read(cx);
+            assert_eq!(panel.editor.read(cx).value(), "two other two");
+            assert!(panel.has_unsaved_draft(cx));
+            assert!(panel.pending.is_none());
+        });
+        assert_eq!(h.server.filesystem.atomic_writes_started(), 0);
+    }
+
     #[test]
     fn editor_search_and_patch_address_body_offsets_and_keep_bom_crlf_envelope() {
         use keelshell_core::{TextDocument, apply_text_patch};

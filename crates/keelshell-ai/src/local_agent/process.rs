@@ -58,6 +58,7 @@ const DISABLED_CODEX_FEATURES: &[&str] = &[
 pub struct LocalAgentProbe {
     kind: LocalAgentKind,
     version: LocalAgentVersion,
+    partial_messages: bool,
 }
 
 impl LocalAgentProbe {
@@ -83,12 +84,13 @@ impl LocalAgentProbe {
 ///
 /// Containment is not a sandbox around a malicious executable, and POSIX
 /// descendants which deliberately detach from the process group can escape it.
-/// Ordinary contained descendants are covered by the real-process tests. Unix
-/// cleanup permits one termination attempt, then requires the original leader
-/// wait and a zero-signal observation of group absence within one three-second
-/// deadline. A permission-denied observation remains unknown until that same
-/// deadline; it cannot establish success or authorize another termination.
-/// Drop may initiate best-effort cleanup only before that Unix attempt begins.
+/// Ordinary contained descendants are covered by the real-process tests.
+/// Cleanup permits one termination attempt, then requires leader wait and
+/// a zero-signal observation of group absence on Unix or an empty independent
+/// Job on Windows, all within one three-second deadline. An interrupted wait
+/// resumes under the original deadline. An inconclusive group observation
+/// cannot establish success or authorize a second termination.
+/// Drop may initiate best-effort cleanup only before that attempt begins.
 /// Callers should cancel with the supplied signal and await the result for a
 /// cleanup receipt rather than dropping the in-flight future.
 #[derive(Clone, Copy, Debug, Default)]
@@ -138,8 +140,9 @@ impl LocalAgentClient {
     /// Invoke a reviewed Ask while reporting bounded, nonblocking lifecycle facts.
     ///
     /// The producer belongs to this request and is consumed here. Dropping or
-    /// neglecting its receiver never changes protocol validation, cancellation,
-    /// or cleanup. Stages contain no supplier output or request content; only
+    /// ignoring lifecycle observations never delays cleanup. A live, saturated
+    /// text receiver fails with [`LocalAgentError::ProgressBackpressure`].
+    /// Stages contain no supplier output or request content. Only
     /// this method's final result establishes success after all cleanup gates.
     /// Optional diagnostics attached with [`LocalAskProgress::with_diagnostics`]
     /// follow the same request ownership and never change error precedence.
@@ -175,7 +178,22 @@ impl LocalAgentClient {
             .config
             .validate_context_metadata(&[credential.0.as_str()])
             .map_err(|_| LocalAgentError::CredentialInContext)?;
+        let mut progress = progress;
         let prepared = approved.prepared;
+        let mut response_secrets: Vec<&str> = prepared
+            .response_secrets
+            .iter()
+            .map(|value| value.as_str())
+            .filter(|value| *value != credential.0.as_str())
+            .collect();
+        if let Some(progress) = progress.as_mut() {
+            progress.set_text_secrets(
+                credential.0.as_str(),
+                &response_secrets,
+                prepared.config.limits.answer_bytes,
+            );
+        }
+        response_secrets.push(credential.0.as_str());
         let deadline = Instant::now() + prepared.config.limits.timeout;
         recheck_directory(prepared.directory.as_ref(), deadline, cancellation).await?;
         let diagnostics = progress
@@ -241,6 +259,8 @@ impl LocalAgentClient {
             .await?;
             observe(progress.as_ref(), LocalAskStage::CliAdmitted);
             check_cancelled(cancellation)?;
+            let partial_messages = probe.partial_messages
+                && progress.as_ref().is_some_and(LocalAskProgress::wants_text);
             let (command, input, mode) = if prepared.directory.is_some() && cfg!(unix) {
                 #[cfg(unix)]
                 {
@@ -267,6 +287,7 @@ impl LocalAgentClient {
                         &prepared.config,
                         Some(directory),
                         credential.0.as_str(),
+                        partial_messages,
                     );
                     super::bootstrap::wrap(
                         command,
@@ -278,6 +299,7 @@ impl LocalAgentClient {
                             temporary: &scratch.temporary,
                             input: &prepared.stdin,
                             version: probe.version,
+                            partial_messages,
                             diagnostics: &scratch.diagnostics,
                         },
                     )?
@@ -297,14 +319,19 @@ impl LocalAgentClient {
                     &prepared.config,
                     prepared.directory.as_ref(),
                     credential.0.as_str(),
+                    partial_messages,
                 );
                 (
                     command,
                     Zeroizing::new(prepared.stdin.to_string()),
                     if prepared.directory.is_some() {
-                        OutputMode::GuardedProtocol(prepared.config.kind)
+                        OutputMode::GuardedProtocol(
+                            prepared.config.kind,
+                            probe.version,
+                            partial_messages,
+                        )
                     } else {
-                        OutputMode::Protocol(prepared.config.kind)
+                        OutputMode::Protocol(prepared.config.kind, probe.version, partial_messages)
                     },
                 )
             };
@@ -324,7 +351,9 @@ impl LocalAgentClient {
             recheck_directory(prepared.directory.as_ref(), deadline, cancellation).await?;
             match output {
                 RunOutput::Answer(text, frames) => {
-                    let (text, _) = Redactor::new(&[credential.0.as_str()]).redact(&text);
+                    let text = Redactor::new(&response_secrets)
+                        .redact_bounded(&text, prepared.config.limits.answer_bytes)
+                        .ok_or(LocalAgentError::OutputTooLarge)?;
                     Ok(LocalAgentReply {
                         text: Zeroizing::new(text),
                         version: probe.version,
@@ -531,6 +560,7 @@ pub(super) fn configure_ask_command(
     config: &LocalAgentConfig,
     directory: Option<&super::ValidatedLocalAgentDirectory>,
     credential: &str,
+    partial_messages: bool,
 ) {
     match config.kind {
         LocalAgentKind::Codex => {
@@ -568,7 +598,7 @@ pub(super) fn configure_ask_command(
                 "--setting-sources",
                 "",
                 "--settings",
-                "{\"disableAllHooks\":true}",
+                "{\"disableAllHooks\":true,\"analyticsDisabled\":true,\"productFeedbackDisabled\":true}",
                 "--permission-mode",
                 "default",
                 "--permission-prompts",
@@ -579,6 +609,9 @@ pub(super) fn configure_ask_command(
                 "--model",
                 &config.model,
             ]);
+            if partial_messages {
+                command.arg("--include-partial-messages");
+            }
             command.env("ANTHROPIC_API_KEY", credential);
             command.env("ANTHROPIC_BASE_URL", &config.endpoint);
         }
@@ -749,6 +782,10 @@ async fn probe_in(
     Ok(LocalAgentProbe {
         kind: config.kind,
         version,
+        partial_messages: config.kind == LocalAgentKind::ClaudeCode
+            && help
+                .split_whitespace()
+                .any(|arg| arg == "--include-partial-messages"),
     })
 }
 
@@ -853,8 +890,8 @@ async fn capture(
 #[derive(Clone, Copy)]
 pub(super) enum OutputMode {
     Text,
-    Protocol(LocalAgentKind),
-    GuardedProtocol(LocalAgentKind),
+    Protocol(LocalAgentKind, LocalAgentVersion, bool),
+    GuardedProtocol(LocalAgentKind, LocalAgentVersion, bool),
 }
 
 enum RunOutput {
@@ -865,12 +902,11 @@ enum RunOutput {
 
 struct OwnedChild {
     child: Box<dyn ChildWrapper>,
-    #[cfg(any(not(unix), test))]
+    #[cfg(all(unix, test))]
     cleaned: bool,
     #[cfg(unix)]
     observed_group: Option<UnixProcessGroup>,
-    #[cfg(unix)]
-    unix_cleanup: UnixCleanupState,
+    cleanup_state: CleanupState,
     #[cfg(all(unix, test))]
     cleanup_signal_attempts: std::sync::Arc<AtomicUsize>,
     #[cfg(windows)]
@@ -879,10 +915,9 @@ struct OwnedChild {
 
 // Signal ownership is consumed before any fallible/suspending cleanup work.
 // Re-entry resumes observation under the original deadline; failure never
-// re-arms a numeric group ID or masquerades as completed cleanup.
-#[cfg(unix)]
+// re-arms a numeric group ID, renews a Job deadline or becomes success.
 #[derive(Clone, Copy, Debug)]
-enum UnixCleanupState {
+enum CleanupState {
     Ready,
     Waiting { deadline: Instant },
     Observing { deadline: Instant },
@@ -990,12 +1025,11 @@ impl OwnedChild {
         let child = command.spawn().map_err(|_| LocalAgentError::SpawnFailed)?;
         let owned = Self {
             child,
-            #[cfg(any(not(unix), test))]
+            #[cfg(all(unix, test))]
             cleaned: false,
             #[cfg(unix)]
             observed_group: None,
-            #[cfg(unix)]
-            unix_cleanup: UnixCleanupState::Ready,
+            cleanup_state: CleanupState::Ready,
             #[cfg(all(unix, test))]
             cleanup_signal_attempts: std::sync::Arc::new(AtomicUsize::new(0)),
             #[cfg(windows)]
@@ -1012,154 +1046,107 @@ impl OwnedChild {
         Ok(owned)
     }
 
-    #[cfg(unix)]
     async fn cleanup(&mut self) -> Result<(), LocalAgentError> {
-        self.cleanup_unix_with(
+        self.cleanup_with(
             |child| child.start_kill(),
+            #[cfg(unix)]
             |group| nix::sys::signal::killpg(group, None),
         )
         .await
     }
 
-    #[cfg(unix)]
-    async fn cleanup_unix_with(
+    async fn cleanup_with(
         &mut self,
         mut signal: impl FnMut(&mut dyn ChildWrapper) -> std::io::Result<()>,
-        observe: impl FnMut(nix::unistd::Pid) -> Result<(), nix::errno::Errno>,
+        #[cfg(unix)] observe: impl FnMut(nix::unistd::Pid) -> Result<(), nix::errno::Errno>,
     ) -> Result<(), LocalAgentError> {
-        match self.unix_cleanup {
-            UnixCleanupState::Complete => return Ok(()),
-            UnixCleanupState::Failed => return Err(LocalAgentError::CleanupFailed),
-            UnixCleanupState::Ready => {
+        match self.cleanup_state {
+            CleanupState::Complete => return Ok(()),
+            CleanupState::Failed => return Err(LocalAgentError::CleanupFailed),
+            CleanupState::Ready => {
                 let deadline = Instant::now() + CLEANUP_DEADLINE;
                 // This transition must precede try_wait and the signal call.
                 // Cancelling a later wait cannot grant another action to the
                 // outer cleanup or Drop, even if the group number is reused.
-                self.unix_cleanup = UnixCleanupState::Waiting { deadline };
+                self.cleanup_state = CleanupState::Waiting { deadline };
                 if self.child.inner_mut().try_wait().is_err() || Instant::now() >= deadline {
-                    self.unix_cleanup = UnixCleanupState::Failed;
+                    self.cleanup_state = CleanupState::Failed;
                     return Err(LocalAgentError::CleanupFailed);
                 }
-                #[cfg(test)]
+                #[cfg(all(test, unix))]
                 self.cleanup_signal_attempts.fetch_add(1, Ordering::Relaxed);
                 if let Err(error) = signal(self.child.as_mut()) {
                     // EPERM can describe a zombie-only group on macOS. Reap
                     // and observe under the same deadline, never re-signal a
                     // numeric identity after an await. ESRCH remains absence.
-                    if !already_exited(&error)
-                        && error.raw_os_error() != Some(nix::errno::Errno::EPERM as i32)
-                    {
-                        self.unix_cleanup = UnixCleanupState::Failed;
+                    if !can_observe_after_signal(&error) {
+                        self.cleanup_state = CleanupState::Failed;
                         return Err(LocalAgentError::CleanupFailed);
                     }
                 }
             }
-            UnixCleanupState::Waiting { .. } | UnixCleanupState::Observing { .. } => {}
+            CleanupState::Waiting { .. } | CleanupState::Observing { .. } => {}
         }
-        if let UnixCleanupState::Waiting { deadline } = self.unix_cleanup {
+        if let CleanupState::Waiting { deadline } = self.cleanup_state {
             if Instant::now() >= deadline {
-                self.unix_cleanup = UnixCleanupState::Failed;
+                self.cleanup_state = CleanupState::Failed;
                 return Err(LocalAgentError::CleanupFailed);
             }
             let reaped = tokio::time::timeout_at(deadline, self.child.wait()).await;
             if !matches!(reaped, Ok(Ok(_))) {
                 // Unit-only failure metadata is emitted after the original
                 // result is decided; it cannot replace a wait or observation.
-                #[cfg(test)]
+                #[cfg(all(test, unix))]
                 eprintln!(
                     "unix-cleanup-failure {}",
                     serde_json::json!({"stage":"wrapper_wait","timeout":reaped.is_err(),"wait_errno":reaped.as_ref().ok().and_then(|result|result.as_ref().err()).and_then(std::io::Error::raw_os_error),"native_id":self.child.id(),"saved_group":self.observed_group.map(|group|group.0.as_raw()),"deadline_expired":Instant::now() >= deadline})
                 );
-                self.unix_cleanup = UnixCleanupState::Failed;
+                self.cleanup_state = CleanupState::Failed;
                 return Err(LocalAgentError::CleanupFailed);
             }
-            self.unix_cleanup = UnixCleanupState::Observing { deadline };
+            self.cleanup_state = CleanupState::Observing { deadline };
         }
-        let UnixCleanupState::Observing { deadline } = self.unix_cleanup else {
-            self.unix_cleanup = UnixCleanupState::Failed;
+        let CleanupState::Observing { deadline } = self.cleanup_state else {
+            self.cleanup_state = CleanupState::Failed;
             return Err(LocalAgentError::CleanupFailed);
         };
-        let Some(group) = self.observed_group else {
-            self.unix_cleanup = UnixCleanupState::Failed;
-            return Err(LocalAgentError::CleanupFailed);
+        #[cfg(unix)]
+        let absent = match self.observed_group {
+            Some(group) => group.wait_until_absent_observed(deadline, observe).await,
+            None => Err(LocalAgentError::CleanupFailed),
         };
-        if group
-            .wait_until_absent_observed(deadline, observe)
-            .await
-            .is_err()
-        {
-            self.unix_cleanup = UnixCleanupState::Failed;
+        #[cfg(windows)]
+        let absent = wait_for_empty_job(&self.observed_job, deadline).await;
+        #[cfg(not(any(unix, windows)))]
+        let absent = Ok::<_, LocalAgentError>(());
+        if absent.is_err() || Instant::now() >= deadline {
+            self.cleanup_state = CleanupState::Failed;
             return Err(LocalAgentError::CleanupFailed);
         }
-        self.unix_cleanup = UnixCleanupState::Complete;
-        #[cfg(test)]
+        self.cleanup_state = CleanupState::Complete;
+        #[cfg(all(test, unix))]
         {
             self.cleaned = true;
         }
         Ok(())
     }
+}
 
-    #[cfg(not(unix))]
-    async fn cleanup(&mut self) -> Result<(), LocalAgentError> {
-        if self.cleaned {
+#[cfg(windows)]
+async fn wait_for_empty_job(job: &win32job::Job, deadline: Instant) -> Result<(), LocalAgentError> {
+    // The inner job's wait verifies its own membership. Independently
+    // confirm that the outer job also has no remaining process IDs.
+    while Instant::now() < deadline {
+        if job
+            .query_process_id_list()
+            .map_err(|_| LocalAgentError::CleanupFailed)?
+            .is_empty()
+        {
             return Ok(());
         }
-        let deadline = Instant::now() + CLEANUP_DEADLINE;
-        // Reap an already exited leader before signalling its group: on macOS
-        // a zombie-only group can otherwise report EPERM rather than ESRCH.
-        self.child
-            .inner_mut()
-            .try_wait()
-            .map_err(|_| LocalAgentError::CleanupFailed)?;
-        if let Err(error) = self.child.start_kill() {
-            #[cfg(unix)]
-            let zombie_race = error.raw_os_error() == Some(nix::errno::Errno::EPERM as i32);
-            #[cfg(not(unix))]
-            let zombie_race = false;
-            if zombie_race {
-                // Reap the leader, then re-signal. Only ESRCH is accepted as
-                // absence; a second EPERM remains a typed cleanup failure.
-                tokio::time::timeout_at(deadline, self.child.inner_mut().wait())
-                    .await
-                    .map_err(|_| LocalAgentError::CleanupFailed)?
-                    .map_err(|_| LocalAgentError::CleanupFailed)?;
-                if let Err(retry) = self.child.start_kill()
-                    && !already_exited(&retry)
-                {
-                    return Err(LocalAgentError::CleanupFailed);
-                }
-            } else if !already_exited(&error) {
-                return Err(LocalAgentError::CleanupFailed);
-            }
-        }
-        tokio::time::timeout_at(deadline, self.child.wait())
-            .await
-            .map_err(|_| LocalAgentError::CleanupFailed)?
-            .map_err(|_| LocalAgentError::CleanupFailed)?;
-        #[cfg(windows)]
-        loop {
-            if Instant::now() >= deadline {
-                return Err(LocalAgentError::CleanupFailed);
-            }
-            // process-wrap 10.0.1 may accept an arbitrary Job completion packet.
-            // Confirm the independent outer job contains no live process IDs.
-            let empty = self
-                .observed_job
-                .query_process_id_list()
-                .map_err(|_| LocalAgentError::CleanupFailed)?
-                .is_empty();
-            if Instant::now() >= deadline {
-                return Err(LocalAgentError::CleanupFailed);
-            }
-            if empty {
-                break;
-            }
-            tokio::time::sleep_until((Instant::now() + Duration::from_millis(10)).min(deadline))
-                .await;
-        }
-        self.cleaned = true;
-        Ok(())
+        tokio::time::sleep_until((Instant::now() + Duration::from_millis(10)).min(deadline)).await;
     }
+    Err(LocalAgentError::CleanupFailed)
 }
 
 #[cfg(windows)]
@@ -1184,9 +1171,11 @@ impl process_wrap::tokio::CommandWrapper for WindowsExitObserver {
     }
 }
 
-fn already_exited(error: &std::io::Error) -> bool {
+fn can_observe_after_signal(error: &std::io::Error) -> bool {
     #[cfg(unix)]
-    if error.raw_os_error() == Some(nix::errno::Errno::ESRCH as i32) {
+    if error.raw_os_error().is_some_and(|code| {
+        code == nix::errno::Errno::ESRCH as i32 || code == nix::errno::Errno::EPERM as i32
+    }) {
         return true;
     }
     error.kind() == ErrorKind::NotFound
@@ -1194,15 +1183,10 @@ fn already_exited(error: &std::io::Error) -> bool {
 
 impl Drop for OwnedChild {
     fn drop(&mut self) {
-        #[cfg(unix)]
-        if matches!(self.unix_cleanup, UnixCleanupState::Ready) {
-            self.unix_cleanup = UnixCleanupState::Failed;
-            #[cfg(test)]
+        if matches!(self.cleanup_state, CleanupState::Ready) {
+            self.cleanup_state = CleanupState::Failed;
+            #[cfg(all(test, unix))]
             self.cleanup_signal_attempts.fetch_add(1, Ordering::Relaxed);
-            let _ = self.child.start_kill();
-        }
-        #[cfg(not(unix))]
-        if !self.cleaned {
             let _ = self.child.start_kill();
         }
     }
@@ -1223,21 +1207,19 @@ async fn run_command(
     }
     let mut child = OwnedChild::spawn(command)?;
     observe(progress, LocalAskStage::ProcessStarted);
-    let stdin = child
-        .child
-        .stdin()
-        .take()
-        .ok_or(LocalAgentError::PipeFailed)?;
-    let stdout = child
-        .child
-        .stdout()
-        .take()
-        .ok_or(LocalAgentError::PipeFailed)?;
-    let stderr = child
-        .child
-        .stderr()
-        .take()
-        .ok_or(LocalAgentError::PipeFailed)?;
+    let pipes = (
+        child.child.stdin().take(),
+        child.child.stdout().take(),
+        child.child.stderr().take(),
+    );
+    let (Some(stdin), Some(stdout), Some(stderr)) = pipes else {
+        // Even setup failures own a live process group or Job. Close the
+        // remaining handles before the bounded cleanup and preserve failures.
+        drop(pipes);
+        observe(progress, LocalAskStage::Finalizing);
+        child.cleanup().await?;
+        return Err(LocalAgentError::PipeFailed);
+    };
     let budget = AtomicUsize::new(0);
     let result = {
         let operation = async {
@@ -1283,7 +1265,7 @@ async fn run_command(
                         let output=match output {
                             Ok(output)=>output,
                             Err(error)=> {
-                                #[cfg(unix)] if matches!(mode,OutputMode::GuardedProtocol(_)) && error==LocalAgentError::PipeFailed {
+                                #[cfg(unix)] if matches!(mode,OutputMode::GuardedProtocol(..)) && error==LocalAgentError::PipeFailed {
                                     // A rejecting launcher may close stdin before a large
                                     // reviewed payload is delivered. Preserve its typed
                                     // refusal; the outer deadline/cancel still owns cleanup.
@@ -1307,7 +1289,7 @@ async fn run_command(
             };
             if !status.success() {
                 #[cfg(unix)]
-                if matches!(mode, OutputMode::GuardedProtocol(_))
+                if matches!(mode, OutputMode::GuardedProtocol(..))
                     && let Some(error) = super::bootstrap::exit_error(status.code())
                 {
                     return Err(error);
@@ -1316,12 +1298,20 @@ async fn run_command(
             }
             match stdout {
                 RunOutput::Incomplete(error) => Err(error),
-                output => Ok(output),
+                output => {
+                    // A leader can exit with unread bytes still in the pipe.
+                    // Never release a held credential prefix before the last
+                    // frame, the exit status and process cleanup are verified.
+                    if let Some(progress) = progress {
+                        progress.flush_delta()?;
+                    }
+                    Ok(output)
+                }
             }
         };
         tokio::select! {
             biased;
-            _ = observe_cancellation(cancellation) => Err(LocalAgentError::Cancelled),
+            _ = cancellation.wait_cancelled() => Err(LocalAgentError::Cancelled),
             _ = tokio::time::sleep_until(deadline) => Err(LocalAgentError::Timeout),
             result = operation => result,
         }
@@ -1363,8 +1353,12 @@ async fn read_stdout(
     let mut chunk = vec![0_u8; 8192];
     let mut protocol = match mode {
         OutputMode::Text => None,
-        OutputMode::Protocol(kind) => Some(AnswerStream::new(kind, limits)),
-        OutputMode::GuardedProtocol(kind) => Some(AnswerStream::new(kind, limits)),
+        OutputMode::Protocol(kind, version, partial)
+        | OutputMode::GuardedProtocol(kind, version, partial) => Some(
+            AnswerStream::new(kind, limits)
+                .with_probed_version(version)
+                .with_partial_messages(partial),
+        ),
     };
     loop {
         let count = reader
@@ -1384,6 +1378,16 @@ async fn read_stdout(
                     protocol.frame(&bytes)?;
                     // A complete frame must pass every adapter invariant before
                     // its receipt becomes visible. This is still not an answer.
+                    if let Some(delta) = protocol.take_delta()
+                        && let Some(progress) = progress
+                        && progress.wants_text()
+                    {
+                        progress.observe_delta(delta)?;
+                        // Multiple answer and terminal frames may share a
+                        // single pipe read. Give cancellation and consumers a
+                        // scheduling point between those validated fragments.
+                        tokio::task::yield_now().await;
+                    }
                     if protocol.started() {
                         observe(progress, LocalAskStage::ProtocolStarted);
                     }
@@ -1449,15 +1453,6 @@ fn check_cancelled(cancellation: &RequestCancellation) -> Result<(), LocalAgentE
     }
 }
 
-async fn observe_cancellation(cancellation: &RequestCancellation) {
-    loop {
-        if cancellation.is_cancelled() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-}
-
 #[cfg(all(test, unix))]
 mod unix_cleanup_tests;
 
@@ -1466,6 +1461,77 @@ mod unix_cleanup_tests;
 mod tests {
     use super::*;
     use crate::{ContextDraft, LocalAskDiagnostic, LocalAskDiagnostics, LocalAskErrorKind};
+
+    fn owned_test_command() -> Command {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args(["--exact", "no_matching_fixture", "--list"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        command
+    }
+
+    #[tokio::test]
+    async fn process_cleanup_success_and_failure_never_rearm_termination() {
+        for inject_failure in [false, true] {
+            let mut owned = OwnedChild::spawn(owned_test_command()).unwrap();
+            let mut attempts = 0;
+            for _ in 0..2 {
+                let result = owned
+                    .cleanup_with(
+                        |child| {
+                            attempts += 1;
+                            let result = child.start_kill();
+                            if inject_failure {
+                                Err(std::io::Error::other("fixture signal failure"))
+                            } else {
+                                result
+                            }
+                        },
+                        #[cfg(unix)]
+                        |group| nix::sys::signal::killpg(group, None),
+                    )
+                    .await;
+                assert_eq!(
+                    result,
+                    if inject_failure {
+                        Err(LocalAgentError::CleanupFailed)
+                    } else {
+                        Ok(())
+                    }
+                );
+            }
+            assert_eq!(attempts, 1);
+            if inject_failure {
+                // The deliberately failed observation is sticky, but the
+                // test still owns the underlying child's native wait.
+                tokio::time::timeout(CLEANUP_DEADLINE, owned.child.wait())
+                    .await
+                    .unwrap()
+                    .unwrap();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn setup_without_piped_stdio_still_observes_finalization_and_reaps() {
+        let (progress, receiver) = LocalAskProgress::channel();
+        let result = run_command(
+            owned_test_command(),
+            b"",
+            OutputMode::Text,
+            LocalAgentLimits::default(),
+            Instant::now() + Duration::from_secs(5),
+            &RequestCancellation::new(),
+            Some(&progress),
+        )
+        .await;
+        assert!(matches!(result, Err(LocalAgentError::PipeFailed)));
+        assert_eq!(receiver.try_recv(), Ok(LocalAskStage::ProcessStarted));
+        assert_eq!(receiver.try_recv(), Ok(LocalAskStage::Finalizing));
+        assert!(receiver.try_recv().is_err());
+    }
 
     #[tokio::test]
     async fn ask_reports_real_scratch_creation_failure_without_starting_a_cli() {
@@ -1879,7 +1945,7 @@ mod tests {
         let budget = AtomicUsize::new(0);
         let output = read_stdout(
             reader,
-            OutputMode::Protocol(LocalAgentKind::Codex),
+            OutputMode::Protocol(LocalAgentKind::Codex, LocalAgentVersion(0, 160, 0), false),
             LocalAgentLimits::default(),
             &budget,
             None,
@@ -1895,7 +1961,7 @@ mod tests {
         assert!(matches!(
             read_stdout(
                 bytes,
-                OutputMode::Protocol(LocalAgentKind::Codex),
+                OutputMode::Protocol(LocalAgentKind::Codex, LocalAgentVersion(0, 160, 0), false),
                 LocalAgentLimits::default(),
                 &AtomicUsize::new(0),
                 None,
@@ -1904,5 +1970,25 @@ mod tests {
             .unwrap(),
             RunOutput::Incomplete(LocalAgentError::InvalidProtocol)
         ));
+    }
+
+    #[tokio::test]
+    async fn jsonl_reader_forwards_typed_text_events_without_authority() {
+        let frames = b"{\"type\":\"thread.started\",\"thread_id\":\"t\"}\n{\"type\":\"turn.started\"}\n{\"type\":\"item.completed\",\"item\":{\"id\":\"a\",\"type\":\"agent_message\",\"text\":\"review this command\"}}\n{\"type\":\"turn.completed\",\"usage\":{}}\n";
+        let (progress, receiver) = LocalAskProgress::channel_with_events();
+        let output = read_stdout(
+            frames.as_slice(),
+            OutputMode::Protocol(LocalAgentKind::Codex, LocalAgentVersion(0, 160, 0), false),
+            LocalAgentLimits::default(),
+            &AtomicUsize::new(0),
+            Some(&progress),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(output, RunOutput::Answer(_, _)));
+        assert_eq!(
+            receiver.try_recv_text().unwrap(),
+            super::super::LocalAskTextEvent::Delta("review this command".to_owned())
+        );
     }
 }

@@ -53,10 +53,9 @@ impl SshFixture {
         let address = listener.local_addr().expect("SSH address");
         let key = PrivateKey::from(Ed25519Keypair::from_seed(&[0x71; 32]));
         let fingerprint = key.public_key().fingerprint(HashAlg::Sha256).to_string();
-        let config = Arc::new(russh::server::Config {
-            keys: vec![key],
-            ..Default::default()
-        });
+        let mut config = russh::server::Config::default();
+        config.keys = vec![key];
+        let config = Arc::new(config);
         let server = runtime.spawn(async move {
             let (socket, _) = listener.accept().await.expect("fixture accept");
             if let Some(cleanup) = cleanup {
@@ -131,31 +130,35 @@ impl SshFixture {
         cx.update(|cx| {
             gpui_kit::init(cx);
             crate::i18n::set_language(Language::En, cx);
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        point(px(0.), px(0.)),
-                        size(px(width), px(height)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| {
-                    cx.new(|cx| {
-                        TunnelsPanel::new_with_state(
-                            self.session.clone(),
-                            "Rule fixture".into(),
-                            self.runtime.clone(),
-                            Some(self.state.clone()),
-                            Some(self.connection_id),
-                            window,
-                            cx,
-                        )
-                    })
-                },
-            )
-            .expect("mount panel")
-        })
+        });
+        let session = self.session.clone();
+        let runtime = self.runtime.clone();
+        let state = self.state.clone();
+        let connection_id = self.connection_id;
+        crate::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(0.), px(0.)),
+                    size(px(width), px(height)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            move |window, cx| {
+                cx.new(|cx| {
+                    TunnelsPanel::new_with_state(
+                        session,
+                        "Rule fixture".into(),
+                        runtime,
+                        Some(state),
+                        Some(connection_id),
+                        window,
+                        cx,
+                    )
+                })
+            },
+        )
+        .expect("mount panel")
     }
 }
 

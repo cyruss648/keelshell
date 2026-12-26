@@ -1,0 +1,174 @@
+{
+  "schema_version": 1,
+  "source_sha256": {
+    "workspace_inputs": "2aedf649a3531c0d22916d4b8004c03a6f655c75a0857d8f5898a918bac8d38a",
+    "session_and_platform_inputs": "554b87b0fa5863ee1da8dfac9350a7991cc1fbaec56fbb5cb46c4728d07beef9",
+    "ai_source": "e69f3cf192e2d38f1cadd93a5dda8b519f6fa7b785e9276138c12f12f4d62b8a"
+  },
+  "input_count": {
+    "workspace": 739,
+    "session_and_platform": 304
+  },
+  "protocol_and_cli_evidence_sha256": "e5085edcddedb6c19bd56e183ab70ac267979cef8b696aa71b2e0680ced7d9d7",
+  "local_macos_arm64": {
+    "packaging_tests_passed": 57,
+    "targeted_app_tests_unique": 34,
+    "application_sha256": "7bebb1b877df2d477e28c9a5aaf7223e9b46d306e444634f27a3e5a52ad4a1ce",
+    "companion_sha256": "6248fab2e887f7d6d28ace75f588849d5bab1f28147b2260a75716c17ccd4d41",
+    "install_performed": false,
+    "native_cli_window": {
+      "codex": {
+        "language": "en",
+        "selected_directory": false,
+        "cancellation_peer_disconnected": true,
+        "terminal_released_after_preview": true,
+        "process_exit": 0,
+        "scratch_empty": true,
+        "synthetic_auth_not_persisted": true,
+        "loopback_log_sha256": "82f0a56e6744e99a1623b3aee1aff9d93ea7d1fa0e21edcf0b1999621fffebeb",
+        "exit_receipt_sha256": "42aa4f7839489a8d84f229b9794936fdb82f1a0f8917ae24b3055a2d4f17e0ba"
+      },
+      "claude": {
+        "language": "zh-CN",
+        "selected_directory": true,
+        "cancellation_peer_disconnected": true,
+        "terminal_released_after_preview": true,
+        "process_exit": 0,
+        "scratch_empty": true,
+        "synthetic_auth_not_persisted": true,
+        "loopback_log_sha256": "26d7e16c32d14ddf740799ea1816d536c53353730e045faa776f63e8a4e2d479",
+        "exit_receipt_sha256": "102b91d248bb89010210e63c3a491e6dcb52628e8e7fc1107ea802a0250e6561"
+      }
+    },
+    "native_observations": {
+      "method": "native accessibility tree and pointer inspection",
+      "panel_width_pt": 306,
+      "in_progress_facts": 6,
+      "verified_facts": 8,
+      "last_fact_reachable_by_drag": true,
+      "unavailable_ssh_reason_in_ax": true,
+      "full_desktop_acceptance": false
+    },
+    "ssh_regression": {
+      "lib_and_loopback_passed": 591,
+      "ignored": 4,
+      "ordered_bytes": 307251,
+      "exit_code": 7,
+      "max_event_bytes": 32768,
+      "receipt_sha256": "87f21f78abbc71c0085fd88a0f8b7e2ede9d25b7f65a15fda662ef7109f1e09d"
+    },
+    "openssh_separate": {
+      "openssh_interop": {
+        "passed": 18,
+        "inventory_matched": true,
+        "cleanup_verified": true,
+        "binary_sha256": "5f3106fd330b03970dfba58620bc3966da4278d6b7a1905ca818f5d2dfef0ac6",
+        "receipt_sha256": "dbda48026dc7e812918358906b746512fc63ca927dec622f2670328160e5fb79"
+      },
+      "forwarding_openssh": {
+        "passed": 6,
+        "inventory_matched": true,
+        "cleanup_verified": true,
+        "binary_sha256": "9962b837de7cb7e49a3aed57d38aa2405709009744d3b2f4fb132036f9f6ee8f",
+        "receipt_sha256": "b20fbf61623ff0b57cdae50a810200b588a2e685af3ca3c9eb4d7af570c0d513"
+      }
+    },
+    "workspace": {
+      "application": {
+        "binary_sha256": "781db787f1b506c992266adcd6bfb0ebe88c7f50b97443d4e9b8a13e01b0fbb3",
+        "ignored": 2,
+        "inventory": 1473,
+        "inventory_sha256": "a4266e6fe8b6ef41d98803d5f7920df12944559b186e634c1dd4799e5320e825",
+        "passed": 1471
+      },
+      "controllers_separate": 3,
+      "failed": 0,
+      "ignored": 88,
+      "local_check_log": "f0ed680e3a280b897e16b67d87400ffd3bf10c2add5f606068d18b70de5c7db0",
+      "passed": 3624,
+      "scripts": {
+        "registered": 565,
+        "skipped": 3,
+        "passed": 562
+      },
+      "suites": 106,
+      "controller_receipts": {
+        "readiness_checks": 10,
+        "configured_descendants_released": 12,
+        "observer_checked": true,
+        "normal_and_small_stack_passed": true
+      }
+    }
+  },
+  "session_and_platform": {
+    "receipt_sha256": "522850c252d6d297e20b3677ce12395bc7292a64ea45d4ece75678f9d9815690",
+    "linux_arm64_podman_vm": {
+      "registered": 631,
+      "passed": 626,
+      "ignored": 5,
+      "ssh_loopback_passed": 167,
+      "additional_repeat_passes": [
+        23,
+        23,
+        23
+      ]
+    },
+    "windows_msvc_cross_build": {
+      "arch": [
+        "x86_64",
+        "arm64"
+      ],
+      "test_pe_per_arch": 5,
+      "ssh_names_per_arch": 23,
+      "native_execution_included": false
+    }
+  },
+  "external_client_default_denial": {
+    "scope": "ungranted external clients, real companion, synthetic loopback only",
+    "desktop_granted": false,
+    "real_provider": false,
+    "positive_authorization_verified": false,
+    "expected_tool": "keelshell_list_sessions",
+    "arguments": {},
+    "expected_error": "DISABLED",
+    "error_object_sha256": "046f0ba770e2361c99a76fb3ce8f48a5b562dcfb65ef901c98b169c2622dc67d",
+    "macos_arm64_claude": {
+      "version": "2.1.358",
+      "receipt_sha256": "aced614720165a59d8ad083f29e78d8518bccb7b91f276d2f5aaa0352b06e2e7",
+      "catalog_sha256": "142dee7997d89996a2c55d0a1e147312cd276fdc7053cc49337f2776b03d62b1",
+      "tools": 8,
+      "requests": 2,
+      "calls": 1,
+      "correlated_result": true,
+      "cli_exit": 0,
+      "cleanup_verified": true,
+      "uses_observing_relay": true
+    },
+    "linux_arm64_codex": {
+      "version": "0.180.0",
+      "receipt_sha256": "063bcf56816c3ccee21b8daf03b1fd0b327ced8ec4eeeddedc390daa2c44c794",
+      "catalog_sha256": "656fa8880e51168a294816893dd277f4baf6bf4402ff89eb7c67cfa002e3157c",
+      "tools": 8,
+      "requests": 2,
+      "calls": 1,
+      "correlated_result": true,
+      "cli_exit": 0,
+      "cleanup_verified": true,
+      "model_metadata_warning": true,
+      "companion_sha256": "d93b9c12ec40262d3a0432827b156ba9762660b4eccbbaf41eb5d011342498ab",
+      "companion_tests_passed": 92,
+      "earlier_probes_without_calls": 7,
+      "earlier_incomplete_attempts_with_one_call_each": 4,
+      "earlier_passes_with_one_call_each": 1
+    },
+    "macos_arm64_codex": {
+      "status": "blocked",
+      "receipt_sha256": "ba230182a8b1fa7069b84b31fbcaf49b8e6278d81ce43581c32c7738188b92fb",
+      "failed_stage": "managed_preferences_sync",
+      "error_code": -32600,
+      "requests": 0,
+      "calls": 0,
+      "settings_changed": false
+    }
+  }
+}

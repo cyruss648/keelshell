@@ -108,7 +108,7 @@ impl FilesPanel {
                         .flex_1()
                         .min_w_0()
                         .child(
-                            Input::new(&self.path)
+                            crate::input_guard::exact(Input::new(&self.path))
                                 .small()
                                 .rounded(px(crate::design::components(cx).control_radius)),
                         )

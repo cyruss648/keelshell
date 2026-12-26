@@ -49,20 +49,18 @@ fn mount_sized(cx: &mut TestAppContext, width: f32, height: f32) -> Fixture {
         workspace::bind_keys(cx);
         i18n::set_language(Language::ZhCn, cx);
     });
-    let (window, workspace) = cx.update(|cx| {
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(width), px(height)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |window, cx| cx.new(|cx| Workspace::new(store, state, None, runtime, window, cx)),
-        )
-        .unwrap_or_else(|error| panic!("production workspace: {error:?}"))
-    });
+    let (window, workspace) = crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(width), px(height)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |window, cx| cx.new(|cx| Workspace::new(store, state, None, runtime, window, cx)),
+    )
+    .unwrap_or_else(|error| panic!("production workspace: {error:?}"));
     cx.update_window(window, |_, window, _| window.activate_window())
         .unwrap_or_else(|error| panic!("activate: {error:?}"));
     Fixture {

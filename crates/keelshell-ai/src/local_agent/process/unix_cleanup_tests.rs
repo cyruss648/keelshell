@@ -492,8 +492,8 @@ impl GroupFixture {
         // A helper-only control stopped its own fixture by authenticated IPC.
         // Do not subsequently exercise a first signal on an already absent
         // numeric group, and do not rewrite it as production cleanup success.
-        if matches!(self.owned.unix_cleanup, UnixCleanupState::Ready) {
-            self.owned.unix_cleanup = UnixCleanupState::Failed;
+        if matches!(self.owned.cleanup_state, CleanupState::Ready) {
+            self.owned.cleanup_state = CleanupState::Failed;
         }
         let root = self.root.take().unwrap();
         let path = root.path().to_owned();
@@ -550,8 +550,8 @@ impl Drop for GroupFixture {
         let root = root.keep();
         // Disarm only fixture-owner fallback permission, never assert success.
         // Leader and member also have hard lifetimes if IPC is unavailable.
-        if matches!(self.owned.unix_cleanup, UnixCleanupState::Ready) {
-            self.owned.unix_cleanup = UnixCleanupState::Failed;
+        if matches!(self.owned.cleanup_state, CleanupState::Ready) {
+            self.owned.cleanup_state = CleanupState::Failed;
         }
         let deadline = StdInstant::now() + CLEANUP_DEADLINE;
         loop {
@@ -650,7 +650,7 @@ async fn transient_permission_observation_requires_actual_absence_and_never_resi
     let group = fixture.group;
     let attempts = fixture.owned.cleanup_signal_attempts.clone();
     let mut unknown_reads = 0;
-    let mut cleanup = Box::pin(fixture.owned.cleanup_unix_with(
+    let mut cleanup = Box::pin(fixture.owned.cleanup_with(
         |_| Ok(()),
         |id| {
             assert_eq!(id, group.0);
@@ -667,7 +667,7 @@ async fn transient_permission_observation_requires_actual_absence_and_never_resi
     );
     drop(cleanup);
     assert_eq!(unknown_reads, 1);
-    let UnixCleanupState::Observing { deadline } = fixture.owned.unix_cleanup else {
+    let CleanupState::Observing { deadline } = fixture.owned.cleanup_state else {
         panic!("unknown observation must retain the original observing state");
     };
     assert!(fixture.owned.child.id().is_none());
@@ -678,7 +678,7 @@ async fn transient_permission_observation_requires_actual_absence_and_never_resi
     let mut native_absence_observed_at = None;
     fixture
         .owned
-        .cleanup_unix_with(
+        .cleanup_with(
             |_| panic!("unknown observation reentry must not terminate again"),
             |id| {
                 assert_eq!(id, group.0);
@@ -697,8 +697,8 @@ async fn transient_permission_observation_requires_actual_absence_and_never_resi
     );
     assert!(fixture.owned.cleaned);
     assert!(matches!(
-        fixture.owned.unix_cleanup,
-        UnixCleanupState::Complete
+        fixture.owned.cleanup_state,
+        CleanupState::Complete
     ));
     assert_eq!(killpg(group.0, None), Err(Errno::ESRCH));
     fixture.close_root();
@@ -712,7 +712,7 @@ async fn persistent_permission_observation_uses_original_deadline_on_reentry_and
     let attempts = fixture.owned.cleanup_signal_attempts.clone();
     let mut reads = 0;
     let started = Instant::now();
-    let mut cleanup = Box::pin(fixture.owned.cleanup_unix_with(
+    let mut cleanup = Box::pin(fixture.owned.cleanup_with(
         |_| Ok(()),
         |_| {
             reads += 1;
@@ -726,13 +726,13 @@ async fn persistent_permission_observation_uses_original_deadline_on_reentry_and
     );
     drop(cleanup);
     assert_eq!(reads, 1);
-    let UnixCleanupState::Observing { deadline } = fixture.owned.unix_cleanup else {
+    let CleanupState::Observing { deadline } = fixture.owned.cleanup_state else {
         panic!("persistent unknown observation must remain pending");
     };
     assert!(deadline >= started + CLEANUP_DEADLINE);
     assert!(!fixture.owned.cleaned);
     fixture.assert_member_alive().await;
-    let mut resumed = Box::pin(fixture.owned.cleanup_unix_with(
+    let mut resumed = Box::pin(fixture.owned.cleanup_with(
         |_| panic!("permission denied may not grant another termination"),
         |_| {
             reads += 1;
@@ -746,12 +746,12 @@ async fn persistent_permission_observation_uses_original_deadline_on_reentry_and
     );
     drop(resumed);
     assert!(
-        matches!(fixture.owned.unix_cleanup, UnixCleanupState::Observing { deadline: same } if same == deadline)
+        matches!(fixture.owned.cleanup_state, CleanupState::Observing { deadline: same } if same == deadline)
     );
     assert_eq!(
         fixture
             .owned
-            .cleanup_unix_with(
+            .cleanup_with(
                 |_| panic!("repeated unknown observation must not terminate"),
                 |_| {
                     reads += 1;
@@ -766,15 +766,12 @@ async fn persistent_permission_observation_uses_original_deadline_on_reentry_and
         "EPERM must stay unknown until the original deadline"
     );
     assert!(Instant::now() >= deadline);
-    assert!(matches!(
-        fixture.owned.unix_cleanup,
-        UnixCleanupState::Failed
-    ));
+    assert!(matches!(fixture.owned.cleanup_state, CleanupState::Failed));
     assert!(!fixture.owned.cleaned);
     assert_eq!(
         fixture
             .owned
-            .cleanup_unix_with(
+            .cleanup_with(
                 |_| panic!("expired permission failure cannot terminate again"),
                 |_| panic!("expired permission failure cannot obtain a new observation"),
             )
@@ -828,7 +825,7 @@ async fn cancelled_permission_observation_drop_cannot_resignal_numeric_identity(
     let mut cleanup = Box::pin(
         fixture
             .owned
-            .cleanup_unix_with(|_| Ok(()), |_| Err(Errno::EPERM)),
+            .cleanup_with(|_| Ok(()), |_| Err(Errno::EPERM)),
     );
     assert!(
         poll_fn(|cx| Poll::Ready(cleanup.as_mut().poll(cx)))
@@ -837,8 +834,8 @@ async fn cancelled_permission_observation_drop_cannot_resignal_numeric_identity(
     );
     drop(cleanup);
     assert!(matches!(
-        fixture.owned.unix_cleanup,
-        UnixCleanupState::Observing { .. }
+        fixture.owned.cleanup_state,
+        CleanupState::Observing { .. }
     ));
     assert!(!fixture.owned.cleaned);
     fixture.assert_member_alive().await;
@@ -911,7 +908,7 @@ async fn cancelled_observation_reentry_preserves_deadline_and_never_resignals() 
     let mut cleanup = Box::pin(
         fixture
             .owned
-            .cleanup_unix_with(|_| Ok(()), |id| killpg(id, None)),
+            .cleanup_with(|_| Ok(()), |id| killpg(id, None)),
     );
     assert!(
         poll_fn(|cx| Poll::Ready(cleanup.as_mut().poll(cx)))
@@ -919,7 +916,7 @@ async fn cancelled_observation_reentry_preserves_deadline_and_never_resignals() 
             .is_pending()
     );
     drop(cleanup);
-    let UnixCleanupState::Observing { deadline } = fixture.owned.unix_cleanup else {
+    let CleanupState::Observing { deadline } = fixture.owned.cleanup_state else {
         panic!("actual wrapper wait must reach observation");
     };
     assert!(!fixture.owned.cleaned);
@@ -927,7 +924,7 @@ async fn cancelled_observation_reentry_preserves_deadline_and_never_resignals() 
     let mut reentered = Box::pin(
         fixture
             .owned
-            .cleanup_unix_with(|_| panic!("reentry may not signal"), |id| killpg(id, None)),
+            .cleanup_with(|_| panic!("reentry may not signal"), |id| killpg(id, None)),
     );
     assert!(
         poll_fn(|cx| Poll::Ready(reentered.as_mut().poll(cx)))
@@ -936,14 +933,14 @@ async fn cancelled_observation_reentry_preserves_deadline_and_never_resignals() 
     );
     drop(reentered);
     assert!(
-        matches!(fixture.owned.unix_cleanup, UnixCleanupState::Observing { deadline: same } if same == deadline)
+        matches!(fixture.owned.cleanup_state, CleanupState::Observing { deadline: same } if same == deadline)
     );
     let identity: MemberIdentity = serde_json::from_slice(&fixture.request(b'Q').await).unwrap();
     assert_eq!(Some(&identity), fixture.identity.as_ref());
     let mut reads = 0;
     fixture
         .owned
-        .cleanup_unix_with(
+        .cleanup_with(
             |_| panic!("cancelled cleanup may not signal again"),
             |id| {
                 assert_eq!(id, group.0);
@@ -957,8 +954,8 @@ async fn cancelled_observation_reentry_preserves_deadline_and_never_resignals() 
     assert!(Instant::now() <= deadline);
     assert!(fixture.owned.cleaned);
     assert!(matches!(
-        fixture.owned.unix_cleanup,
-        UnixCleanupState::Complete
+        fixture.owned.cleanup_state,
+        CleanupState::Complete
     ));
     fixture.close_root();
     drop(fixture);
@@ -972,7 +969,7 @@ async fn cancelled_actual_leader_wait_reentry_never_signals_again() {
     let mut cleanup = Box::pin(
         fixture
             .owned
-            .cleanup_unix_with(|_| Ok(()), |id| killpg(id, None)),
+            .cleanup_with(|_| Ok(()), |id| killpg(id, None)),
     );
     assert!(
         poll_fn(|cx| Poll::Ready(cleanup.as_mut().poll(cx)))
@@ -980,12 +977,12 @@ async fn cancelled_actual_leader_wait_reentry_never_signals_again() {
             .is_pending()
     );
     drop(cleanup);
-    let UnixCleanupState::Waiting { deadline } = fixture.owned.unix_cleanup else {
+    let CleanupState::Waiting { deadline } = fixture.owned.cleanup_state else {
         panic!("real leader wait must remain pending");
     };
     assert!(fixture.owned.child.id().is_some());
     fixture.assert_member_alive().await;
-    let mut reentered = Box::pin(fixture.owned.cleanup_unix_with(
+    let mut reentered = Box::pin(fixture.owned.cleanup_with(
         |_| panic!("wait reentry may not signal"),
         |id| killpg(id, None),
     ));
@@ -996,13 +993,13 @@ async fn cancelled_actual_leader_wait_reentry_never_signals_again() {
     );
     drop(reentered);
     assert!(
-        matches!(fixture.owned.unix_cleanup, UnixCleanupState::Waiting { deadline: same } if same == deadline)
+        matches!(fixture.owned.cleanup_state, CleanupState::Waiting { deadline: same } if same == deadline)
     );
     fixture.release_leader().await;
     fixture.request(b'Q').await;
     fixture
         .owned
-        .cleanup_unix_with(
+        .cleanup_with(
             |_| panic!("wait cancellation must not re-arm signal"),
             |id| killpg(id, None),
         )
@@ -1024,22 +1021,19 @@ async fn first_signal_and_observation_failures_stay_typed_on_reentry_and_drop() 
         assert_eq!(
             fixture
                 .owned
-                .cleanup_unix_with(
+                .cleanup_with(
                     |_| Err(std::io::Error::from_raw_os_error(signal_error as i32)),
                     |_| Err(Errno::EPERM)
                 )
                 .await,
             Err(LocalAgentError::CleanupFailed)
         );
-        assert!(matches!(
-            fixture.owned.unix_cleanup,
-            UnixCleanupState::Failed
-        ));
+        assert!(matches!(fixture.owned.cleanup_state, CleanupState::Failed));
         assert!(!fixture.owned.cleaned);
         assert_eq!(
             fixture
                 .owned
-                .cleanup_unix_with(
+                .cleanup_with(
                     |_| panic!("failed first action must not retry"),
                     |_| panic!("latched failure must not pretend to observe success")
                 )
@@ -1057,7 +1051,7 @@ async fn first_signal_and_observation_failures_stay_typed_on_reentry_and_drop() 
         assert_eq!(
             fixture
                 .owned
-                .cleanup_unix_with(|_| Ok(()), |_| Err(query_error))
+                .cleanup_with(|_| Ok(()), |_| Err(query_error))
                 .await,
             Err(LocalAgentError::CleanupFailed)
         );
@@ -1079,7 +1073,7 @@ async fn cancelled_observation_drop_cannot_act_on_present_numeric_identity() {
     let attempts = fixture.owned.cleanup_signal_attempts.clone();
     // Injected presence represents the only information numeric observation
     // gives after possible reuse; no actual reuse or unrelated group is made.
-    let mut cleanup = Box::pin(fixture.owned.cleanup_unix_with(|_| Ok(()), |_| Ok(())));
+    let mut cleanup = Box::pin(fixture.owned.cleanup_with(|_| Ok(()), |_| Ok(())));
     assert!(
         poll_fn(|cx| Poll::Ready(cleanup.as_mut().poll(cx)))
             .await
@@ -1087,8 +1081,8 @@ async fn cancelled_observation_drop_cannot_act_on_present_numeric_identity() {
     );
     drop(cleanup);
     assert!(matches!(
-        fixture.owned.unix_cleanup,
-        UnixCleanupState::Observing { .. }
+        fixture.owned.cleanup_state,
+        CleanupState::Observing { .. }
     ));
     assert!(!fixture.owned.cleaned);
     fixture.assert_member_alive().await;
@@ -1108,20 +1102,17 @@ async fn original_owned_cleanup_deadline_failure_does_not_reset_or_resignal() {
     assert_eq!(
         fixture
             .owned
-            .cleanup_unix_with(|_| Ok(()), |id| killpg(id, None))
+            .cleanup_with(|_| Ok(()), |id| killpg(id, None))
             .await,
         Err(LocalAgentError::CleanupFailed)
     );
-    assert!(matches!(
-        fixture.owned.unix_cleanup,
-        UnixCleanupState::Failed
-    ));
+    assert!(matches!(fixture.owned.cleanup_state, CleanupState::Failed));
     assert!(!fixture.owned.cleaned);
     fixture.assert_member_alive().await;
     assert_eq!(
         fixture
             .owned
-            .cleanup_unix_with(
+            .cleanup_with(
                 |_| panic!("deadline reentry cannot signal"),
                 |_| panic!("failed state cannot obtain a new deadline")
             )

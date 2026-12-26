@@ -78,8 +78,12 @@ impl server::Handler for Peer {
     ) -> Result<(), Self::Error> {
         session.channel_success(id)?;
         if matches!(self.script, Script::OutputBacklog) {
-            for _ in 0..96 {
+            // russh coalesces consecutive packets of the same stream into
+            // one read. Real stdout/stderr boundaries preserve the backlog
+            // regardless of when the client drains the channel.
+            for _ in 0..48 {
                 session.data(id, vec![b'x'; 128])?;
+                session.extended_data(id, 1, vec![b'x'; 128])?;
             }
         }
         if matches!(self.script, Script::ZmodemReceiver) {
@@ -180,12 +184,11 @@ impl Drop for Fixture {
 async fn serve(script: Script) -> Result<Fixture, Box<dyn Error>> {
     let key = PrivateKey::from(Ed25519Keypair::from_seed(&[67; 32]));
     let fingerprint = key.public_key().fingerprint(HashAlg::Sha256).to_string();
-    let config = Arc::new(server::Config {
-        keys: vec![key],
-        window_size: 1024,
-        maximum_packet_size: 512,
-        ..Default::default()
-    });
+    let mut config = server::Config::default();
+    config.keys = vec![key];
+    config.window_size = 1024;
+    config.maximum_packet_size = 512;
+    let config = Arc::new(config);
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?;
     let socket = Arc::new(Mutex::new(None));
@@ -353,51 +356,38 @@ async fn blocked_input_preserves_tail_and_exit_when_write_fails() -> Result<(), 
 #[tokio::test]
 async fn full_ui_output_queue_does_not_block_cancel_or_owned_cleanup() -> Result<(), Box<dyn Error>>
 {
+    let stage = std::cell::Cell::new("open fixture");
     tokio::time::timeout(Duration::from_secs(6), async {
         let fixture = serve(Script::OutputBacklog).await?;
+        stage.set("connect fixture");
         let session = connect(&fixture).await?;
         let (_commands, receiver) = mpsc::sync_channel(1);
         let (output, incoming) = mpsc::sync_channel(1);
         let readiness_output = output.clone();
+        let (retained, blocked) = tokio::sync::oneshot::channel();
+        let mut protocol = super::Protocol::new(session.clone(), "fixture output backlog".into());
+        protocol.output_retained = Some(retained);
         let cancelled = Arc::new(AtomicBool::new(false));
         let (lifecycle, mut state) = watch::channel(TransportState::Starting);
+        stage.set("start shell");
         let (worker, driver) = tokio::join!(
-            run(
+            super::run_with_protocol(
                 session.clone(),
                 receiver,
                 output,
                 cancelled.clone(),
-                lifecycle
+                Arc::new(TransportGate::default()),
+                lifecycle,
+                protocol,
             ),
             async {
                 ready(&mut state).await?;
-                // Ready precedes output. Observe actual SSH data, then keep the
-                // single UI slot occupied until cancellation finishes.
-                loop {
-                    match incoming.try_recv() {
-                        Ok(event @ SessionEvent::Data(_)) => {
-                            match readiness_output.try_send(event) {
-                                Ok(()) | Err(mpsc::TrySendError::Full(_)) => break,
-                                Err(mpsc::TrySendError::Disconnected(_)) => {
-                                    return Err("UI output disconnected before cancellation".into());
-                                }
-                            }
-                        }
-                        Ok(SessionEvent::Error(error)) => return Err(error.into()),
-                        Ok(SessionEvent::Zmodem(_)) => {
-                            return Err("unexpected protocol notification".into());
-                        }
-                        Ok(SessionEvent::Exited { .. }) => {
-                            return Err("SSH ended before output backpressure".into());
-                        }
-                        Err(mpsc::TryRecvError::Disconnected) => {
-                            return Err("SSH output disconnected before backpressure".into());
-                        }
-                        Err(mpsc::TryRecvError::Empty) => {
-                            tokio::time::sleep(Duration::from_millis(2)).await;
-                        }
-                    }
-                }
+                // The first UI event can precede arrival of the next SSH
+                // packet. Wait for an actual retained event without briefly
+                // reopening the UI slot, then cancel while cleanup owns it.
+                stage.set("wait for retained output");
+                blocked.await?;
+                stage.set("cancel shell");
                 assert!(matches!(
                     readiness_output.try_send(SessionEvent::Data(Vec::new())),
                     Err(mpsc::TrySendError::Full(_))
@@ -416,10 +406,12 @@ async fn full_ui_output_queue_does_not_block_cancel_or_owned_cleanup() -> Result
             *state.borrow(),
             TransportState::Ended(ShellEnd::Cancelled)
         ));
+        stage.set("close session");
         session.close().await?;
         Ok::<_, Box<dyn Error>>(())
     })
-    .await?
+    .await
+    .map_err(|_| format!("SSH backlog test timed out during {}", stage.get()))?
 }
 
 async fn transfer_event(

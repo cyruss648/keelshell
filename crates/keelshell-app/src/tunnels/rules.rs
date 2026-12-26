@@ -1555,7 +1555,7 @@ impl TunnelsPanel {
                         .gap_1()
                         .child(t(cx, "目标地址", "Destination host"))
                         .child(
-                            Input::new(&editor.target_host)
+                            crate::input_guard::exact(Input::new(&editor.target_host))
                                 .id("tunnel-rule-target-host")
                                 .aria_label(t(cx, "目标地址", "Destination host"))
                                 .small()
@@ -1570,7 +1570,7 @@ impl TunnelsPanel {
                         .gap_1()
                         .child(t(cx, "目标端口", "Destination port"))
                         .child(
-                            Input::new(&editor.target_port)
+                            crate::input_guard::exact(Input::new(&editor.target_port))
                                 .id("tunnel-rule-target-port")
                                 .aria_label(t(cx, "目标端口", "Destination port"))
                                 .small()
@@ -1634,7 +1634,7 @@ impl TunnelsPanel {
                             .gap_1()
                             .child(t(cx, "监听地址", "Bind host"))
                             .child(
-                                Input::new(&editor.bind_host)
+                                crate::input_guard::exact(Input::new(&editor.bind_host))
                                     .id("tunnel-rule-bind-host")
                                     .aria_label(t(cx, "监听地址", "Bind host"))
                                     .small()
@@ -1649,7 +1649,7 @@ impl TunnelsPanel {
                             .gap_1()
                             .child(t(cx, "监听端口", "Bind port"))
                             .child(
-                                Input::new(&editor.bind_port)
+                                crate::input_guard::exact(Input::new(&editor.bind_port))
                                     .id("tunnel-rule-bind-port")
                                     .aria_label(t(cx, "监听端口", "Bind port"))
                                     .small()

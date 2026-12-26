@@ -1,4 +1,4 @@
-# 当前开发路线 — 2026-12-26
+# 当前开发路线 — 2026-12-27
 
 完整产品继续开发，FILE-05/M4、原生桌面和六目标发行仍开放。
 先读[当前交接](HANDOFF.md)，按[能力台账](product/CAPABILITIES.md)和各批精确记录接续。
@@ -9,12 +9,28 @@
 SHA-256 为 `43c37301daf54260c50baead08b71ff49140bd4c96a0d45b3f82aa7b453d82d8`；
 历史状态不覆盖当前授权或精确源码回执。
 
-## 2026-12-26 评审改造批次
+## 2026-12-27 本地智能体验收
+
+P1-04 接续 `a57e210d` 上的流式改造。[本轮安装验收记录](testing/records/2026-12-27-local-agent-acceptance.md)
+列出固定输入、失败复现、回归与重新验证步骤。Codex 0.180.0 和 Claude Code 2.1.358 在
+macOS 与 Linux arm64 已通过默认隔离目录和合成项目目录回环、合成登录隔离、真实网关问答及首段取消。
+三种 API 协议的普通、严格 SSE 和六类负向结果也已按本轮 AI 输入核对。
+macOS 局部窗口和本机工程门禁已通过，[本机回执](testing/records/2026-12-27-local-agent-gates.json)
+包括 Rust 3,624 项、Python 562 项和另外启用的 24 项 OpenSSH 验收。
+外部 Claude Code 在 macOS、Codex 在 Linux 已验证默认拒绝。Windows 原生执行、
+外部客户端授权后的操作、完整跨平台桌面、签名和发行仍单独跟踪。
+
+[ADR 0172](adr/0172-local-ask-preview-and-owned-cleanup.md)说明预览、审核与清理回执的关系。
+[ADR 0173](adr/0173-async-windows-and-transport-fixtures.md)记录异步开窗、精确输入与 SSH/SFTP 回归约束。
+
+## 2026-12-26 评审改造批次（历史基线）
 
 - 已建立持续改造计划、目标 SSH 工作区与 AI 能力矩阵、S0–S6 证据层次和外部阻塞项记录。
 - 已修复 AI Unix socket 测试的 nonblocking `WouldBlock` 竞态，并将 MCP owned output capture 的 EOF 观察期限扩大到仍有界的 5 秒。两项聚焦测试重复验证通过。
 - 已统一 `keelshell-core` 与 `keelshell-session` 的 host 校验，新增非法 URI 字符、命令行前缀、空白和非法 IPv6 的边界测试。工具栏、连接列表、会话标签和文件浏览区已加入有界横向滚动或窄宽度 flex 约束，并取得 480×580 工程测试。三平台原生紧凑窗口、拖放和辅助技术仍开放。
-- 当前仍开放三平台原生主路径、AI 流式体验、真实供应商和外部 MCP、Zmodem strict `OO`、签名公证、安装升级回滚以及其他外部环境验收。AI 知识跨设备的产品边界已记录在 [ADR0171](adr/0171-ai-knowledge-sync-boundary.md)，具体同步实现仍需单独路线。
+- 该批完成协议解析、有界运行时、流式脱敏、取消和审核锁定。知识库同步边界见 [ADR 0171](adr/0171-ai-knowledge-sync-boundary.md)。真实安装环境见上方接续记录。
+- 该批已取得三协议正向和六类负向的真实网关观测。客户端超时及取消不能证明服务端停止处理。
+- 当时的完整门禁为 Python 546 通过、3 跳过，Rust 3544 通过、82 忽略。后续版本单独核对。
 
 ## 2026-12-10 当前批次
 
@@ -39,7 +55,7 @@ SHA-256 为 `43c37301daf54260c50baead08b71ff49140bd4c96a0d45b3f82aa7b453d82d8`�
 - 上一轮完整门禁发现 `remote_only` 架构守护测试误读根 workspace 依赖，已修正为区分 package 实际依赖和 workspace 集中声明。修复前源码的第二轮 `scripts/check.py` 为 exit 0，Python 529 通过/3 跳过、应用 1422 通过/0 失败/2 忽略。当前 TransportGate、审核绑定回收和 workspace Rust 最低版本声明源码的完整门禁已返回 0，workspace 为 `3505 passed / 0 failed / 68 ignored`，应用为 `1428 passed / 0 failed / 2 ignored`，三个 controller 阶段均完成。独立复核 P0–P3 均为 0，源码已提交。原生新固定目标栏的完整待审提案证据、AI 真实供应商和三平台原生编辑器流程尚未形成。完整产品、三平台原生桌面、FILE-05/M4、发行和跨平台辅助技术验收继续开放。
 - main 整合后的首轮完整门禁发现磁盘监控选择器的两项布局回归，`98b4aea` 恢复固定高度后重新执行完整 `scripts/check.py`，workspace 为 `3505 passed / 0 failed / 68 ignored`，应用为 `1428 passed / 0 failed / 2 ignored`，Python 为 `529 passed / 3 skipped`，格式、严格 Clippy、依赖策略和三个 controller 全部通过。该提交已推送到远端 `main`。原生新固定目标栏的完整待审提案证据、AI 真实供应商和三平台原生编辑器流程尚未形成。完整产品、三平台原生桌面、FILE-05/M4、发行和跨平台辅助技术验收继续开放。
 - Windows CDB 诊断候选已整合到当前 `main`。`e62aea9` 固定 `-netsyms:no` 为单一参数，`f0e43e2` 增加固定词汇、有限计数和隐私边界解析回执。当前脚本专项为 `85 tests / 83 passed / 2 skipped`，整仓最终门禁为 `3505 passed / 0 failed / 68 ignored`、Python `542 tests / 3 skipped`。这些结果只覆盖离线脚本和受控 POSIX 进程，真实 Windows/CDB、原应用异常原因、三平台桌面和发行仍开放，详见[Windows CDB 整合记录](testing/records/2026-12-03-windows-cdb-main-integration.md)。
-- 最终交接清理已完成。基础仓库为 `/Users/hdh/work/develop/projects/keelshell`，本地和远端只保留 `main`，唯一 worktree 已切换到该分支。其它分支尖端已通过远端 `archive/2026-12-03/` tag 保留，KeelShell 专属 `target`、忽略 `work`、临时 worktree 和临时日志已回收，详见[最终交接清理记录](testing/records/2026-12-03-final-handoff-cleanup.md)。
+- 最终交接清理已完成。基础仓库为 项目主目录，本地和远端只保留 `main`，唯一 worktree 已切换到该分支。其它分支尖端已通过远端 `archive/2026-12-03/` tag 保留，KeelShell 专属 `target`、忽略 `work`、临时 worktree 和临时日志已回收，详见[最终交接清理记录](testing/records/2026-12-03-final-handoff-cleanup.md)。
 
 ## 2026-12-09 全量评审修复
 

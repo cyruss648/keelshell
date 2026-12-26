@@ -35,6 +35,7 @@ mod provider;
 mod redact;
 mod request_options;
 mod review;
+mod stream;
 
 pub use agent::{
     AgentAction, AgentDecision, AgentError, AgentLimits, AgentOutcome, AgentPhase, AgentRun,
@@ -55,13 +56,14 @@ pub use local_agent::{
     LocalAgentKind, LocalAgentLimits, LocalAgentProbe, LocalAgentReply, LocalAgentVersion,
     LocalAgentWorkingDirectory, LocalAskDiagnostic, LocalAskDiagnostics,
     LocalAskDiagnosticsReceiver, LocalAskErrorKind, LocalAskOperation, LocalAskProgress,
-    LocalAskProgressReceiver, LocalAskStage, LocalAskWorkerJoinKind, PreparedLocalAsk,
-    ValidatedLocalAgentDirectory, run_local_agent_directory_launcher,
+    LocalAskProgressReceiver, LocalAskStage, LocalAskTextEvent, LocalAskWorkerJoinKind,
+    PreparedLocalAsk, ValidatedLocalAgentDirectory, run_local_agent_directory_launcher,
 };
 pub use provider::{AiClient, AssistantReply, ProviderConfig, ProviderProtocol};
-pub use redact::{RedactionReport, Redactor};
+pub use redact::{PreviewRedactor, RedactionReport, Redactor};
 pub use request_options::{ProxyCredentials, ProxyRoute, RequestOptions, valid_custom_header_name};
 pub use review::{CommandProposal, ReviewTicket};
+pub use stream::{ProviderStreamDecoder, ProviderStreamEvent};
 
 /// Errors intentionally omit raw provider bodies, URLs and credentials.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

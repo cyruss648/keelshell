@@ -502,10 +502,9 @@ async fn trash_review_binds_real_ssh_session_and_keeps_it_open_without_terminal_
     let port = listener.local_addr().checked("SSH address").port();
     let key = PrivateKey::from(Ed25519Keypair::from_seed(&[0x79; 32]));
     let pin = key.public_key().fingerprint(HashAlg::Sha256).to_string();
-    let config = Arc::new(russh::server::Config {
-        keys: vec![key],
-        ..Default::default()
-    });
+    let mut config = russh::server::Config::default();
+    config.keys = vec![key];
+    let config = Arc::new(config);
     let gate = Arc::new(tokio::sync::Notify::new());
     gate.notify_one();
     let received = Arc::new(std::sync::atomic::AtomicUsize::new(0));

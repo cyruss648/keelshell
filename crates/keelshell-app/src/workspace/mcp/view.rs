@@ -443,7 +443,7 @@ impl Workspace {
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(target_name))
                     .child(div().text_xs().text_color(rgb(visual.muted)).child(endpoint))
                     .child(tools)
-                    .child(Input::new(&self.mcp.root).id("mcp-remote-root").aria_label(t(cx, "授权的 canonical 远程目录", "Granted canonical remote directory")).disabled(self.mcp.busy))
+                    .child(crate::input_guard::exact(Input::new(&self.mcp.root)).id("mcp-remote-root").aria_label(t(cx, "授权的 canonical 远程目录", "Granted canonical remote directory")).disabled(self.mcp.busy))
                     .child(div().flex().items_center().gap_2()
                         .child(Button::new("mcp-capture-selection").ghost().label(t(cx, "捕获当前所选文本", "Capture selected terminal text"))
                             .disabled(self.mcp.busy || target.is_none())

@@ -225,7 +225,7 @@ impl AiSettingsPanel {
                     "Temporary key not loaded"
                 },
             ));
-            view = view.child(Input::new(&self.local_environment).id("ai-local-key-environment-name")
+            view = view.child(crate::input_guard::exact(Input::new(&self.local_environment)).id("ai-local-key-environment-name")
                     .aria_label(t(cx, "API 密钥环境变量名", "API key environment variable name")))
                 .child(Button::new("ai-local-key-environment-read").label(t(cx, "读取到临时密钥", "Load temporary key"))
                     .disabled(self.saving || self.vault_prompt.is_some())
@@ -233,7 +233,7 @@ impl AiSettingsPanel {
                 .child(div().min_w_0().whitespace_normal().child(t(cx, "只保存变量名，值只在点击读取时从应用进程环境获取；启动、检查 CLI 和发送均不自动读取。不会转交其他环境项。修改来源、变量名、地址或执行文件后需重新读取。", "Only the variable name is saved. Clicking Load reads the application process environment. Startup, CLI checks and sending never read it automatically. No other environment entries are forwarded. Reload after changing the source, name, endpoint or executable.")));
         } else {
             view = view
-                .child(Input::new(&self.key).id("ai-profile-key"))
+                .child(crate::input_guard::exact(Input::new(&self.key)).id("ai-profile-key"))
                 .child(self.vault_controls(cx));
         }
         view.into_any_element()

@@ -12,7 +12,7 @@ use std::{
 };
 
 use russh_sftp::client::RawSftpSession;
-use russh_sftp::protocol::{FileAttributes, OpenFlags, Packet, StatusCode};
+use russh_sftp::protocol::{FileAttributes, OpenFlags, Packet, SftpHandle, StatusCode};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot};
 
@@ -1459,7 +1459,7 @@ struct AtomicTemporary {
     reservation: Option<queue::TemporaryReservation>,
     raw: Arc<OwnedRawSftpSession>,
     temporary: Option<String>,
-    handle: Option<String>,
+    handle: Option<SftpHandle>,
     cleanups: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>>,
     connection: SshSession,
     runtime: tokio::runtime::Handle,

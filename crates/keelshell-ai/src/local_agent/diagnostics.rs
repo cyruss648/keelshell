@@ -80,6 +80,8 @@ pub enum LocalAskErrorKind {
     UnexpectedOperation,
     /// The inference service reported failure.
     InferenceFailed,
+    /// The incremental answer consumer fell behind the bounded event channel.
+    ProgressBackpressure,
     /// The process exited unsuccessfully.
     ProcessFailed,
     /// Owned process cleanup was not confirmed.
@@ -123,6 +125,7 @@ impl From<&LocalAgentError> for LocalAskErrorKind {
             LocalAgentError::InvalidProtocol => Self::InvalidProtocol,
             LocalAgentError::UnexpectedOperation => Self::UnexpectedOperation,
             LocalAgentError::InferenceFailed => Self::InferenceFailed,
+            LocalAgentError::ProgressBackpressure => Self::ProgressBackpressure,
             LocalAgentError::ProcessFailed => Self::ProcessFailed,
             LocalAgentError::CleanupFailed => Self::CleanupFailed,
             LocalAgentError::EmptyReply => Self::EmptyReply,

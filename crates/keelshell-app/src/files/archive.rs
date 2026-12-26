@@ -337,7 +337,7 @@ impl FilesPanel {
                             .min_w(px(180.))
                             .flex_1()
                             .child(
-                                Input::new(&self.archive_name)
+                                crate::input_guard::exact(Input::new(&self.archive_name))
                                     .small()
                                     .rounded(px(crate::design::components(cx).control_radius))
                                     .accessibility_id("archive-name")

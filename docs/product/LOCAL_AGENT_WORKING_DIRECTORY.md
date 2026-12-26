@@ -6,6 +6,9 @@
 
 选择目录不会转交已有登录、环境变量或工具权限，不会自动发送项目文件、说明、技能，也不会自动启动项目 hooks/MCP。CLI 生成的目录元数据可能到达配置的推理服务；发送前应检查完整路径与上下文。命令建议仍需回到 KeelShell 的命令审核区，AI 答案不能批准或执行操作。
 
-应用逐次检查已核对的 CLI 版本与有效能力。符号链接目录、元数据变化、未知版本、无效项目配置或不兼容的 native 文件会给出明确拒绝；不会为了兼容而扩大工具权限。目录改变时必须重新校验和审阅。执行结束、取消或错误均清理本次私有临时数据。
+每次运行都要检查版本格式和所需能力，并核对指定目录的身份及规范路径。
+Codex 还会重新核对受限的项目元数据。相应检查发现变化时必须重新校验和审阅。
+符号链接目录、不兼容的原生程序或缺失所需能力会导致拒绝。
+执行结束、取消或出错后，应用会尝试清理本次私有临时数据，并根据实际回执显示结果。
 
-此功能不提供本地终端管理。外部智能体调用 KeelShell 的 MCP 服务是另一个方向，见[对外 MCP](EXTERNAL_MCP.md)。完整兼容及原生验收状态见[测试记录](../testing/records/2026-10-07-local-agent-working-directory.md)与[ADR 0069](../adr/0069-reviewed-local-agent-working-directories.md)。
+此功能不提供本地终端管理。外部智能体调用 KeelShell 的 MCP 服务是另一个方向，见[对外 MCP](EXTERNAL_MCP.md)。当前安装和取消验收见[本轮记录](../testing/records/2026-12-27-local-agent-acceptance.md)。早期设计见[历史测试记录](../testing/records/2026-10-07-local-agent-working-directory.md)与[ADR 0069](../adr/0069-reviewed-local-agent-working-directories.md)。

@@ -1,0 +1,125 @@
+{
+  "schema_version": 1,
+  "source_sha256": {
+    "ai_source": "e69f3cf192e2d38f1cadd93a5dda8b519f6fa7b785e9276138c12f12f4d62b8a",
+    "cli_check": "884b205e820699f908f1f93e2f1081ce671eb6e9fb62ef58e373fc43908ade75",
+    "session_inputs": "d2ee122b4193cda8c32efdd49d830b5c558feaec5f62063b7f9e5fa95e7c90a0",
+    "cargo_lock": "8824940e40d6d499c752a724a7ccf23c142cde7733a66428f48f89cc3abc9788"
+  },
+  "P1-03": {
+    "S3": {
+      "transport": "real_gateway",
+      "platform": "macos",
+      "test_functions": 12,
+      "passed": 24,
+      "cancel_delta_observed": true,
+      "observations": [
+        {"protocol": "chat_completions", "case": "non_stream", "reply_bytes": 22},
+        {"protocol": "chat_completions", "case": "sse_completed", "reply_bytes": 29},
+        {"protocol": "responses", "case": "non_stream", "reply_bytes": 27},
+        {"protocol": "responses", "case": "sse_completed", "reply_bytes": 34},
+        {"protocol": "anthropic_messages", "case": "non_stream", "reply_bytes": 26},
+        {"protocol": "anthropic_messages", "case": "sse_completed", "reply_bytes": 33},
+        {"protocol": "chat_completions", "case": "rejection", "category": "Authentication", "http_status": 401},
+        {"protocol": "responses", "case": "rejection", "category": "Authentication", "http_status": 401},
+        {"protocol": "anthropic_messages", "case": "rejection", "category": "Authentication", "http_status": 401},
+        {"protocol": "chat_completions", "case": "rate_limited", "category": "RateLimited", "http_status": 429},
+        {"protocol": "responses", "case": "rate_limited", "category": "RateLimited", "http_status": 429},
+        {"protocol": "anthropic_messages", "case": "rate_limited", "category": "RateLimited", "http_status": 429},
+        {"protocol": "chat_completions", "case": "timeout", "category": "Timeout"},
+        {"protocol": "responses", "case": "timeout", "category": "Timeout"},
+        {"protocol": "anthropic_messages", "case": "timeout", "category": "Timeout"},
+        {"protocol": "chat_completions", "case": "cancelled_after_stream_start", "category": "Cancelled"},
+        {"protocol": "responses", "case": "cancelled_after_stream_start", "category": "Cancelled"},
+        {"protocol": "anthropic_messages", "case": "cancelled_after_stream_start", "category": "Cancelled"},
+        {"protocol": "chat_completions", "case": "empty_response", "category": "InvalidResponse"},
+        {"protocol": "responses", "case": "empty_response", "category": "InvalidResponse"},
+        {"protocol": "anthropic_messages", "case": "empty_response", "category": "InvalidResponse"},
+        {"protocol": "chat_completions", "case": "model_error", "category": "UnsupportedEndpoint", "http_status": 404},
+        {"protocol": "responses", "case": "model_error", "category": "UnsupportedEndpoint", "http_status": 404},
+        {"protocol": "anthropic_messages", "case": "model_error", "category": "UnsupportedEndpoint", "http_status": 404}
+      ]
+    }
+  },
+  "P1-04": {
+    "cli_versions": {
+      "codex": "0.180.0",
+      "claude": "2.1.358"
+    },
+    "S2": {
+      "transport": "owned_loopback_sse",
+      "synthetic_login_only": true,
+      "project_hook_or_mcp_program_started": false,
+      "unreviewed_file_canary_forwarded": false,
+      "tools_sent": false,
+      "success_stages": 8,
+      "cancel_stages": 7,
+      "authentication_rejection_tests_per_platform": 1,
+      "fixture_rejects": ["missing", "substituted", "competing"],
+      "explicit_auth_and_cleanup_verified": true,
+      "peer_disconnected_after_cancel": true,
+      "installed_cases_passed": 16,
+      "paired_cases": [
+        {"platform": "macos", "cli": "codex", "directory": "isolated", "success_deltas": 1, "cancel_deltas": 1},
+        {"platform": "macos", "cli": "codex", "directory": "selected", "success_deltas": 1, "cancel_deltas": 1},
+        {"platform": "macos", "cli": "claude", "directory": "isolated", "success_deltas": 2, "cancel_deltas": 2},
+        {"platform": "macos", "cli": "claude", "directory": "selected", "success_deltas": 2, "cancel_deltas": 2},
+        {"platform": "linux", "cli": "codex", "directory": "isolated", "success_deltas": 1, "cancel_deltas": 1},
+        {"platform": "linux", "cli": "codex", "directory": "selected", "success_deltas": 1, "cancel_deltas": 1},
+        {"platform": "linux", "cli": "claude", "directory": "isolated", "success_deltas": 2, "cancel_deltas": 2},
+        {"platform": "linux", "cli": "claude", "directory": "selected", "success_deltas": 2, "cancel_deltas": 2}
+      ]
+    },
+    "S3": {
+      "transport": "real_gateway",
+      "passed": 8,
+      "pre_terminal_deltas": true,
+      "success_exact_reconstruction": true,
+      "cancelled_after_first_delta": true,
+      "scratch_removed_and_close_ok": true,
+      "paired_cases": [
+        {"platform": "macos", "cli": "codex", "success_deltas": 1, "validated_frames": 6, "cancel_deltas": 1, "first_delta_to_cancel_return_ms": 23},
+        {"platform": "macos", "cli": "claude", "success_deltas": 10, "validated_frames": 41, "cancel_deltas": 1, "first_delta_to_cancel_return_ms": 8},
+        {"platform": "linux", "cli": "codex", "success_deltas": 1, "validated_frames": 6, "cancel_deltas": 1, "first_delta_to_cancel_return_ms": 12},
+        {"platform": "linux", "cli": "claude", "success_deltas": 58, "validated_frames": 129, "cancel_deltas": 1, "first_delta_to_cancel_return_ms": 12}
+      ]
+    },
+    "platform_checks": {
+      "macos_arm64": {
+        "native_installed_cli": true
+      },
+      "linux_arm64_podman_vm": {
+        "native": true,
+        "ai_groups": 15,
+        "ai_passed": 256,
+        "ai_ignored": 25,
+        "ai_doctests_passed": 5,
+        "process_repeats_passed": 3,
+        "descendant_release_checks": 12,
+        "directory_controller_cases": 20,
+        "readiness_checks": 10,
+        "session_platform_passed": 624,
+        "session_platform_ignored": 5,
+        "ssh_loopback_passed": 166,
+        "additional_ssh_repeats": 3,
+        "ssh_cases_per_repeat": 11
+      },
+      "windows_msvc": {
+        "architectures": ["x86_64", "arm64"],
+        "cross_compilation_only": true,
+        "signed_cli_archives_verified_per_arch": 2,
+        "ai_test_pe_per_arch": 7,
+        "session_test_pe_per_arch": 4,
+        "process_job_imports_per_primary_pe": 7,
+        "primary_pe_per_arch": 5,
+        "native_execution_included": false
+      }
+    }
+  },
+  "direct_dependencies": {
+    "checked_utc_date": "2026-12-26",
+    "registry_packages": 37,
+    "requirements_checked": 123,
+    "direct_uses_matching_latest_stable": 86
+  }
+}

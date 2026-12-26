@@ -24,31 +24,31 @@ fn mount_recovery_harness(
             cx.update(|cx| {
                 gpui_kit::init(cx);
                 i18n::set_language(Language::ZhCn, cx);
-                gpui_kit::open_window(
-                    WindowOptions {
-                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                            point(px(0.), px(0.)),
-                            size(px(1100.), px(440.)),
-                        ))),
-                        ..Default::default()
-                    },
-                    cx,
-                    |window, cx| {
-                        cx.new(|cx| {
-                            FilesPanel::new_with_recovery_store_and_connection(
-                                session,
-                                "fixture SSH".into(),
-                                connection_id,
-                                runtime,
-                                store,
-                                window,
-                                cx,
-                            )
-                        })
-                    },
-                )
-                .checked("mount persisted recovery fixture")
-            })
+            });
+            crate::open_test_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                        point(px(0.), px(0.)),
+                        size(px(1100.), px(440.)),
+                    ))),
+                    ..Default::default()
+                },
+                cx,
+                move |window, cx| {
+                    cx.new(|cx| {
+                        FilesPanel::new_with_recovery_store_and_connection(
+                            session,
+                            "fixture SSH".into(),
+                            connection_id,
+                            runtime,
+                            store,
+                            window,
+                            cx,
+                        )
+                    })
+                },
+            )
+            .checked("mount persisted recovery fixture")
         }
     })
 }
@@ -1076,31 +1076,31 @@ async fn persisted_recovery_card_is_reachable_in_all_registered_families_and_dis
             cx.update(|cx| {
                 gpui_kit::init(cx);
                 i18n::set_language(Language::ZhCn, cx);
-                gpui_kit::open_window(
-                    WindowOptions {
-                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                            point(px(0.), px(0.)),
-                            size(px(1100.), px(440.)),
-                        ))),
-                        ..Default::default()
-                    },
-                    cx,
-                    |window, cx| {
-                        cx.new(|cx| {
-                            FilesPanel::new_with_recovery_store_and_connection(
-                                session,
-                                "fixture SSH".into(),
-                                Some(connection_id),
-                                runtime,
-                                store,
-                                window,
-                                cx,
-                            )
-                        })
-                    },
-                )
-                .checked("mount persisted recovery card")
-            })
+            });
+            crate::open_test_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                        point(px(0.), px(0.)),
+                        size(px(1100.), px(440.)),
+                    ))),
+                    ..Default::default()
+                },
+                cx,
+                move |window, cx| {
+                    cx.new(|cx| {
+                        FilesPanel::new_with_recovery_store_and_connection(
+                            session,
+                            "fixture SSH".into(),
+                            Some(connection_id),
+                            runtime,
+                            store,
+                            window,
+                            cx,
+                        )
+                    })
+                },
+            )
+            .checked("mount persisted recovery card")
         }
     });
     h.idle(cx).await;
@@ -1194,31 +1194,31 @@ async fn unbound_persisted_recovery_requires_host_confirmation_before_read_only_
             cx.update(|cx| {
                 gpui_kit::init(cx);
                 i18n::set_language(Language::ZhCn, cx);
-                gpui_kit::open_window(
-                    WindowOptions {
-                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                            point(px(0.), px(0.)),
-                            size(px(1100.), px(440.)),
-                        ))),
-                        ..Default::default()
-                    },
-                    cx,
-                    |window, cx| {
-                        cx.new(|cx| {
-                            FilesPanel::new_with_recovery_store_and_connection(
-                                session,
-                                "legacy fixture SSH".into(),
-                                None,
-                                runtime,
-                                store,
-                                window,
-                                cx,
-                            )
-                        })
-                    },
-                )
-                .checked("mount unbound recovery fixture")
-            })
+            });
+            crate::open_test_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                        point(px(0.), px(0.)),
+                        size(px(1100.), px(440.)),
+                    ))),
+                    ..Default::default()
+                },
+                cx,
+                move |window, cx| {
+                    cx.new(|cx| {
+                        FilesPanel::new_with_recovery_store_and_connection(
+                            session,
+                            "legacy fixture SSH".into(),
+                            None,
+                            runtime,
+                            store,
+                            window,
+                            cx,
+                        )
+                    })
+                },
+            )
+            .checked("mount unbound recovery fixture")
         }
     });
     h.idle(cx).await;

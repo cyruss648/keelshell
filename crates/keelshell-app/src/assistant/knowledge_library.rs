@@ -63,7 +63,7 @@ pub(crate) struct KnowledgeLibrary {
     title: Entity<InputState>,
     summary: Entity<TextareaState>,
     selected: Option<SavedKnowledgeEntry>,
-    category_input: Entity<InputState>,
+    category_input: Entity<TextareaState>,
     category_target: Option<SavedKnowledgeEntry>,
     category_revision: Uuid,
     category_filter: categories::CategoryFilter,
@@ -99,7 +99,15 @@ impl KnowledgeLibrary {
         let query = cx.new(|cx| InputState::new(window, cx));
         let title = cx.new(|cx| InputState::new(window, cx));
         let summary = cx.new(|cx| TextareaState::new(window, cx).rows(8));
-        let category_input = cx.new(|cx| InputState::new(window, cx));
+        // The single-line engine strips tabs and line breaks on insertion.
+        // Keep one visible row but retain those characters so the category
+        // validator can reject the original label before it enters review.
+        let category_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .rows(1)
+                .soft_wrap(false)
+                .submit_on_enter(true)
+        });
         let subscriptions = vec![
             cx.subscribe(&query, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&title, |view, _, event: &InputEvent, cx| {

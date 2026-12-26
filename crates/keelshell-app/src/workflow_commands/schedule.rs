@@ -522,7 +522,11 @@ impl WorkflowPanel {
                 .w(px(width))
                 .max_w_full()
                 .child(hint(cx, t(cx, zh, en)))
-                .child(Input::new(entity).id(id).aria_label(t(cx, zh, en)))
+                .child(
+                    crate::input_guard::exact(Input::new(entity))
+                        .id(id)
+                        .aria_label(t(cx, zh, en)),
+                )
         };
         div().id("workflow-schedule-editor").test_support().flex_shrink_0().p_3().rounded_md().bg(rgb(visual.canvas)).flex().flex_col().gap_2()
             .child(hint(cx, t(cx, "执行时间 · 默认立即执行", "Execution time · immediate by default")))

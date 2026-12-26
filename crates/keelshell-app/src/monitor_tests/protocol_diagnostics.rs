@@ -207,10 +207,9 @@ impl Harness {
         let address = listener.local_addr().checked("listener address");
         let key = PrivateKey::from(Ed25519Keypair::from_seed(&[0x73; 32]));
         let fingerprint = key.public_key().fingerprint(HashAlg::Sha256).to_string();
-        let config = Arc::new(server::Config {
-            keys: vec![key],
-            ..Default::default()
-        });
+        let mut config = server::Config::default();
+        config.keys = vec![key];
+        let config = Arc::new(config);
         let control = Arc::new(Control {
             requests: AtomicUsize::new(0),
             gate: Semaphore::new(0),
@@ -240,32 +239,32 @@ impl Harness {
             .checked("authenticated controlled SSH");
         let captured = session.clone();
         let panel_runtime = runtime.clone();
-        let (window, monitor) = cx.update(|cx| {
+        cx.update(|cx| {
             gpui_kit::init(cx);
             crate::i18n::set_language(keelshell_core::Language::ZhCn, cx);
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        point(px(0.), px(0.)),
-                        size(px(320.), px(580.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| {
-                    cx.new(|cx| {
-                        MonitorPanel::new(
-                            captured,
-                            "fixture SSH target".into(),
-                            panel_runtime,
-                            window,
-                            cx,
-                        )
-                    })
-                },
-            )
-            .checked("production monitor window")
         });
+        let (window, monitor) = crate::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(0.), px(0.)),
+                    size(px(320.), px(580.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            move |window, cx| {
+                cx.new(|cx| {
+                    MonitorPanel::new(
+                        captured,
+                        "fixture SSH target".into(),
+                        panel_runtime,
+                        window,
+                        cx,
+                    )
+                })
+            },
+        )
+        .checked("production monitor window");
         let panel = monitor.update(cx, |monitor, _| {
             monitor.paused = true;
             monitor.protocol.clone()

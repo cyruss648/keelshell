@@ -1,5 +1,20 @@
 # Capability ledger
 
+## 2026-12-27 · Streaming replies and installed local agents
+
+Chat Completions, Responses and Anthropic Messages passed live gateway checks
+for ordinary JSON, strict server-sent events and six negative cases per protocol.
+The assistant shows provisional text while keeping command and Agent actions
+locked until it validates the complete reply.
+
+On macOS arm64 and in a Linux aarch64 VM, Codex CLI 0.180.0 and Claude Code
+2.1.358 completed real gateway requests and cancelled after the first text.
+Controlled loopback tests separately verified login isolation, both directory
+modes, peer disconnect and local cleanup. Windows x64 and ARM64 passed
+cross-compilation and link checks. Native Windows execution, full desktop
+coverage and external MCP client acceptance remain open.
+See the [installation and gateway record](../testing/records/2026-12-27-local-agent-acceptance.md).
+
 ## 2026-11-17: external client templates and retained unknown outcomes
 
 The external MCP panel now offers separate Codex CLI / Claude Code configuration

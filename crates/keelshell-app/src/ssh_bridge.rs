@@ -368,6 +368,10 @@ async fn drain_output(
             }
             Err(TrySendError::Full(event)) => {
                 protocol.output.push_front(event);
+                #[cfg(test)]
+                if let Some(ready) = protocol.output_retained.take() {
+                    let _ = ready.send(());
+                }
                 break;
             }
             Err(TrySendError::Disconnected(_)) => return Ok(true),

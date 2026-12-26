@@ -31,24 +31,25 @@ async fn production_handlers_require_every_choice_and_clear_password_before_work
             .checked(),
     );
     let path = dir.clone();
-    let (window, panel) = cx.update(|cx| {
+    cx.update(|cx| {
         gpui_kit::init(cx);
         crate::i18n::set_language(keelshell_core::Language::ZhCn, cx);
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(800.), px(600.)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |window, cx| {
-                cx.new(|cx| ProfileSyncPanel::new(store.clone(), &state, runtime, window, cx))
-            },
-        )
-        .checked()
     });
+    let panel_store = store.clone();
+    let (window, panel) = crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(800.), px(600.)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |window, cx| {
+            cx.new(|cx| ProfileSyncPanel::new(panel_store, &state, runtime, window, cx))
+        },
+    )
+    .checked();
     cx.update_window(window, |_, w, cx| {
         panel.update(cx, |p, cx| {
             p.directory

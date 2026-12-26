@@ -186,7 +186,7 @@ impl Harness {
             .iter()
             .map(|code| peer::Server::new(&runtime, *code))
             .collect::<Vec<_>>();
-        let (window, panel, entities) = cx.update(|cx| {
+        let (destinations, entities) = cx.update(|cx| {
             gpui_kit::init(cx);
             crate::i18n::set_language(Language::En, cx);
             let entities = (0..codes.len())
@@ -215,22 +215,22 @@ impl Harness {
                     session: server.session.clone(),
                 })
                 .collect();
-            let (window, panel) = gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        point(px(0.), px(0.)),
-                        size(px(width), px(height)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| {
-                    cx.new(|cx| WorkflowPanel::new(destinations, "safe".into(), window, cx))
-                },
-            )
-            .checked("mount workflow panel");
-            (window, panel, entities)
+            (destinations, entities)
         });
+        let (window, panel) = crate::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(0.), px(0.)),
+                    size(px(width), px(height)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            move |window, cx| {
+                cx.new(|cx| WorkflowPanel::new(destinations, "safe".into(), window, cx))
+            },
+        )
+        .checked("mount workflow panel");
         cx.update_window(window, |_, window, _| window.activate_window())
             .checked("activate workflow window");
         Self {
@@ -549,6 +549,44 @@ async fn workflow_stop_policy_and_hidden_running_panel_keep_ownership_and_task_r
     h.panel.read_with(cx, |panel, _| {
         assert!(panel.complete && panel.progress.len() == 3)
     });
+}
+
+#[gpui_kit::test]
+fn numeric_paste_cannot_join_spreadsheet_cells_into_a_repeat_count(cx: &mut TestAppContext) {
+    use gpui_kit::{ClipboardItem, component::WindowExt};
+
+    let h = Harness::new(cx, &[0], 1200., 1600.);
+    h.graph(cx, &[("echo fixture", 0, &[])], true);
+    let (select_all, paste) = if cfg!(target_os = "macos") {
+        ("cmd-a", "cmd-v")
+    } else {
+        ("ctrl-a", "ctrl-v")
+    };
+    cx.update_window(h.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("workflow-schedule-interval", cx);
+        window.render_frame(cx);
+        let original = h.panel.read(cx).schedule_draft.review_inputs(cx);
+        window.click("workflow-schedule-count", cx);
+        for value in ["1\t2", "1\n2", "1\r\n2"] {
+            window.press(select_all, cx);
+            cx.write_to_clipboard(ClipboardItem::new_string(value.into()));
+            window.press(paste, cx);
+            window.render_frame(cx);
+            assert!(h.panel.read(cx).schedule_draft.review_inputs(cx) == original);
+            assert!(!window.notifications(cx).is_empty());
+        }
+        window.press(select_all, cx);
+        cx.write_to_clipboard(ClipboardItem::new_string("12".into()));
+        window.press(paste, cx);
+    })
+    .checked("paste an exact trigger count");
+    cx.run_until_parked();
+    assert_eq!(
+        h.review(cx).schedule.checked("interval schedule").count(),
+        12
+    );
+    assert!(h.servers[0].requests().is_empty());
 }
 
 #[gpui_kit::test]

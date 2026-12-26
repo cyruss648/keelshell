@@ -50,32 +50,30 @@ fn mount(cx: &mut TestAppContext) -> TerminalFixture {
     let (outgoing, commands) = mpsc::sync_channel(128);
     let cancelled = Arc::new(AtomicBool::new(false));
     let stop = cancelled.clone();
-    let (window, terminal) = cx.update(|cx| {
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(800.), px(480.)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |_, cx| {
-                cx.new(|cx| {
-                    TerminalView::from_transport(
-                        "Controlled terminal".into(),
-                        14.,
-                        1_000,
-                        incoming,
-                        outgoing,
-                        stop,
-                        cx,
-                    )
-                })
-            },
-        )
-        .checked("open the production root and terminal view")
-    });
+    let (window, terminal) = crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(800.), px(480.)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |_, cx| {
+            cx.new(|cx| {
+                TerminalView::from_transport(
+                    "Controlled terminal".into(),
+                    14.,
+                    1_000,
+                    incoming,
+                    outgoing,
+                    stop,
+                    cx,
+                )
+            })
+        },
+    )
+    .checked("open the production root and terminal view");
     TerminalFixture {
         window,
         terminal,
@@ -611,36 +609,34 @@ fn occluding_modal_input_never_sends_text_paste_or_mouse_events_to_terminal(
     cx.update(gpui_kit::init);
     let (_output, incoming) = mpsc::sync_channel(8);
     let (outgoing, commands) = mpsc::sync_channel(128);
-    let (handle, overlay) = cx.update(|cx| {
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(800.), px(480.)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |window, cx| {
-                cx.new(|cx| OverlayFixture {
-                    terminal: cx.new(|cx| {
-                        TerminalView::from_transport(
-                            "behind modal".into(),
-                            14.,
-                            100,
-                            incoming,
-                            outgoing,
-                            Arc::new(AtomicBool::new(false)),
-                            cx,
-                        )
-                    }),
-                    field: cx.new(|cx| InputState::new(window, cx)),
-                    open: false,
-                })
-            },
-        )
-        .checked("test operation failed")
-    });
+    let (handle, overlay) = crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(800.), px(480.)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |window, cx| {
+            cx.new(|cx| OverlayFixture {
+                terminal: cx.new(|cx| {
+                    TerminalView::from_transport(
+                        "behind modal".into(),
+                        14.,
+                        100,
+                        incoming,
+                        outgoing,
+                        Arc::new(AtomicBool::new(false)),
+                        cx,
+                    )
+                }),
+                field: cx.new(|cx| InputState::new(window, cx)),
+                open: false,
+            })
+        },
+    )
+    .checked("test operation failed");
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         click_terminal(window, cx);

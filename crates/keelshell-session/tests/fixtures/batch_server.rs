@@ -261,11 +261,10 @@ impl Server {
     pub async fn start(opening: Opening) -> TestResult<Self> {
         let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
         let fingerprint = key.public_key().fingerprint(HashAlg::Sha256).to_string();
-        let config = Arc::new(server::Config {
-            keys: vec![key],
-            auth_rejection_time: Duration::from_millis(1),
-            ..Default::default()
-        });
+        let mut config = server::Config::default();
+        config.keys = vec![key];
+        config.auth_rejection_time = Duration::from_millis(1);
+        let config = Arc::new(config);
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let port = listener.local_addr()?.port();
         let observed = Arc::new(Observed::default());

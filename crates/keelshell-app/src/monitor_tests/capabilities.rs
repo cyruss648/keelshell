@@ -592,20 +592,18 @@ async fn compact_capability_reasons_ages_and_recheck_are_keyboard_accessible(
     let commands = h.control.commands.load(Ordering::Acquire);
     let previous = h.panel.read_with(cx, |panel, _| panel.capabilities);
     let panel = h.panel.clone();
-    let (compact, _) = cx.update(|cx| {
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(900.), px(580.)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |_, cx| cx.new(|_| HistoryTestSurface(panel)),
-        )
-        .checked("900x580 combined layout with the compact monitor")
-    });
+    let (compact, _) = crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(900.), px(580.)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |_, cx| cx.new(|_| HistoryTestSurface(panel)),
+    )
+    .checked("900x580 combined layout with the compact monitor");
     for family in crate::design::registry() {
         for mode in [keelshell_core::Theme::Light, keelshell_core::Theme::Dark] {
             for language in [Language::ZhCn, Language::En] {

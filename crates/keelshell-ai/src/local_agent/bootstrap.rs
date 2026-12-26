@@ -225,6 +225,68 @@ mod unix {
         }
     }
 
+    fn copy_body(
+        source: &mut impl Read,
+        destination: &mut impl std::io::Write,
+        cancellation: &RequestCancellation,
+        diagnostics: &DiagnosticSink,
+    ) -> Result<(u64, [u8; 32]), LocalAgentError> {
+        // A real supplier binary can be hundreds of MiB. Batch disk writes
+        // within the existing five-second check, but keep short reads and
+        // never flush a pending batch on cancellation or read failure.
+        const READ_BYTES: usize = 64 * 1024;
+        let mut digest = Sha256::new();
+        let mut buffer = vec![0; 1024 * 1024];
+        let mut filled = 0;
+        let mut count = 0u64;
+        loop {
+            if cancellation.is_cancelled() {
+                return Err(LocalAgentError::Cancelled);
+            }
+            let end = buffer.len().min(filled + READ_BYTES);
+            let length = source
+                .read(&mut buffer[filled..end])
+                .map_err(|_| LocalAgentError::ExecutableChanged)?;
+            count = count.saturating_add(length as u64);
+            if count > MAX_EXECUTABLE {
+                return Err(LocalAgentError::ExecutableChanged);
+            }
+            digest.update(&buffer[filled..filled + length]);
+            filled += length;
+            if cancellation.is_cancelled() {
+                return Err(LocalAgentError::Cancelled);
+            }
+            if filled == buffer.len() || (length == 0 && filled > 0) {
+                // write_all would retry a short or interrupted write even
+                // after cancellation, including during the last partial batch.
+                let mut pending = &buffer[..filled];
+                while !pending.is_empty() {
+                    let written = destination.write(pending);
+                    if cancellation.is_cancelled() {
+                        return Err(LocalAgentError::Cancelled);
+                    }
+                    let error = match written {
+                        Ok(0) => std::io::ErrorKind::WriteZero.into(),
+                        Ok(n) => {
+                            pending = &pending[n..];
+                            continue;
+                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                        Err(error) => error,
+                    };
+                    return Err(
+                        diagnostics.scratch_io(LocalAskOperation::OwnedExecutableWrite, &error)
+                    );
+                }
+                filled = 0;
+            }
+            if length == 0 {
+                break;
+            }
+        }
+        Ok((count, digest.finalize().into()))
+    }
+
     impl ExecutableReview {
         pub(in crate::local_agent) async fn owned_copy(
             &self,
@@ -306,30 +368,8 @@ mod unix {
                     .map_err(|error| {
                         diagnostics.scratch_io(LocalAskOperation::OwnedExecutableOpen, &error)
                     })?;
-                let mut digest = Sha256::new();
-                let mut buffer = vec![0; 64 * 1024];
-                let mut count = 0u64;
-                loop {
-                    if worker_cancel.is_cancelled() {
-                        return Err(LocalAgentError::Cancelled);
-                    }
-                    let length = source
-                        .read(&mut buffer)
-                        .map_err(|_| LocalAgentError::ExecutableChanged)?;
-                    if length == 0 {
-                        break;
-                    }
-                    count = count.saturating_add(length as u64);
-                    if count > MAX_EXECUTABLE {
-                        return Err(LocalAgentError::ExecutableChanged);
-                    }
-                    digest.update(&buffer[..length]);
-                    std::io::Write::write_all(&mut destination, &buffer[..length]).map_err(
-                        |error| {
-                            diagnostics.scratch_io(LocalAskOperation::OwnedExecutableWrite, &error)
-                        },
-                    )?;
-                }
+                let (count, digest) =
+                    copy_body(&mut source, &mut destination, &worker_cancel, &diagnostics)?;
                 let path_after = std::fs::symlink_metadata(&expected.path)
                     .map_err(|_| LocalAgentError::ExecutableChanged)?;
                 if !path_after.is_file()
@@ -349,7 +389,7 @@ mod unix {
                     || before.ctime() != after.ctime()
                     || before.ctime_nsec() != after.ctime_nsec()
                     || count != expected.size
-                    || <[u8; 32]>::from(digest.finalize()) != expected.digest
+                    || digest != expected.digest
                     || requested
                         .canonicalize()
                         .map_err(|_| LocalAgentError::ExecutableChanged)?
@@ -408,6 +448,7 @@ mod unix {
         schema: u8,
         kind: String,
         version: String,
+        partial_messages: bool,
         executable: ExecutableSnapshot,
         directory: DirectorySnapshot,
         model: String,
@@ -424,6 +465,7 @@ mod unix {
         pub(in crate::local_agent) temporary: &'a std::path::Path,
         pub(in crate::local_agent) input: &'a str,
         pub(in crate::local_agent) version: LocalAgentVersion,
+        pub(in crate::local_agent) partial_messages: bool,
         pub(in crate::local_agent) diagnostics: &'a DiagnosticSink,
     }
 
@@ -439,6 +481,7 @@ mod unix {
             temporary,
             input,
             version,
+            partial_messages,
             diagnostics,
         } = request;
         let frame = Frame {
@@ -449,6 +492,7 @@ mod unix {
             }
             .into(),
             version: version.to_string(),
+            partial_messages,
             executable: binary.snapshot.clone(),
             directory: directory.snapshot(),
             model: config.model.clone(),
@@ -493,7 +537,7 @@ mod unix {
         Ok((
             command,
             Zeroizing::new(format!("{}\n{}", header.as_str(), input)),
-            OutputMode::GuardedProtocol(config.kind),
+            OutputMode::GuardedProtocol(config.kind, version, partial_messages),
         ))
     }
 
@@ -636,6 +680,7 @@ mod unix {
             &config,
             Some(&directory),
             credential.0.as_str(),
+            frame.partial_messages,
         );
         directory.recheck_child(&cancellation)?;
         directory.enter_child()?;
@@ -660,6 +705,157 @@ mod unix {
             std::fs::write(&path, b"\x7fELFsynthetic private executable body").unwrap();
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
             (root, path)
+        }
+
+        struct TestWriter<F>(F);
+
+        impl<F: FnMut(&[u8]) -> std::io::Result<usize>> std::io::Write for TestWriter<F> {
+            fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+                (self.0)(data)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        #[test]
+        fn executable_copy_bounds_writes_and_preserves_partial_tail() {
+            let mut source = vec![0x5a; 2 * 1024 * 1024];
+            source.extend_from_slice(b"partial executable tail");
+            let mut writes = 0;
+            let mut bytes = Vec::new();
+            let mut destination = TestWriter(|data: &[u8]| {
+                writes += 1;
+                bytes.extend_from_slice(data);
+                Ok(data.len())
+            });
+            // Force a short first read, so even a full batch can end with a
+            // partial read. The next read must start at the correct offset.
+            let mut reader = source[..17].chain(&source[17..]);
+            let (count, digest) = copy_body(
+                &mut reader,
+                &mut destination,
+                &RequestCancellation::new(),
+                &DiagnosticSink::default(),
+            )
+            .unwrap();
+            assert_eq!(count, source.len() as u64);
+            assert_eq!(digest, <[u8; 32]>::from(Sha256::digest(&source)));
+            assert_eq!(bytes, source);
+            // Bound the number of potentially slow writes without a timing assertion.
+            assert_eq!(writes, 3);
+        }
+
+        #[test]
+        fn executable_copy_cancelled_in_tail_write_never_retries_or_succeeds() {
+            use std::io::ErrorKind;
+            for first in [Ok(1), Err(ErrorKind::Interrupted), Ok(4)] {
+                let mut attempts = 0;
+                let cancellation = RequestCancellation::new();
+                let result = copy_body(
+                    &mut b"tail".as_slice(),
+                    &mut TestWriter(|data: &[u8]| {
+                        attempts += 1;
+                        cancellation.cancel();
+                        if attempts == 1 {
+                            first.map_err(Into::into)
+                        } else {
+                            Ok(data.len())
+                        }
+                    }),
+                    &cancellation,
+                    &DiagnosticSink::default(),
+                );
+                assert_eq!(attempts, 1);
+                assert!(matches!(result, Err(LocalAgentError::Cancelled)));
+            }
+        }
+
+        #[test]
+        fn executable_copy_retries_live_short_writes_and_reports_real_failures() {
+            use std::io::ErrorKind;
+            for error in [
+                None,
+                Some(ErrorKind::WriteZero),
+                Some(ErrorKind::PermissionDenied),
+            ] {
+                let mut bytes = Vec::new();
+                let mut interrupted = false;
+                let (diagnostics, receiver) = LocalAskDiagnostics::channel();
+                let result = copy_body(
+                    &mut b"tail".as_slice(),
+                    &mut TestWriter(|data: &[u8]| {
+                        if !interrupted {
+                            interrupted = true;
+                            return Err(ErrorKind::Interrupted.into());
+                        }
+                        if let Some(kind) = error {
+                            return if kind == ErrorKind::WriteZero {
+                                Ok(0)
+                            } else {
+                                Err(kind.into())
+                            };
+                        }
+                        bytes.push(data[0]);
+                        Ok(1)
+                    }),
+                    &RequestCancellation::new(),
+                    &diagnostics.into_sink(),
+                );
+                if let Some(expected) = error {
+                    assert!(matches!(result, Err(LocalAgentError::ScratchFailed)));
+                    assert!(
+                        matches!(receiver.try_recv().unwrap(), LocalAskDiagnostic::Io {
+                        operation: LocalAskOperation::OwnedExecutableWrite, kind, ..
+                    } if kind == expected)
+                    );
+                } else {
+                    assert_eq!(result.unwrap().0, 4);
+                    assert_eq!(bytes, b"tail");
+                }
+            }
+        }
+
+        #[test]
+        fn executable_copy_discards_pending_bytes_on_source_error() {
+            struct Failed;
+            impl Read for Failed {
+                fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                    Err(std::io::ErrorKind::UnexpectedEof.into())
+                }
+            }
+            let mut destination = Vec::new();
+            let result = copy_body(
+                &mut b"incomplete".as_slice().chain(Failed),
+                &mut destination,
+                &RequestCancellation::new(),
+                &DiagnosticSink::default(),
+            );
+            assert!(matches!(result, Err(LocalAgentError::ExecutableChanged)));
+            assert!(destination.is_empty());
+        }
+
+        #[test]
+        fn executable_copy_stops_before_committing_a_cancelled_read() {
+            struct CancelOnRead(RequestCancellation);
+            impl Read for CancelOnRead {
+                fn read(&mut self, data: &mut [u8]) -> std::io::Result<usize> {
+                    assert!(data.len() <= 64 * 1024);
+                    self.0.cancel();
+                    data.fill(0x5a);
+                    Ok(data.len())
+                }
+            }
+            let cancellation = RequestCancellation::new();
+            let mut destination = Vec::new();
+            let result = copy_body(
+                &mut CancelOnRead(cancellation.clone()),
+                &mut destination,
+                &cancellation,
+                &DiagnosticSink::default(),
+            );
+            assert!(matches!(result, Err(LocalAgentError::Cancelled)));
+            assert!(destination.is_empty());
         }
 
         #[tokio::test]
@@ -791,6 +987,7 @@ mod unix {
                         temporary: &temporary,
                         input: "synthetic private input",
                         version: LocalAgentVersion(0, 160, 1),
+                        partial_messages: false,
                         diagnostics: &sink,
                     },
                 );

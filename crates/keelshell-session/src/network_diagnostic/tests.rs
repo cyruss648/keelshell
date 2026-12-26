@@ -208,10 +208,9 @@ impl Fixture {
         use russh::keys::{HashAlg, PrivateKey, ssh_key::private::Ed25519Keypair};
         let key = PrivateKey::from(Ed25519Keypair::from_seed(&[0x46; 32]));
         let fingerprint = key.public_key().fingerprint(HashAlg::Sha256).to_string();
-        let config = Arc::new(server::Config {
-            keys: vec![key],
-            ..Default::default()
-        });
+        let mut config = server::Config::default();
+        config.keys = vec![key];
+        let config = Arc::new(config);
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
         let listener_dropped = Arc::new(AtomicBool::new(false));

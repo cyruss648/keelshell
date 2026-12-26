@@ -322,9 +322,9 @@ fn next_cursor_name(cursor: &File) -> io::Result<Option<String>> {
                 storage.as_mut_ptr().cast(),
                 size_of::<[u64; 128]>() as u32,
                 FileNamesInformation,
-                true,
+                u8::from(true),
                 ptr::null(),
-                false,
+                u8::from(false),
             )
         };
         if status == 0x8000_0006_u32 as i32 {

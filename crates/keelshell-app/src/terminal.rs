@@ -1496,31 +1496,29 @@ mod theme_tests {
         let (outgoing, commands) = mpsc::sync_channel(16);
         let cancelled = Arc::new(AtomicBool::new(false));
         let stop = cancelled.clone();
-        let opened = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        point(px(0.), px(0.)),
-                        size(px(800.), px(480.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| {
-                    cx.new(|cx| {
-                        TerminalView::from_transport(
-                            "Theme rendering".into(),
-                            14.,
-                            100,
-                            incoming,
-                            outgoing,
-                            stop,
-                            cx,
-                        )
-                    })
-                },
-            )
-        });
+        let opened = crate::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(0.), px(0.)),
+                    size(px(800.), px(480.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            move |_, cx| {
+                cx.new(|cx| {
+                    TerminalView::from_transport(
+                        "Theme rendering".into(),
+                        14.,
+                        100,
+                        incoming,
+                        outgoing,
+                        stop,
+                        cx,
+                    )
+                })
+            },
+        );
         let (window, terminal) = match opened {
             Ok(fixture) => fixture,
             Err(error) => panic!("open terminal theme fixture: {error:?}"),

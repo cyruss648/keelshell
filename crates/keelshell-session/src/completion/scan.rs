@@ -5,7 +5,7 @@ use super::{
 use crate::{SshSession, ssh::OwnedRawSftpSession};
 use russh_sftp::{
     client::error::Error as SftpError,
-    protocol::{FileAttributes, StatusCode},
+    protocol::{FileAttributes, SftpHandle, StatusCode},
 };
 use std::collections::HashSet;
 use tokio::time::Instant;
@@ -149,9 +149,9 @@ impl Scan<'_> {
         directories_only: bool,
     ) -> Result<()> {
         let handle = self.raw.opendir(parent).await.map_err(sftp_error)?.handle;
-        // Opaque handles can contain controls, but must survive the library's
-        // UTF-8 conversion exactly. Channel teardown releases a rejected handle.
-        if handle.len() > 256 || handle.contains('\u{fffd}') {
+        // SFTP handles are opaque bytes, including NUL and non-UTF-8 values.
+        // Channel teardown releases a handle exceeding the protocol limit.
+        if handle.as_bytes().len() > 256 {
             return Err(CompletionError::InvalidResponse);
         }
         let outcome = self
@@ -162,7 +162,7 @@ impl Scan<'_> {
     }
     async fn read_directory(
         &mut self,
-        handle: &str,
+        handle: &SftpHandle,
         parent: &str,
         prefix: &str,
         rank: usize,

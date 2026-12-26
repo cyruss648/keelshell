@@ -25,19 +25,20 @@ fn mount(
     cx.update(|cx| {
         gpui_kit::init(cx);
         i18n::set_language(Language::ZhCn, cx);
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(620.), px(720.)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |window, cx| cx.new(|cx| JumpHostPicker::new(state, editing, selected, window, cx)),
-        )
-        .checked("mount jump picker")
-    })
+    });
+    let state = state.clone();
+    crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(620.), px(720.)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |window, cx| cx.new(|cx| JumpHostPicker::new(&state, editing, selected, window, cx)),
+    )
+    .checked("mount jump picker")
 }
 
 fn chain() -> Vec<Connection> {

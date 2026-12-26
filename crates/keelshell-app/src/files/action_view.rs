@@ -89,7 +89,7 @@ impl FilesPanel {
             .unwrap_or_else(|| t(cx, "未选择文件", "No file selected").to_owned());
         div().id("file-mutation-tools").min_h(px(38.)).px_3().py_1().flex_shrink_0().flex().flex_wrap().items_center().gap_2().bg(rgb(visual.canvas)).border_t_1().border_color(rgb(visual.border))
                 .child(div().w(px(150.)).flex_shrink_0().text_ellipsis().text_color(rgb(if has_selection {visual.text} else {visual.muted})).child(selection.to_owned()))
-                .child(div().id("file-name-draft").w(px(180.)).flex_shrink_0().child(Input::new(&self.name).small().rounded(px(crate::design::components(cx).control_radius))).test_support())
+                .child(div().id("file-name-draft").w(px(180.)).flex_shrink_0().child(crate::input_guard::exact(Input::new(&self.name)).small().rounded(px(crate::design::components(cx).control_radius))).test_support())
                 .child(Button::new("mkdir").flex_shrink_0().disabled(self.suspended).ghost().compact().rounded(px(crate::design::components(cx).control_radius)).icon(IconName::FolderPlus).label(t(cx,"新建目录","New folder")).on_click(cx.listener(|view,_,_,cx| {
                     if let Some(path) = view.new_remote_path(cx) { view.confirm(Message::new(format!("创建目录 {path}？"),format!("Create directory {path}?")),Operation::Mkdir(path),cx); } cx.notify();
                 })))
@@ -101,7 +101,7 @@ impl FilesPanel {
                     if let Some(entry) = view.selected.clone() { view.confirm(Message::new(format!("永久删除 {}？",entry.path),format!("Delete {} permanently?",entry.path)),Operation::Delete(entry),cx); }
                 })))
                 .child(div().h(px(16.)).w(px(1.)).bg(rgb(visual.border)))
-                .child(div().id("file-mode-draft").w(px(118.)).flex_shrink_0().child(Input::new(&self.mode).small().rounded(px(crate::design::components(cx).control_radius))).test_support())
+                .child(div().id("file-mode-draft").w(px(118.)).flex_shrink_0().child(crate::input_guard::exact(Input::new(&self.mode)).small().rounded(px(crate::design::components(cx).control_radius))).test_support())
                 .child(Button::new("chmod-file").flex_shrink_0().ghost().compact().rounded(px(crate::design::components(cx).control_radius)).icon(IconName::Lock).label(t(cx,"改权限","Permissions")).disabled(self.suspended || self.busy || !has_selection).on_click(cx.listener(|view,_,_,cx| {
                     let Some(entry) = view.selected.clone() else { return; };
                     if entry.is_symlink {
@@ -132,7 +132,7 @@ impl FilesPanel {
                         view.status = if view.resume_mode { Message::new("续传上传：选择远端已有部分文件/目录；续传下载：填写已有本地目标。先校验，再确认追加。", "Resume upload: select the existing remote file/folder. Resume download: enter the existing local destination. Verify first, then confirm append.") } else { Message::new("普通上传可替换同名文件；普通下载仅新建本地目标。", "Normal uploads may replace files; normal downloads create new local destinations only.") };
                         cx.notify();
                     })))
-                .child(div().flex_1().min_w(px(150.)).child(Input::new(&self.local).small().rounded(px(crate::design::components(cx).control_radius))))
+                .child(div().flex_1().min_w(px(150.)).child(crate::input_guard::exact(Input::new(&self.local)).small().rounded(px(crate::design::components(cx).control_radius))))
                 .child(Button::new("use-local-selection").ghost().compact().label(t(cx,"使用本地所选","Use local selection"))
                     .disabled(self.suspended || self.local_browser.selected_entry().is_none_or(|entry| !matches!(entry.kind, local_catalog::LocalEntryKind::Directory | local_catalog::LocalEntryKind::File) || entry.path.to_str().is_none()))
                     .on_click(cx.listener(|view,_,window,cx| view.use_local_selection(window,cx))))

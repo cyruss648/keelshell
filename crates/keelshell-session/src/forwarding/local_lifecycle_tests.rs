@@ -78,10 +78,9 @@ impl TestServer {
     async fn start() -> TestResult<Self> {
         let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
         let fingerprint = key.public_key().fingerprint(HashAlg::Sha256).to_string();
-        let config = Arc::new(server::Config {
-            keys: vec![key],
-            ..Default::default()
-        });
+        let mut config = server::Config::default();
+        config.keys = vec![key];
+        let config = Arc::new(config);
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
         let sockets = Arc::new(Mutex::new(Vec::new()));

@@ -42,7 +42,7 @@ pub struct ProfileSyncPanel {
     directory: Entity<InputState>,
     password: Entity<InputState>,
     forget_confirmation: bool,
-    configured: bool,
+    configured_directory: Option<PathBuf>,
     enabled: bool,
     pending: bool,
     review: Option<ProfileSyncReview>,
@@ -86,11 +86,7 @@ impl ProfileSyncPanel {
                 "User-selected shared or mounted directory (absolute path)",
             ))
         });
-        if let Some(local) = &state.profile_sync {
-            directory.update(cx, |input, cx| {
-                input.set_value(local.directory().to_string_lossy(), window, cx)
-            });
-        }
+        let configured_directory = Self::load_directory(&directory, state, window, cx);
         let password = cx.new(|cx| {
             InputState::new(window, cx).masked(true).placeholder(t(
                 cx,
@@ -104,7 +100,7 @@ impl ProfileSyncPanel {
             directory,
             password,
             forget_confirmation: false,
-            configured: state.profile_sync.is_some(),
+            configured_directory,
             enabled: state.profile_sync.as_ref().is_some_and(|s| s.enabled()),
             pending: state
                 .profile_sync
@@ -130,6 +126,24 @@ impl ProfileSyncPanel {
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         self.password.read(cx).focus_handle(cx).focus(window, cx);
     }
+    fn load_directory(
+        field: &Entity<InputState>,
+        state: &AppState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<PathBuf> {
+        let path = state.profile_sync.as_ref()?.directory();
+        let text = crate::input_guard::path_text(path).unwrap_or_default();
+        field.update(cx, |input, cx| input.set_value(text.to_owned(), window, cx));
+        Some(path.to_owned())
+    }
+    fn directory_for_inspection(&self, cx: &App) -> PathBuf {
+        // A saved pairing locks this field. Its native path stays authoritative,
+        // including older directories that a single-line editor cannot display.
+        self.configured_directory
+            .clone()
+            .unwrap_or_else(|| PathBuf::from(self.directory.read(cx).value().to_string()))
+    }
     pub(crate) fn busy(&self) -> bool {
         self.cancellation.is_some()
     }
@@ -152,7 +166,7 @@ impl ProfileSyncPanel {
             self.review
                 .as_ref()
                 .map(|review| review.local_state().snapshot),
-            self.configured,
+            self.configured_directory.is_some(),
             self.enabled,
             self.pending,
             self.status.render(cx),
@@ -281,7 +295,7 @@ impl ProfileSyncPanel {
             cx.notify();
             return;
         }
-        let directory = PathBuf::from(self.directory.read(cx).value().to_string());
+        let directory = self.directory_for_inspection(cx);
         let review = if matches!(action, Action::Apply) {
             self.review.take()
         } else {
@@ -425,7 +439,8 @@ impl ProfileSyncPanel {
                     .profile_sync
                     .as_ref()
                     .is_some_and(|s| s.publication_pending());
-                self.configured = state.profile_sync.is_some();
+                self.configured_directory =
+                    Self::load_directory(&self.directory, &state, window, cx);
                 self.review = None;
                 self.preview = None;
                 self.effects_acknowledged = false;

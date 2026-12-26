@@ -863,11 +863,19 @@ impl Render for ProtocolPanel {
                         t(cx, "DNS 名称或 IP", "DNS name or IP")
                     }),
             )
-            .child(Input::new(&self.endpoint).small().disabled(busy || retired));
+            .child(
+                crate::input_guard::exact(Input::new(&self.endpoint))
+                    .small()
+                    .disabled(busy || retired),
+            );
         if self.kind == NetworkDiagnosticKind::Tls {
             view = view
                 .child(div().text_xs().child(t(cx, "TLS 端口", "TLS port")))
-                .child(Input::new(&self.port).small().disabled(busy || retired));
+                .child(
+                    crate::input_guard::exact(Input::new(&self.port))
+                        .small()
+                        .disabled(busy || retired),
+                );
         }
         if self.kind == NetworkDiagnosticKind::Icmp {
             view = view.child(div().text_xs().text_color(rgb(visual.muted)).child(t(
@@ -942,9 +950,11 @@ impl Render for ProtocolPanel {
                     &self.trace_wait,
                 ),
             ] {
-                view = view
-                    .child(div().text_xs().child(label))
-                    .child(Input::new(input).small().disabled(busy || retired));
+                view = view.child(div().text_xs().child(label)).child(
+                    crate::input_guard::exact(Input::new(input))
+                        .small()
+                        .disabled(busy || retired),
+                );
             }
         }
         view = view.child(

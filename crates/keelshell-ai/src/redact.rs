@@ -1,6 +1,12 @@
 use zeroize::Zeroizing;
 
-const MASK: &str = "[REDACTED]";
+pub(crate) const MASK: &str = "[REDACTED]";
+
+mod lines;
+mod preview;
+pub(crate) use lines::LineFilter;
+pub use preview::PreviewRedactor;
+pub(crate) use preview::SecretPrefix;
 
 /// Counts of redaction events, not a claim to have found every secret.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -44,9 +50,19 @@ impl<'a> Redactor<'a> {
     /// Build a redactor. Empty secrets are ignored; longer values match first.
     pub fn new(secrets: &[&'a str]) -> Self {
         let mut secrets: Vec<_> = secrets.iter().copied().filter(|s| !s.is_empty()).collect();
-        secrets.sort_unstable_by_key(|s| std::cmp::Reverse(s.len()));
+        secrets.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
         secrets.dedup();
         Self { secrets }
+    }
+
+    /// Redact a complete reply while bounding every expanding replacement.
+    /// A rejected reply must be discarded, including any earlier preview.
+    pub fn redact_bounded(&self, input: &str, limit: usize) -> Option<String> {
+        let mut text = Zeroizing::new(Redactor::new(&[]).redact(input).0);
+        for secret in &self.secrets {
+            preview::mask_bounded(&mut text, secret, limit)?;
+        }
+        (text.len() <= limit).then(|| std::mem::take(&mut *text))
     }
 
     /// Redact selected text and return event counts. Input is never logged.
@@ -109,39 +125,56 @@ fn redact_private_keys(input: &str, report: &mut RedactionReport) -> String {
     output
 }
 
-fn credential_line(line: &str) -> bool {
+const TOKEN_PREFIXES: [&str; 7] = [
+    "sk-",
+    "ghp_",
+    "github_pat_",
+    "xoxb-",
+    "xoxp-",
+    "AKIA",
+    "ASIA",
+];
+const TOKEN_MIN_BYTES: usize = 8;
+
+fn token_payloads(line: &str) -> impl Iterator<Item = &str> {
+    TOKEN_PREFIXES.into_iter().flat_map(move |prefix| {
+        line.match_indices(prefix).filter_map(move |(start, _)| {
+            // "ask-progress" contains "sk-", but is not a standalone token.
+            // A non-ASCII label or punctuation still counts as a boundary.
+            let glued = line.as_bytes()[..start]
+                .last()
+                .is_some_and(u8::is_ascii_alphanumeric);
+            (!glued).then_some(&line[start + prefix.len()..])
+        })
+    })
+}
+
+fn token_byte(byte: &u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')
+}
+
+// A fragment ending before the threshold must not expose the first bytes
+// of a token that the next fragment will classify as a credential.
+pub(crate) fn pending_token_bytes(line: &str) -> usize {
+    let tail = &line[line.ceil_char_boundary(line.len().saturating_sub(32))..];
+    token_payloads(tail)
+        .filter(|suffix| suffix.len() < TOKEN_MIN_BYTES && suffix.as_bytes().iter().all(token_byte))
+        .map(str::len)
+        .max()
+        .unwrap_or_default()
+}
+
+pub(crate) fn credential_line(line: &str) -> bool {
     let lower = Zeroizing::new(line.to_ascii_lowercase());
     if lower.contains("bearer ") || lower.contains("bearer\t") {
         return true;
     }
-    if [
-        "sk-",
-        "ghp_",
-        "github_pat_",
-        "xoxb-",
-        "xoxp-",
-        "AKIA",
-        "ASIA",
-    ]
-    .iter()
-    .any(|prefix| {
-        line.match_indices(prefix).any(|(start, _)| {
-            // "ask-progress" contains "sk-", but is not a standalone token.
-            // Punctuation and non-ASCII labels remain conservative matches;
-            // the explicit-value pass below does not depend on this boundary.
-            if line[..start]
-                .chars()
-                .next_back()
-                .is_some_and(|previous| previous.is_ascii_alphanumeric())
-            {
-                return false;
-            }
-            line[start + prefix.len()..]
-                .bytes()
-                .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
-                .count()
-                >= 8
-        })
+    if token_payloads(line).any(|tail| {
+        tail.bytes()
+            .take_while(token_byte)
+            .take(TOKEN_MIN_BYTES)
+            .count()
+            == TOKEN_MIN_BYTES
     }) {
         return true;
     }

@@ -282,7 +282,7 @@ impl russh_sftp::server::Handler for StalledWrites {
     async fn write(
         &mut self,
         _: u32,
-        _: String,
+        _: russh_sftp::protocol::SftpHandle,
         _: u64,
         _: Vec<u8>,
     ) -> Result<russh_sftp::protocol::Status, Self::Error> {
@@ -335,13 +335,12 @@ impl Server {
 async fn serve() -> Result<Server, Box<dyn Error>> {
     let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
     let fingerprint = key.public_key().fingerprint(HashAlg::Sha256).to_string();
-    let config = Arc::new(server::Config {
-        keys: vec![key],
-        window_size: 64 * 1024,
-        auth_rejection_time: Duration::from_millis(1),
-        auth_rejection_time_initial: Some(Duration::from_millis(1)),
-        ..Default::default()
-    });
+    let mut config = server::Config::default();
+    config.keys = vec![key];
+    config.window_size = 64 * 1024;
+    config.auth_rejection_time = Duration::from_millis(1);
+    config.auth_rejection_time_initial = Some(Duration::from_millis(1));
+    let config = Arc::new(config);
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?;
     let observed = Arc::new(Observed::default());

@@ -192,10 +192,9 @@ fn listen(
     let address = listener.local_addr().checked("route peer address");
     let key = PrivateKey::from(Ed25519Keypair::from_seed(&[seed; 32]));
     let pin = key.public_key().fingerprint(HashAlg::Sha256).to_string();
-    let config = Arc::new(server::Config {
-        keys: vec![key],
-        ..Default::default()
-    });
+    let mut config = server::Config::default();
+    config.keys = vec![key];
+    let config = Arc::new(config);
     let task = runtime.spawn(async move {
         let mut sessions = JoinSet::new();
         loop {

@@ -73,7 +73,6 @@ struct Observed {
 }
 
 struct ProbeChannel {
-    _channel: Channel<server::Msg>,
     kind: Option<PathProbeKind>,
     input_bytes: usize,
     valid_input: bool,
@@ -165,10 +164,11 @@ impl server::Handler for Peer {
         reply: server::ChannelOpenHandle,
         _: &mut server::Session,
     ) -> Result<(), Self::Error> {
+        // Handler::data consumes the upload. Keeping an unread Channel here
+        // would withhold receive-window credit after the first 16 KiB.
         self.channels.insert(
             channel.id(),
             ProbeChannel {
-                _channel: channel,
                 kind: None,
                 input_bytes: 0,
                 valid_input: true,
@@ -354,14 +354,13 @@ impl Node {
         let address = listener.local_addr()?;
         let observed = Arc::new(Observed::default());
         let gate = Arc::new(Semaphore::new(0));
-        let config = Arc::new(server::Config {
-            keys: vec![key],
-            window_size: 16 * 1024,
-            maximum_packet_size: 4096,
-            auth_rejection_time: Duration::from_millis(1),
-            auth_rejection_time_initial: Some(Duration::from_millis(1)),
-            ..Default::default()
-        });
+        let mut config = server::Config::default();
+        config.keys = vec![key];
+        config.window_size = 16 * 1024;
+        config.maximum_packet_size = 4096;
+        config.auth_rejection_time = Duration::from_millis(1);
+        config.auth_rejection_time_initial = Some(Duration::from_millis(1));
+        let config = Arc::new(config);
         let shared = observed.clone();
         let permits = gate.clone();
         let task = tokio::spawn(async move {

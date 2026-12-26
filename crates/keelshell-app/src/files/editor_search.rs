@@ -122,7 +122,7 @@ impl FilesPanel {
                     .min_w_0()
                     .flex_shrink(1.)
                     .child(
-                        Input::new(&self.editor_find)
+                        crate::input_guard::exact(Input::new(&self.editor_find))
                             .h(px(28.))
                             .text_xs()
                             .aria_label(t(cx, "查找草稿文本", "Find draft text")),
@@ -136,7 +136,7 @@ impl FilesPanel {
                     .min_w_0()
                     .flex_shrink(1.)
                     .child(
-                        Input::new(&self.editor_replace)
+                        crate::input_guard::exact(Input::new(&self.editor_replace))
                             .h(px(28.))
                             .text_xs()
                             .aria_label(t(cx, "替换草稿文本", "Replace draft text")),

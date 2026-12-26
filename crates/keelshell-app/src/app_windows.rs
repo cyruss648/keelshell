@@ -120,7 +120,6 @@ fn linux_window_icon() -> Option<Arc<image::RgbaImage>> {
 #[derive(Default)]
 struct Stores {
     windows: HashMap<PathBuf, WeakEntity<AppWindows>>,
-    startup_load_errors: HashMap<PathBuf, String>,
 }
 impl Global for Stores {}
 
@@ -162,6 +161,21 @@ pub(crate) struct ConfigurationGate {
     load_error: Option<String>,
     writer: Option<Uuid>,
     maintenance: Option<Uuid>,
+    opening: bool,
+}
+
+/// Keep the configuration snapshot and window quota stable through registration.
+/// If opening fails or is cancelled the builder drops this lease.
+pub(crate) struct WindowReservation {
+    gate: Arc<Mutex<ConfigurationGate>>,
+}
+
+impl Drop for WindowReservation {
+    fn drop(&mut self) {
+        if let Ok(mut gate) = self.gate.lock() {
+            gate.opening = false;
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -193,6 +207,7 @@ impl ConfigurationGate {
             load_error,
             writer: None,
             maintenance: None,
+            opening: false,
         }
     }
 
@@ -212,7 +227,7 @@ impl ConfigurationGate {
     }
 
     pub(crate) fn available(&self) -> bool {
-        self.writer.is_none() && self.maintenance.is_none()
+        !self.opening && self.writer.is_none() && self.maintenance.is_none()
     }
 
     pub(crate) fn allows_new_window(&self) -> bool {
@@ -230,7 +245,7 @@ impl ConfigurationGate {
             return Err("configuration changed; explicitly reload before reviewing again");
         }
         if !state.available() {
-            return Err("another configuration write or maintenance operation is in progress");
+            return Err("window creation, configuration write or maintenance is in progress");
         }
         state.writer = Some(owner);
         Ok(WriteLease {
@@ -264,7 +279,7 @@ impl ConfigurationGate {
     ) -> Result<ReloadLease, &'static str> {
         let mut state = gate.lock().map_err(|_| "configuration gate poisoned")?;
         if !state.available() {
-            return Err("another configuration write or maintenance operation is in progress");
+            return Err("window creation, configuration write or maintenance is in progress");
         }
         state.writer = Some(owner);
         Ok(ReloadLease {
@@ -366,15 +381,13 @@ impl AppWindows {
     pub(crate) fn for_store(
         store: &StateStore,
         state: &AppState,
+        startup_load_error: Option<String>,
         runtime: Arc<tokio::runtime::Runtime>,
         cx: &mut App,
     ) -> Entity<Self> {
         if cx.try_global::<Stores>().is_none() {
             cx.set_global(Stores::default());
         }
-        let startup_load_error = cx.update_global::<Stores, _>(|stores, _| {
-            stores.startup_load_errors.remove(store.path())
-        });
         if let Some(shared) = cx
             .global::<Stores>()
             .windows
@@ -417,10 +430,34 @@ impl AppWindows {
         shared
     }
 
+    fn has_window_slot(&self) -> bool {
+        !self.quitting && self.windows.len() < keelshell_core::MAX_LAYOUT_WINDOWS
+    }
+
     pub(crate) fn can_open(&self) -> bool {
-        !self.quitting
-            && self.windows.len() < keelshell_core::MAX_LAYOUT_WINDOWS
-            && self.gate.lock().is_ok_and(|gate| gate.allows_new_window())
+        self.has_window_slot() && self.gate.lock().is_ok_and(|gate| gate.allows_new_window())
+    }
+
+    pub(crate) fn reserve_window(
+        &self,
+        revision: SnapshotRevision,
+        epoch: u64,
+    ) -> Option<(AppState, WindowReservation)> {
+        if !self.has_window_slot() {
+            return None;
+        }
+        let mut gate = self.gate.lock().ok()?;
+        // A worker can finish a write between action dispatch and this lock.
+        if !gate.allows_new_window() || !gate.current(revision, epoch) {
+            return None;
+        }
+        gate.opening = true;
+        Some((
+            gate.state().clone(),
+            WindowReservation {
+                gate: self.gate.clone(),
+            },
+        ))
     }
 
     pub(crate) fn register(&mut self, registration: Registration) {
@@ -524,34 +561,36 @@ pub(crate) fn total_window_count(cx: &App) -> usize {
         .unwrap_or_default()
 }
 
-pub(crate) fn open(
+// Kit schedules the underlying window before returning its wrapper task.
+// Keep the request lazy so abandoning it before dispatch releases the slot
+// without scheduling an orphan native window. Once dispatched the foreground
+// owner awaits its completion even when the initiating workspace goes away.
+pub(crate) async fn open(
     store: Arc<StateStore>,
     state: AppState,
     load_error: Option<String>,
     runtime: Arc<tokio::runtime::Runtime>,
-    restore: bool,
-    cx: &mut App,
+    reservation: Option<WindowReservation>,
+    cx: AsyncApp,
 ) -> gpui_kit::Result<(AnyWindowHandle, Entity<Workspace>)> {
-    if let Some(load_error) = load_error.clone() {
-        if cx.try_global::<Stores>().is_none() {
-            cx.set_global(Stores::default());
-        }
-        cx.update_global::<Stores, _>(|stores, _| {
-            stores
-                .startup_load_errors
-                .insert(store.path().to_path_buf(), load_error);
-        });
-    }
-    let options = application_window_options(cx);
-    gpui_kit::open_window(options, cx, |window, cx| {
-        cx.new(|cx| {
-            if restore {
-                Workspace::new(store, state, load_error, runtime, window, cx)
-            } else {
-                Workspace::new_window(store, state, load_error, runtime, false, window, cx)
-            }
+    cx.update(|cx| {
+        let options = application_window_options(cx);
+        gpui_kit::open_window(options, cx, move |window, cx| {
+            let restore = reservation.is_none();
+            let workspace = cx.new(|cx| {
+                if restore {
+                    Workspace::new(store, state, load_error, runtime, window, cx)
+                } else {
+                    Workspace::new_window(store, state, load_error, runtime, false, window, cx)
+                }
+            });
+            // The registration now owns the slot. Release the lease before the
+            // first render so all controls see the settled gate.
+            drop(reservation);
+            workspace
         })
     })
+    .await
 }
 
 /// Explicit application Quit is deferred out of the active action dispatch.

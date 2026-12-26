@@ -64,7 +64,7 @@ KeelShell 面向需要连接服务器、查看日志和处理远程文件的开�
 | **远程文件** | SFTP 浏览、文件和递归目录传输、暂停与内容校验续传；审核式 ZIP/tar.gz 打包上传、服务器打包及下载解包；权限修改、文本编辑、逐项冲突选择的三方合并与严格 patch 草稿；目录比较、内容校验、双向合并及逐项审核的目录镜像 |
 | **命令与任务** | 会话历史、命令片段、显式参数、远端命令与路径补全；逐目标批量命令、依赖工作流、有限定时与只读任务记录 |
 | **监控与网络** | Linux 主机和逐设备磁盘 I/O 状态、macOS 只读资源与进程列表；[Windows 只读监控实现与验收边界](docs/product/WINDOWS_MONITORING.md)；[按项能力、未知值和显式复查](docs/product/MONITOR_CAPABILITIES.md)；当前账户可见的 Linux TCP/UDP、macOS TCP 监听及 UDP 绑定端口、远程 DNS / TLS / HTTP(S) HEAD 诊断；显式审核的有界 [ICMP ping 候选](docs/product/ICMP_DIAGNOSTICS.md)；本地及远端 TCP 转发、回环 SOCKS5 隧道；[命名规则的审核式增改删和停止](docs/product/NAMED_TUNNEL_RULE_MANAGEMENT.md)；[用户 SSH 中继与审核式路径比较](docs/product/SSH_RELAY.md)，真实网络条件和原生验收分别记录 |
-| **AI 助手** | 命名模型 API / Codex CLI / Claude Code 配置；模型发现与连接测试、明确上下文、完整请求预览、回答、诊断建议及逐轮审核的有限 Agent 工作流；来源绑定的本地知识保存、搜索与分类、审核式编辑及多选整批删除 |
+| **AI 助手** | 模型 API、Codex CLI 和 Claude Code 命名配置，模型发现与连接测试，显式选择上下文，完整请求预览，流式回复与取消，诊断建议和逐轮审核的有限 Agent 工作流。支持保留来源的本地知识保存、搜索、分类、审核式编辑和多选整批删除 |
 | **对外 MCP** | 外部智能体读取明确授权的会话信息、终端片段、SFTP 与监控；命令和文件修改先提交提案，在桌面应用中审阅后执行 |
 | **配置恢复** | 保存前轮转保留最多八份本机配置备份；恢复影响预览、明确确认、原件保留与并发变化拒绝；凭据库独立管理 |
 | **主题与外观** | 霜白、曜石、雾紫三套内置主题；各自支持浅色、深色和跟随系统，选择持久化，切换保留会话及草稿；[主题指南](docs/product/THEME_PREFERENCES.md) |
@@ -118,9 +118,11 @@ Shift_JIS 和 Windows-1252。选项只用于下一次打开，当前文档保持
 
 ## AI 助手与对外 MCP
 
-**在 KeelShell 内使用 AI**：创建命名配置，选择模型 API 或本地 CLI；明确选择上下文，检查实际请求，再发送问题。API 支持 Chat Completions、Responses 和 Anthropic Messages，可配置请求头、代理、推理及采样选项。回复中的命令绑定捕获的 SSH 目标，经你审阅后再执行。
+**在 KeelShell 内使用 AI** 时，先选择配置和要分享的上下文，检查完整请求后再发送。Chat Completions、Responses 和 Anthropic Messages 支持流式预览，可配置[请求头与代理](docs/product/AI_REQUEST_OPTIONS.md)以及[推理与采样](docs/product/AI_INFERENCE.md)。收到首段即可阅读或取消。完整回复通过检查后才能审核建议，每条命令仍绑定原 SSH 目标，须经你确认才能执行。
 
-本地 Claude Code / Codex CLI 使用显式 API 凭据与受控环境；工作目录默认空隔离，也可明确选择绝对路径并审核。应用内 [Agent 工作流](docs/product/REVIEWED_AGENT.md)由 KeelShell 编排：每轮请求由你发送，每项远程命令、文件读取或已有文件替换分别审阅，结果经你确认后才准备下一轮。停止或原 SSH 会话结束会撤销旧任务；已发出的操作可能留下未知结果。供应商 CLI 自身的工具保持关闭。订阅登录、新工作流及所选目录的完整桌面与跨平台原生验收尚未完成。配置和限制见[本地智能体](docs/product/LOCAL_AGENTS.md)；API 选项见[请求配置](docs/product/AI_REQUEST_OPTIONS.md)与[推理设置](docs/product/AI_INFERENCE.md)。
+[Codex CLI 和 Claude Code](docs/product/LOCAL_AGENTS.md) 使用显式 API 凭据，每次问答隔离登录环境并关闭 CLI 工具。工作目录默认隔离，也可选择并审核绝对路径。取消立即撤销审核资格，本地清理结果另行显示。两款 CLI 在 macOS 和 Linux 上的[回环与真实网关验收](docs/testing/records/2026-12-27-local-agent-acceptance.md)已覆盖问答和取消。同一记录按平台单列 Windows 原生执行结果及桌面验收范围。
+
+在应用内的 [Agent 工作流](docs/product/REVIEWED_AGENT.md)中，你发送每轮请求，逐项审核远程命令、文件读取和已有文件替换，确认结果后再准备下一轮。停止任务或失去原 SSH 会话会撤销该流程，已发出的操作可能留下未知结果。
 
 **让外部智能体使用 KeelShell**：KeelShell 提供 MCP 服务端，stdio 伴随程序连接正在运行的桌面应用。你选择可访问的 SSH 会话、工具、终端片段和目录。外部智能体可以读取授权信息，或提交命令、现有 UTF-8 文件替换提案；完整目标与内容在 KeelShell 中审阅，客户端不能自行批准。配置与八项工具见[对外 MCP 指南](docs/product/EXTERNAL_MCP.md)。
 

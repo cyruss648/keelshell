@@ -8,7 +8,7 @@ use russh::{
     server,
 };
 use russh_sftp::protocol::{
-    Attrs, File, FileAttributes, Handle, Name, Status, StatusCode, Version,
+    Attrs, File, FileAttributes, Handle, Name, SftpHandle, Status, StatusCode, Version,
 };
 use std::{
     collections::HashMap,
@@ -27,7 +27,7 @@ use zeroize::Zeroizing;
 
 type TestResult<T = ()> = Result<T, Box<dyn Error + Send + Sync>>;
 const PROBE: &[u8] = br#"command printf 'KEELSHELL_COMPLETION_V1\000%s\000' "$PATH""#;
-const HANDLE: &str = "\0\u{1}directory";
+const HANDLE: &[u8] = b"\0\x01\xffdirectory";
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Normal,
@@ -48,7 +48,7 @@ enum Mode {
     LateOpen,
     SlowSteps,
     BadUtf8,
-    BadHandle,
+    FullHandle,
     LongHandle,
     HugeNameCount,
     PoisonStatus,
@@ -154,8 +154,12 @@ impl russh_sftp::server::Handler for Filesystem {
             handle: HANDLE.into(),
         })
     }
-    async fn readdir(&mut self, id: u32, handle: String) -> Result<Name, StatusCode> {
-        assert_eq!(handle, HANDLE, "opaque handle must round-trip controls");
+    async fn readdir(&mut self, id: u32, handle: SftpHandle) -> Result<Name, StatusCode> {
+        assert_eq!(
+            handle.as_bytes(),
+            HANDLE,
+            "opaque handle must round-trip controls"
+        );
         self.config.observed.reads.fetch_add(1, Ordering::AcqRel);
         if self.config.mode == Mode::SlowSteps {
             tokio::time::sleep(Duration::from_millis(1800)).await;
@@ -282,8 +286,8 @@ impl russh_sftp::server::Handler for Filesystem {
             .attrs,
         })
     }
-    async fn close(&mut self, id: u32, handle: String) -> Result<Status, StatusCode> {
-        assert_eq!(handle, HANDLE);
+    async fn close(&mut self, id: u32, handle: SftpHandle) -> Result<Status, StatusCode> {
+        assert_eq!(handle.as_bytes(), HANDLE);
         self.config.observed.closes.fetch_add(1, Ordering::AcqRel);
         Ok(Status {
             id,
@@ -386,7 +390,7 @@ impl server::Handler for Handler {
             if matches!(
                 filesystem.config.mode,
                 Mode::BadUtf8
-                    | Mode::BadHandle
+                    | Mode::FullHandle
                     | Mode::LongHandle
                     | Mode::HugeNameCount
                     | Mode::PoisonStatus
@@ -423,11 +427,10 @@ impl Drop for Server {
 async fn connect(config: Config) -> TestResult<(SshSession, Server)> {
     let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
     let fingerprint = key.public_key().fingerprint(HashAlg::Sha256).to_string();
-    let server_config = Arc::new(server::Config {
-        keys: vec![key],
-        auth_rejection_time: Duration::from_millis(1),
-        ..Default::default()
-    });
+    let mut server_config = server::Config::default();
+    server_config.keys = vec![key];
+    server_config.auth_rejection_time = Duration::from_millis(1);
+    let server_config = Arc::new(server_config);
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let port = listener.local_addr()?.port();
     let observed = config.observed.clone();
@@ -722,6 +725,7 @@ async fn malformed_names(
         out.extend_from_slice(value);
     }
     let mut read = false;
+    let binary_handle: Vec<u8> = (0..=u8::MAX).collect();
     while let Ok(len) = stream.read_u32().await {
         if len > 65536 {
             return Err("fixture packet too large".into());
@@ -730,6 +734,19 @@ async fn malformed_names(
         stream.read_exact(&mut packet).await?;
         let id = packet.get(1..5).ok_or("short request")?;
         let mut response = Vec::new();
+        if filesystem.config.mode == Mode::FullHandle && matches!(packet[0], 12 | 4) {
+            let mut expected = Vec::new();
+            string(&mut expected, &binary_handle);
+            if packet[5..] != expected {
+                return Err("altered binary directory handle".into());
+            }
+            let observed = &filesystem.config.observed;
+            if packet[0] == 12 {
+                observed.reads.fetch_add(1, Ordering::AcqRel);
+            } else {
+                observed.closes.fetch_add(1, Ordering::AcqRel);
+            }
+        }
         match packet[0] {
             1 => {
                 response.push(2);
@@ -753,12 +770,12 @@ async fn malformed_names(
             11 => {
                 response.push(102);
                 response.extend_from_slice(id);
-                let handle = match filesystem.config.mode {
-                    Mode::BadHandle => vec![0xff],
-                    Mode::LongHandle => vec![0; 257],
-                    _ => HANDLE.as_bytes().to_vec(),
+                let handle: &[u8] = match filesystem.config.mode {
+                    Mode::FullHandle => &binary_handle,
+                    Mode::LongHandle => &[0; 257],
+                    _ => HANDLE,
                 };
-                string(&mut response, &handle);
+                string(&mut response, handle);
             }
             12 if !read => {
                 read = true;
@@ -773,7 +790,12 @@ async fn malformed_names(
                     .to_be_bytes(),
                 );
                 if filesystem.config.mode != Mode::HugeNameCount {
-                    string(&mut response, b"bad-\xff");
+                    let name: &[u8] = if filesystem.config.mode == Mode::FullHandle {
+                        b"ordinary-name"
+                    } else {
+                        b"bad-\xff"
+                    };
+                    string(&mut response, name);
                     string(&mut response, b"");
                     response.extend_from_slice(&4_u32.to_be_bytes());
                     response.extend_from_slice(&0o100644_u32.to_be_bytes());
@@ -876,18 +898,40 @@ async fn peer_status_message_is_discarded_before_becoming_a_public_error() -> Te
 }
 
 #[tokio::test]
-async fn opaque_handles_that_cannot_round_trip_exactly_are_rejected() -> TestResult {
+async fn all_256_byte_values_round_trip_in_readdir_and_close() -> TestResult {
     bounded(async {
-        for mode in [Mode::BadHandle, Mode::LongHandle] {
-            let (ssh, server) = connect(Config::new(mode)).await?;
-            assert_eq!(
-                ssh.complete_remote(paths("")).await,
-                Err(CompletionError::InvalidResponse)
-            );
-            wait_count(&server.observed.channel_closes, 1).await?;
-            assert_eq!(ssh.exec("survives").await?.stdout, b"survives");
-            ssh.close().await?;
-        }
+        let (ssh, server) = connect(Config::new(Mode::FullHandle)).await?;
+        let result = ssh.complete_remote(paths("")).await?;
+        assert_eq!(result.candidates.len(), 1);
+        assert_eq!(result.candidates[0].name, "ordinary-name");
+        assert_eq!(server.observed.reads.load(Ordering::Acquire), 2);
+        assert_eq!(server.observed.closes.load(Ordering::Acquire), 1);
+        wait_closed(&server).await?;
+        ssh.close().await?;
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn oversized_handle_is_rejected_without_closing_the_shared_transport() -> TestResult {
+    bounded(async {
+        let (ssh, server) = connect(Config::new(Mode::LongHandle)).await?;
+        assert_eq!(
+            ssh.complete_remote(paths("")).await,
+            Err(CompletionError::InvalidResponse)
+        );
+        wait_count(&server.observed.channel_closes, 1).await?;
+        assert_eq!(ssh.exec("survives").await?.stdout, b"survives");
+        ssh.close().await?;
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn ambiguous_double_root_is_rejected() -> TestResult {
+    bounded(async {
         let (ssh, _server) = connect(Config::new(Mode::Normal)).await?;
         assert_eq!(
             ssh.complete_remote(CompletionQuery::Paths {

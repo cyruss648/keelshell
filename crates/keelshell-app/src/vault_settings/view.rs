@@ -131,7 +131,7 @@ impl Render for VaultSettings {
         let mut actions=div().id("vault-maintenance-actions").w(px(320.)).flex_shrink_0().min_h_0().overflow_y_scroll().flex().flex_col().gap_3().p_4().bg(rgb(visual.canvas)).border_l_1().border_color(rgb(visual.border))
             .child(div().font_weight(FontWeight::SEMIBOLD).child(t(cx,"验证与维护","Authentication and maintenance")))
             .child(label(cx, t(cx,"当前主密码 · 每次操作重新输入","Current master password · enter for each operation")))
-            .child(Input::new(&self.master).id("vault-master").disabled(busy))
+            .child(crate::input_guard::exact(Input::new(&self.master)).id("vault-master").disabled(busy))
             .child(Button::new("vault-inspect").icon(IconName::RefreshCw).primary().label(t(cx,"解锁检查","Unlock and inspect")).disabled(busy).on_click(cx.listener(|panel,_,window,cx|panel.submit(Action::Inspect,window,cx))))
             .child(label(cx, t(cx,"解锁检查只保留条目列表，不缓存主密码或解密密钥。", "Inspection retains only the entry list, never the master password or decryption key.")));
         if let Some(reference) = self.deletion {
@@ -205,12 +205,12 @@ impl Render for VaultSettings {
                         "Keep saved credentials; use the new master password for subsequent operations.",
                     )))
                     .child(
-                        Input::new(&self.replacement)
+                        crate::input_guard::exact(Input::new(&self.replacement))
                             .id("vault-new-master")
                             .disabled(busy || !self.inspected),
                     )
                     .child(
-                        Input::new(&self.confirmation)
+                        crate::input_guard::exact(Input::new(&self.confirmation))
                             .id("vault-confirm-master")
                             .disabled(busy || !self.inspected),
                     )

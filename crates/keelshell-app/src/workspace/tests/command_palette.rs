@@ -307,6 +307,7 @@ fn command_palette_opens_a_new_independent_workspace_window(cx: &mut TestAppCont
         window.render_frame(cx);
     })
     .checked("dispatch new workspace window from the palette");
+    cx.run_until_parked();
 
     let registration = fixture.workspace.read_with(cx, |view, cx| {
         assert!(!view.show_command_palette);

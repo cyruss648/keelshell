@@ -29,7 +29,16 @@ enum Mode {
     Close,
     Eof,
     Backlog,
+    Coalesced,
 }
+
+// The period crosses both the sender's 8 KiB writes and 32 KiB output boundaries.
+fn shell_run(run: u8) -> Vec<u8> {
+    (0..3 * 32 * 1024 + 17)
+        .map(|offset| (offset % 251) as u8 ^ run)
+        .collect()
+}
+
 struct Handler {
     inner: super::Fixture,
     mode: Mode,
@@ -93,9 +102,23 @@ impl server::Handler for Handler {
             }
             Mode::Close => session.close(id)?,
             Mode::Eof => session.eof(id)?,
-            Mode::Backlog => {
-                for _ in 0..96 {
+            Mode::Backlog | Mode::Coalesced => {
+                // Preserve 96 distinct reads across russh's same-stream
+                // coalescing, exceeding the shell's 64-event output queue.
+                for _ in 0..48 {
                     session.data(id, vec![b'x'; 128])?;
+                    session.extended_data(id, 1, vec![b'x'; 128])?;
+                }
+                if matches!(self.mode, Mode::Coalesced) {
+                    for run in 0..3 {
+                        for packet in shell_run(run).chunks(8 * 1024) {
+                            if run == 1 {
+                                session.extended_data(id, 1, packet.to_vec())?;
+                            } else {
+                                session.data(id, packet.to_vec())?;
+                            }
+                        }
+                    }
                 }
                 session.exit_status_request(id, 7)?;
                 session.close(id)?;
@@ -149,11 +172,10 @@ impl Drop for Server {
 async fn serve(mode: Mode) -> Result<Server, Box<dyn Error>> {
     let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
     let fingerprint = key.public_key().fingerprint(HashAlg::Sha256).to_string();
-    let config = Arc::new(server::Config {
-        keys: vec![key],
-        auth_rejection_time: Duration::from_millis(1),
-        ..Default::default()
-    });
+    let mut config = server::Config::default();
+    config.keys = vec![key];
+    config.auth_rejection_time = Duration::from_millis(1);
+    let config = Arc::new(config);
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?;
     let sockets = Arc::new(Mutex::new(Vec::new()));
@@ -377,6 +399,77 @@ async fn local_shell_close_does_not_close_shared_transport_or_sibling() -> Resul
             ended(&second).await?,
             ShellEnd::ConnectionClosed(ConnectionEnd::LocalClosed)
         );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn unread_backlog_preserves_all_output_after_exit_notification() -> Result<(), Box<dyn Error>>
+{
+    bounded(async {
+        let server = serve(Mode::Backlog).await?;
+        let session = connect(&server).await?;
+        let mut shell = session.start_shell(24, 80).await?;
+        assert_eq!(ended(&shell).await?, ShellEnd::Exited { code: 7 });
+        for _ in 0..96 {
+            let Some(SessionEvent::Data(data)) = shell.recv().await else {
+                return Err("expected queued shell data before exit".into());
+            };
+            assert_eq!(data, [b'x'; 128]);
+        }
+        assert!(matches!(
+            shell.recv().await,
+            Some(SessionEvent::Exited {
+                code: 7,
+                success: false
+            })
+        ));
+        session.close().await?;
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn coalesced_shell_output_is_bounded_and_ordered_before_exit() -> Result<(), Box<dyn Error>> {
+    bounded(async {
+        let server = serve(Mode::Coalesced).await?;
+        let session = connect(&server).await?;
+        let mut shell = session.start_shell(24, 80).await?;
+        // Keep the output queue full until all three runs have arrived behind
+        // the backlog. This forces same-stream merging independently of timing.
+        assert_eq!(ended(&shell).await?, ShellEnd::Exited { code: 7 });
+        let mut expected = vec![b'x'; 96 * 128];
+        for run in 0..3 {
+            expected.extend(shell_run(run));
+        }
+        let mut offset = 0;
+        loop {
+            match shell.recv().await {
+                Some(SessionEvent::Data(bytes)) => {
+                    assert!(
+                        (1..=32 * 1024).contains(&bytes.len()),
+                        "shell event at byte {offset} has {} bytes",
+                        bytes.len()
+                    );
+                    let next = offset + bytes.len();
+                    assert!(
+                        expected.get(offset..next) == Some(bytes.as_slice()),
+                        "shell bytes lost or reordered at {offset}"
+                    );
+                    offset = next;
+                }
+                Some(SessionEvent::Exited {
+                    code: 7,
+                    success: false,
+                }) => break,
+                _ => return Err("expected data followed by the reported exit status".into()),
+            }
+        }
+        assert_eq!(offset, expected.len());
+        assert!(shell.recv().await.is_none());
+        session.close().await?;
         Ok(())
     })
     .await

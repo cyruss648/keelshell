@@ -1879,6 +1879,12 @@ impl FilesPanel {
                     view.revoke_recovery_review();
                 }
                 match result {
+                    Ok(Outcome::Listed(path, _)) if path.chars().any(char::is_control) => {
+                        view.status = Message::new(
+                            "服务器返回的目录含控制字符，未切换目录。",
+                            "The server returned a directory with control characters. The current folder is unchanged.",
+                        );
+                    }
                     Ok(Outcome::Listed(path,entries)) => {
                         if view.path.read(cx).value().as_ref() == navigation_before.as_str() {
                             view.path.update(cx,|input,cx|input.set_value(path.clone(),window,cx));

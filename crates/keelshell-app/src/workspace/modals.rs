@@ -294,7 +294,7 @@ impl Workspace {
                         .gap_1()
                         .child(div().text_sm().child(field.prompt.clone()))
                         .child(
-                            Input::new(&field.answer)
+                            crate::input_guard::exact(Input::new(&field.answer))
                                 .id(("keyboard-interactive-answer", index))
                                 .disabled(false),
                         )
@@ -468,16 +468,21 @@ impl Workspace {
                 )
                 .when(!locked && !agent, |body| {
                     body.child(
-                        Input::new(&login.secret)
+                        crate::input_guard::exact(Input::new(&login.secret))
                             .id("ssh-password")
                             .disabled(login.busy),
                     )
                 })
                 .when(locked || save, |body| {
-                    body.child(Input::new(&login.master).disabled(login.busy))
+                    body.child(
+                        crate::input_guard::exact(Input::new(&login.master)).disabled(login.busy),
+                    )
                 })
                 .when(save, |body| {
-                    body.child(Input::new(&login.confirmation).disabled(login.busy))
+                    body.child(
+                        crate::input_guard::exact(Input::new(&login.confirmation))
+                            .disabled(login.busy),
+                    )
                 })
                 .child(modes);
             let body = div().id("ssh-login-content").flex_shrink_0().test_support().min_w_0().flex().flex_col().gap_3()
@@ -489,7 +494,7 @@ impl Workspace {
                     body.child(div().id("proxy-login-section").flex_shrink_0().test_support().min_w_0().p_3().rounded(px(8.)).bg(rgb(visual.canvas)).border_1().border_color(rgb(visual.border)).flex().flex_col().gap_2()
                         .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(t(cx,"代理认证","Proxy authentication")))
                         .child(div().text_xs().text_color(rgb(visual.muted)).child(proxy.map(|proxy| format!("{} · {}",proxy_endpoint(proxy),proxy_username(proxy).unwrap_or_default())).unwrap_or_default()))
-                        .child(Input::new(&login.proxy_secret).id("proxy-password").disabled(login.busy))
+                        .child(crate::input_guard::exact(Input::new(&login.proxy_secret)).id("proxy-password").disabled(login.busy))
                         .child(div().text_xs().text_color(rgb(visual.muted)).child(t(cx,"代理密码仅本次使用。代理认证本身未加密，请使用可信网络。","Proxy password is used for this connection only. Proxy authentication is not encrypted; use a trusted network."))))
                 })
                 .when_some(login.message.clone(),|body,message|body.child(div().id("credential-status").text_sm().text_color(rgb(visual.muted)).child(message.render(cx))))
@@ -744,7 +749,7 @@ impl Workspace {
         let Some(form) = self.form.as_ref() else {
             return div().into_any_element();
         };
-        let field = |label: &str, state: &Entity<InputState>| {
+        let field = |label: &str, input: Input| {
             div()
                 .flex_shrink_0()
                 .min_w_0()
@@ -757,7 +762,7 @@ impl Workspace {
                         .text_color(rgb(visual.muted))
                         .child(label.to_owned()),
                 )
-                .child(Input::new(state))
+                .child(input)
         };
         let body = div()
             .id("connection-editor-content")
@@ -777,24 +782,23 @@ impl Workspace {
                         "Keep the endpoint here. Credentials stay outside your profile.",
                     )),
             )
-            .child(field(t(cx, "名称", "NAME"), &form.name))
-            .child(field(t(cx, "主机", "HOST"), &form.host))
+            .child(field(t(cx, "名称", "NAME"), Input::new(&form.name)))
+            .child(field(
+                t(cx, "主机", "HOST"),
+                crate::input_guard::exact(Input::new(&form.host)),
+            ))
             .child(
                 div()
                     .flex()
                     .gap_3()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(field(t(cx, "用户名", "USERNAME"), &form.username)),
-                    )
-                    .child(
-                        div()
-                            .w(px(100.))
-                            .flex_shrink_0()
-                            .child(field(t(cx, "端口", "PORT"), &form.port)),
-                    ),
+                    .child(div().flex_1().min_w_0().child(field(
+                        t(cx, "用户名", "USERNAME"),
+                        crate::input_guard::exact(Input::new(&form.username)),
+                    )))
+                    .child(div().w(px(100.)).flex_shrink_0().child(field(
+                        t(cx, "端口", "PORT"),
+                        crate::input_guard::exact(Input::new(&form.port)),
+                    ))),
             )
             .child(form.jump_picker.clone())
             .child(form.proxy_editor.clone())
@@ -822,7 +826,7 @@ impl Workspace {
                             }),
                     ),
             )
-            .child(field(t(cx, "标签", "TAGS"), &form.tags))
+            .child(field(t(cx, "标签", "TAGS"), Input::new(&form.tags)))
             .child(
                 Button::new("auth-mode")
                     .ghost()
@@ -848,7 +852,10 @@ impl Workspace {
                     .map(|button| self.retain_modal_button("auth-mode", button, cx)),
             )
             .when(!form.password, |body| {
-                body.child(field(t(cx, "私钥文件", "PRIVATE KEY"), &form.key))
+                body.child(field(
+                    t(cx, "私钥文件", "PRIVATE KEY"),
+                    crate::input_guard::exact(Input::new(&form.key)),
+                ))
             });
         let footer = div()
             .flex()

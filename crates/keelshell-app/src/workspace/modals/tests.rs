@@ -53,22 +53,22 @@ fn mount(cx: &mut TestAppContext, width: f32, height: f32) -> Fixture {
             .build()
             .checked("layout runtime"),
     );
-    let (window, workspace) = cx.update(|cx| {
+    cx.update(|cx| {
         gpui_kit::init(cx);
         i18n::set_language(Language::ZhCn, cx);
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(width), px(height)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |window, cx| cx.new(|cx| Workspace::new(store, state, None, runtime, window, cx)),
-        )
-        .checked("mount production workspace for layout")
     });
+    let (window, workspace) = crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(width), px(height)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |window, cx| cx.new(|cx| Workspace::new(store, state, None, runtime, window, cx)),
+    )
+    .checked("mount production workspace for layout");
     Fixture {
         window,
         workspace,

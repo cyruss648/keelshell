@@ -14,6 +14,7 @@ pub(super) fn open_empty(fixture: &Fixture, cx: &mut TestAppContext) -> Fixture 
         window.click("new-workspace-window", cx);
     })
     .checked("click production new-window control");
+    cx.run_until_parked();
     let registration = fixture.workspace.read_with(cx, |view, cx| {
         let shared = view.app_windows.read(cx);
         assert_eq!(shared.windows.len(), before + 1);
@@ -310,6 +311,270 @@ fn new_window_limit_is_eight_and_saved_layout_does_not_restore_in_new_window(
         );
     })
     .checked("reject ninth running window");
+    cx.run_until_parked();
+    assert_eq!(
+        first
+            .workspace
+            .read_with(cx, |view, cx| view.app_windows.read(cx).windows.len()),
+        keelshell_core::MAX_LAYOUT_WINDOWS
+    );
+}
+
+#[gpui_kit::test]
+async fn startup_open_binds_only_its_own_load_failure(cx: &mut TestAppContext) {
+    let fixture = mount(cx, Vec::new());
+    let runtime = fixture
+        .workspace
+        .read_with(cx, |view, _| view.runtime.clone());
+    let startup = |cx: &mut TestAppContext, file: &str, error: Option<&str>| {
+        let store = Arc::new(StateStore::new(fixture.store.path().with_file_name(file)));
+        let mut state = AppState::default();
+        state.settings.updates.frequency = keelshell_core::UpdateCheckFrequency::Disabled;
+        crate::app_windows::open(
+            store,
+            state,
+            error.map(str::to_owned),
+            runtime.clone(),
+            None,
+            cx.to_async(),
+        )
+    };
+    drop(startup(cx, "retry.json", Some("cancelled startup")));
+    cx.run_until_parked();
+    let (_, healthy) = startup(cx, "retry.json", None)
+        .await
+        .checked("open a clean startup after cancellation");
+    let (_, failed) = startup(cx, "failed.json", Some("fixture load failure"))
+        .await
+        .checked("open a startup with a configuration error");
+    healthy.read_with(cx, |view, cx| {
+        let shared = view.app_windows.read(cx);
+        assert_eq!(shared.windows.len(), 1);
+        assert!(shared.can_open());
+    });
+    failed.read_with(cx, |view, cx| {
+        assert!(!view.app_windows.read(cx).can_open());
+        assert!(view.status.render(cx).contains("fixture load failure"));
+    });
+}
+
+#[gpui_kit::test]
+fn quick_connect_paste_is_atomic_and_multiline_command_paste_stays_unexecuted(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::component::WindowExt;
+
+    let fixture = mount(cx, Vec::new());
+    let paste = if cfg!(target_os = "macos") {
+        "cmd-v"
+    } else {
+        "ctrl-v"
+    };
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("library-quick-connect", cx);
+        window.render_frame(cx);
+        assert!(window.find("quick-connect-surface").visible());
+        let quick = &fixture.workspace.read(cx).quick_connect;
+        for field in [
+            quick.host.clone(),
+            quick.port.clone(),
+            quick.username.clone(),
+            quick.key.clone(),
+        ] {
+            field.read(cx).focus_handle(cx).focus(window, cx);
+            field.update(cx, |input, cx| input.select_all(window, cx));
+            window.render_frame(cx);
+            let original = field.read(cx).value();
+            cx.write_to_clipboard(ClipboardItem::new_string("12\t34".into()));
+            window.press(paste, cx);
+            window.render_frame(cx);
+            assert_eq!(field.read(cx).value(), original);
+            assert!(!window.notifications(cx).is_empty());
+        }
+        window.clear_notifications(cx);
+        let host = fixture.workspace.read(cx).quick_connect.host.clone();
+        host.read(cx).focus_handle(cx).focus(window, cx);
+        window.render_frame(cx);
+        cx.write_to_clipboard(ClipboardItem::new_string("fixture.test".into()));
+        window.press(paste, cx);
+        assert_eq!(host.read(cx).value(), "fixture.test");
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(!fixture.workspace.read(cx).show_quick_connect);
+    })
+    .checked("guard single-line SSH fields");
+
+    let panes = attach_remote_panes(&fixture, cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        let command = fixture.workspace.read(cx).command.clone();
+        command.read(cx).focus_handle(cx).focus(window, cx);
+        window.render_frame(cx);
+        let script = "printf\tfirst\nprintf second";
+        cx.write_to_clipboard(ClipboardItem::new_string(script.into()));
+        window.press(paste, cx);
+        assert_eq!(command.read(cx).value(), script);
+        assert!(panes.iter().all(|pane| writes(pane).is_empty()));
+    })
+    .checked("keep command tabs and newlines visible for review");
+}
+
+#[gpui_kit::test]
+fn pending_window_excludes_duplicate_open_writes_maintenance_and_quit(cx: &mut TestAppContext) {
+    let first = mount(cx, Vec::new());
+    cx.update_window(first.window, |_, window, cx| {
+        first.workspace.update(cx, |view, cx| {
+            view.new_workspace_window(&NewWorkspaceWindow, window, cx);
+            view.new_workspace_window(&NewWorkspaceWindow, window, cx);
+            let shared = view.app_windows.read(cx);
+            assert_eq!(shared.windows.len(), 1);
+            assert!(!shared.can_open());
+            assert!(
+                crate::app_windows::ConfigurationGate::begin(
+                    &shared.gate,
+                    view.window_id,
+                    view.state.snapshot,
+                    view.configuration_epoch,
+                )
+                .is_err()
+            );
+            assert!(
+                crate::app_windows::ConfigurationGate::begin_reload_lease(
+                    &shared.gate,
+                    view.window_id,
+                )
+                .is_err()
+            );
+            assert!(
+                !shared
+                    .gate
+                    .lock()
+                    .checked("configuration gate")
+                    .begin_maintenance(view.window_id, 1)
+            );
+            view.request_window_close(CloseIntent::Quit, window, cx);
+            assert!(view.close_review.is_none());
+        });
+    })
+    .checked("repeat new window before asynchronous registration");
+    cx.run_until_parked();
+    first.workspace.read_with(cx, |view, cx| {
+        let shared = view.app_windows.read(cx);
+        assert_eq!(shared.windows.len(), 2);
+        assert!(shared.can_open());
+    });
+    review(&first, CloseIntent::Quit, cx);
+}
+
+#[gpui_kit::test]
+async fn dispatched_window_stays_registered_when_its_opener_requests_close(
+    cx: &mut TestAppContext,
+) {
+    let first = mount(cx, Vec::new());
+    cx.update_window(first.window, |_, window, cx| {
+        first.workspace.update(cx, |view, cx| {
+            view.new_workspace_window(&NewWorkspaceWindow, window, cx);
+            view.request_window_close(CloseIntent::Window, window, cx);
+            assert!(view.close_review.is_none());
+            assert!(view.closing.is_none());
+        });
+    })
+    .checked("keep the initiating window until its dispatch settles");
+    cx.run_until_parked();
+    let opened = first.workspace.read_with(cx, |view, cx| {
+        let shared = view.app_windows.read(cx);
+        assert!(shared.can_open());
+        assert_eq!(shared.windows.len(), 2);
+        shared.windows[1].clone()
+    });
+    let ticket = review(&first, CloseIntent::Window, cx);
+    cx.update_window(first.window, |_, window, cx| {
+        first.workspace.update(cx, |view, cx| {
+            view.confirm_window_close(ticket, window, cx);
+        });
+    })
+    .checked("close the opener through a fresh review");
+    cx.wait_for(opened.window, Duration::from_secs(5), |_, cx| {
+        crate::app_windows::total_window_count(cx) == 1
+    })
+    .await;
+    let remaining = opened
+        .workspace
+        .upgrade()
+        .unwrap_or_else(|| panic!("registered workspace"));
+    remaining.read_with(cx, |view, cx| {
+        let shared = view.app_windows.read(cx);
+        assert_eq!(shared.windows[0].id, opened.id);
+        assert!(shared.can_open());
+        assert!(view.closing.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn sibling_open_invalidates_an_existing_quit_ticket_before_registration(cx: &mut TestAppContext) {
+    let first = mount(cx, Vec::new());
+    let second = open_empty(&first, cx);
+    let ticket = review(&first, CloseIntent::Quit, cx);
+    cx.update_window(second.window, |_, window, cx| {
+        second.workspace.update(cx, |view, cx| {
+            view.new_workspace_window(&NewWorkspaceWindow, window, cx);
+            assert!(!view.app_windows.read(cx).can_open());
+        });
+    })
+    .checked("reserve another window after the aggregate review");
+    cx.update_window(first.window, |_, window, cx| {
+        first.workspace.update(cx, |view, cx| {
+            assert_eq!(view.app_windows.read(cx).windows.len(), 2);
+            view.confirm_window_close(ticket, window, cx);
+            assert!(view.close_review.is_none());
+            assert!(view.closing.is_none());
+            assert!(!view.app_windows.read(cx).quitting);
+        });
+        assert!(second.workspace.read(cx).closing.is_none());
+    })
+    .checked("reject the pending open before revoking any window");
+    cx.run_until_parked();
+    first.workspace.read_with(cx, |view, cx| {
+        assert_eq!(view.app_windows.read(cx).windows.len(), 3);
+    });
+    review(&first, CloseIntent::Quit, cx);
+}
+
+#[gpui_kit::test]
+fn cancelled_window_open_releases_quota_without_registering_a_workspace(cx: &mut TestAppContext) {
+    let first = mount(cx, Vec::new());
+    cx.update(|cx| {
+        let view = first.workspace.read(cx);
+        let shared = view.app_windows.read(cx);
+        assert!(
+            shared
+                .reserve_window(
+                    view.state.snapshot,
+                    view.configuration_epoch.wrapping_add(1)
+                )
+                .is_none()
+        );
+        let (state, reservation) = shared
+            .reserve_window(view.state.snapshot, view.configuration_epoch)
+            .unwrap_or_else(|| panic!("reserve pending window"));
+        assert!(!shared.can_open());
+        drop(crate::app_windows::open(
+            view.store.clone(),
+            state,
+            None,
+            view.runtime.clone(),
+            Some(reservation),
+            cx.to_async(),
+        ));
+    });
+    cx.run_until_parked();
+    first.workspace.read_with(cx, |view, cx| {
+        let shared = view.app_windows.read(cx);
+        assert_eq!(shared.windows.len(), 1);
+        assert!(shared.can_open());
+    });
+    let _second = open_empty(&first, cx);
 }
 
 #[gpui_kit::test]

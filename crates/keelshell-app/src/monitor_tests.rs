@@ -344,10 +344,9 @@ impl Harness {
         let address = listener.local_addr().checked("monitor address");
         let key = PrivateKey::from(Ed25519Keypair::from_seed(&[0x62; 32]));
         let fingerprint = key.public_key().fingerprint(HashAlg::Sha256).to_string();
-        let config = Arc::new(server::Config {
-            keys: vec![key],
-            ..Default::default()
-        });
+        let mut config = server::Config::default();
+        config.keys = vec![key];
+        let config = Arc::new(config);
         let peer = control.clone();
         let server = runtime.spawn(async move {
             if let Ok((socket, _)) = listener.accept().await
@@ -366,32 +365,32 @@ impl Harness {
             .checked("monitor real SSH");
         let panel_session = session.clone();
         let panel_runtime = runtime.clone();
-        let (window, panel) = cx.update(|cx| {
+        cx.update(|cx| {
             gpui_kit::init(cx);
             crate::i18n::set_language(Language::ZhCn, cx);
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        point(px(0.), px(0.)),
-                        size(px(480.), px(900.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| {
-                    cx.new(|cx| {
-                        MonitorPanel::new(
-                            panel_session,
-                            "fixture host".into(),
-                            panel_runtime,
-                            window,
-                            cx,
-                        )
-                    })
-                },
-            )
-            .checked("mount production monitor")
         });
+        let (window, panel) = crate::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(0.), px(0.)),
+                    size(px(480.), px(900.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            move |window, cx| {
+                cx.new(|cx| {
+                    MonitorPanel::new(
+                        panel_session,
+                        "fixture host".into(),
+                        panel_runtime,
+                        window,
+                        cx,
+                    )
+                })
+            },
+        )
+        .checked("mount production monitor");
         Self {
             window,
             panel,
@@ -650,20 +649,18 @@ async fn resource_history_drawing_and_ax_all_families_languages_and_sizes_add_no
     });
     for (width, height) in [(900., 580.), (1440., 960.)] {
         let panel = h.panel.clone();
-        let (window, _) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        point(px(0.), px(0.)),
-                        size(px(width), px(height)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| cx.new(|_| HistoryTestSurface(panel)),
-            )
-            .checked("history viewport with a compact 320px monitor")
-        });
+        let (window, _) = crate::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(0.), px(0.)),
+                    size(px(width), px(height)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            move |_, cx| cx.new(|_| HistoryTestSurface(panel)),
+        )
+        .checked("history viewport with a compact 320px monitor");
         for family in crate::design::registry() {
             for mode in [keelshell_core::Theme::Light, keelshell_core::Theme::Dark] {
                 for language in [Language::ZhCn, Language::En] {

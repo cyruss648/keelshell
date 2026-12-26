@@ -135,20 +135,18 @@ fn mount(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<KnowledgeLibrary>,
     state
         .record_knowledge_entry(entry("Network", "Verified DNS resolution"))
         .unwrap();
-    let (window, panel) = cx.update(|cx| {
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(520.), px(700.)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |window, cx| cx.new(|cx| KnowledgeLibrary::new(window, cx)),
-        )
-        .unwrap()
-    });
+    let (window, panel) = crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(520.), px(700.)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |window, cx| cx.new(|cx| KnowledgeLibrary::new(window, cx)),
+    )
+    .unwrap();
     panel.update(cx, |panel, cx| panel.set_snapshot(&state, cx));
     (window, panel, state)
 }

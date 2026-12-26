@@ -1,6 +1,7 @@
 //! Deterministic filesystem fixture behind real SFTP packets.
 use russh_sftp::protocol::{
-    Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, Packet, Status, StatusCode, Version,
+    Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, Packet, SftpHandle, Status,
+    StatusCode, Version,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::{
@@ -8,6 +9,9 @@ use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use std::time::Duration;
+
+#[path = "sftp_handle.rs"]
+mod sftp_handle;
 
 // Scenario controls/timeline are used by the separate metadata TCP binary.
 // Other targets still use the same packet handler with cadence disabled.
@@ -720,7 +724,8 @@ impl russh_sftp::server::Handler for Filesystem {
         self.metadata_cadence.record(MetadataKind::Lstat, true)?;
         Ok(Attrs { id, attrs })
     }
-    async fn fstat(&mut self, id: u32, handle: String) -> Result<Attrs, StatusCode> {
+    async fn fstat(&mut self, id: u32, handle: SftpHandle) -> Result<Attrs, StatusCode> {
+        let handle = sftp_handle::decode(handle)?;
         self.metadata_cadence.wait(MetadataKind::Fstat).await?;
         let reply = self.lstat(id, handle).await;
         self.metadata_cadence.record(MetadataKind::Fstat, true)?;
@@ -816,10 +821,11 @@ impl russh_sftp::server::Handler for Filesystem {
         }
         Ok(Handle {
             id,
-            handle: filename,
+            handle: sftp_handle::encode(filename),
         })
     }
-    async fn close(&mut self, id: u32, handle: String) -> Result<Status, StatusCode> {
+    async fn close(&mut self, id: u32, handle: SftpHandle) -> Result<Status, StatusCode> {
+        let handle = sftp_handle::decode(handle)?;
         // Sending CLOSE invalidates this handle even if its STATUS is delayed.
         let writable = self.writable_handles.remove(&handle);
         if !writable {
@@ -848,10 +854,11 @@ impl russh_sftp::server::Handler for Filesystem {
     async fn write(
         &mut self,
         id: u32,
-        handle: String,
+        handle: SftpHandle,
         offset: u64,
         bytes: Vec<u8>,
     ) -> Result<Status, StatusCode> {
+        let handle = sftp_handle::decode(handle)?;
         self.transfer_writes.fetch_add(1, Ordering::AcqRel);
         self.transfer_write_gate
             .hold(&handle, offset, Duration::from_secs(10))
@@ -886,10 +893,11 @@ impl russh_sftp::server::Handler for Filesystem {
     async fn read(
         &mut self,
         id: u32,
-        handle: String,
+        handle: SftpHandle,
         offset: u64,
         length: u32,
     ) -> Result<Data, StatusCode> {
+        let handle = sftp_handle::decode(handle)?;
         let delay = self.transfer_read_delay.load(Ordering::Acquire);
         if delay > 0 {
             tokio::time::sleep(Duration::from_millis(delay as u64)).await;
@@ -998,9 +1006,13 @@ impl russh_sftp::server::Handler for Filesystem {
                 .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         }
         self.metadata_cadence.record(MetadataKind::OpenDir, true)?;
-        Ok(Handle { id, handle: path })
+        Ok(Handle {
+            id,
+            handle: sftp_handle::encode(path),
+        })
     }
-    async fn readdir(&mut self, id: u32, handle: String) -> Result<Name, StatusCode> {
+    async fn readdir(&mut self, id: u32, handle: SftpHandle) -> Result<Name, StatusCode> {
+        let handle = sftp_handle::decode(handle)?;
         self.metadata_cadence.wait(MetadataKind::ReadDir).await?;
         if handle == "/stall" {
             if self.directory_read_gate.is_armed() {

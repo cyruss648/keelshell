@@ -88,38 +88,39 @@ impl Fixture {
         let group = FixtureGroup::acquire_for_context(cx, &runtime);
         let server = Server::new(&runtime);
         let session = server.connect(&runtime);
-        let (window, scene) = cx.update(|cx| {
+        cx.update(|cx| {
             gpui_kit::init(cx);
             crate::i18n::set_language(Language::ZhCn, cx);
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        point(px(0.), px(0.)),
-                        size(px(1200.), px(440.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| {
-                    crate::design::apply_settings(&Settings::default(), Some(window), cx);
-                    let panel = cx.new(|cx| {
-                        FilesPanel::new(
-                            session,
-                            "local navigation fixture".into(),
-                            runtime.clone(),
-                            window,
-                            cx,
-                        )
-                    });
-                    cx.new(|cx| LocalScene {
-                        _subscription: cx.observe(&panel, |_, _, cx| cx.notify()),
-                        panel,
-                        browser_width: 480.,
-                    })
-                },
-            )
-            .checked("mount real local navigation and table")
         });
+        let panel_runtime = runtime.clone();
+        let (window, scene) = crate::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(0.), px(0.)),
+                    size(px(1200.), px(440.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            move |window, cx| {
+                crate::design::apply_settings(&Settings::default(), Some(window), cx);
+                let panel = cx.new(|cx| {
+                    FilesPanel::new(
+                        session,
+                        "local navigation fixture".into(),
+                        panel_runtime,
+                        window,
+                        cx,
+                    )
+                });
+                cx.new(|cx| LocalScene {
+                    _subscription: cx.observe(&panel, |_, _, cx| cx.notify()),
+                    panel,
+                    browser_width: 480.,
+                })
+            },
+        )
+        .checked("mount real local navigation and table");
         let panel = scene.read_with(cx, |scene, _| scene.panel.clone());
         Self {
             window,

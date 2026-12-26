@@ -1,6 +1,7 @@
 //! Small real-filesystem SFTP fixture, restricted to its temporary root.
 use russh_sftp::protocol::{
-    Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, Packet, Status, StatusCode, Version,
+    Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, Packet, SftpHandle, Status,
+    StatusCode, Version,
 };
 use std::{
     collections::HashMap,
@@ -13,8 +14,8 @@ use std::{
 
 pub struct Filesystem {
     root: Arc<PathBuf>,
-    files: HashMap<String, fs::File>,
-    directories: HashMap<String, Option<Vec<File>>>,
+    files: HashMap<SftpHandle, fs::File>,
+    directories: HashMap<SftpHandle, Option<Vec<File>>>,
     io_delay: Duration,
 }
 impl Filesystem {
@@ -115,11 +116,11 @@ impl russh_sftp::server::Handler for Filesystem {
         #[cfg(not(unix))]
         let _ = attrs;
         let file = options.open(path).map_err(io)?;
-        let handle = uuid::Uuid::new_v4().to_string();
+        let handle = SftpHandle::from(uuid::Uuid::new_v4().as_bytes());
         self.files.insert(handle.clone(), file);
         Ok(Handle { id, handle })
     }
-    async fn close(&mut self, id: u32, handle: String) -> Result<Status, StatusCode> {
+    async fn close(&mut self, id: u32, handle: SftpHandle) -> Result<Status, StatusCode> {
         if self.files.remove(&handle).is_none() && self.directories.remove(&handle).is_none() {
             return Err(StatusCode::Failure);
         }
@@ -128,7 +129,7 @@ impl russh_sftp::server::Handler for Filesystem {
     async fn read(
         &mut self,
         id: u32,
-        handle: String,
+        handle: SftpHandle,
         offset: u64,
         length: u32,
     ) -> Result<Data, StatusCode> {
@@ -148,7 +149,7 @@ impl russh_sftp::server::Handler for Filesystem {
     async fn write(
         &mut self,
         id: u32,
-        handle: String,
+        handle: SftpHandle,
         offset: u64,
         data: Vec<u8>,
     ) -> Result<Status, StatusCode> {
@@ -172,7 +173,7 @@ impl russh_sftp::server::Handler for Filesystem {
     async fn stat(&mut self, id: u32, path: String) -> Result<Attrs, StatusCode> {
         self.lstat(id, path).await
     }
-    async fn fstat(&mut self, id: u32, handle: String) -> Result<Attrs, StatusCode> {
+    async fn fstat(&mut self, id: u32, handle: SftpHandle) -> Result<Attrs, StatusCode> {
         Ok(Attrs {
             id,
             attrs: FileAttributes::from(
@@ -203,11 +204,11 @@ impl russh_sftp::server::Handler for Filesystem {
                 ))
             })
             .collect::<Result<Vec<_>, StatusCode>>()?;
-        let handle = uuid::Uuid::new_v4().to_string();
+        let handle = SftpHandle::from(uuid::Uuid::new_v4().as_bytes());
         self.directories.insert(handle.clone(), Some(files));
         Ok(Handle { id, handle })
     }
-    async fn readdir(&mut self, id: u32, handle: String) -> Result<Name, StatusCode> {
+    async fn readdir(&mut self, id: u32, handle: SftpHandle) -> Result<Name, StatusCode> {
         let files = self
             .directories
             .get_mut(&handle)

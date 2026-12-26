@@ -71,6 +71,33 @@ fn runtime() -> Arc<Runtime> {
     )
 }
 
+#[gpui_kit::test]
+fn saved_sync_directory_preserves_native_path_when_single_line_display_is_lossy(
+    cx: &mut TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let mut fixture = Fixture::new(0);
+    let original = fixture._temporary.path().join("sha\tred");
+    let local = serde_json::json!({
+        "directory": original,
+        "device": Uuid::new_v4(),
+        "enabled": true,
+        "baseline": { "schema": 1, "channel": Uuid::new_v4(), "generation": 0, "records": {} }
+    });
+    fixture.state.profile_sync = Some(serde_json::from_value(local).checked());
+    fixture.state = fixture.store.save(&fixture.state).checked();
+    let (handle, panel) = mount(cx, &fixture, runtime(), None, 800., 600.);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let panel = panel.read(cx);
+        assert!(panel.directory.read(cx).value().is_empty());
+        assert!(window.find("profile-sync-native-directory").visible());
+        assert_eq!(panel.directory_for_inspection(cx), original);
+        assert_ne!(panel.directory_for_inspection(cx), fixture.directory);
+    })
+    .checked();
+}
+
 fn mount(
     cx: &mut TestAppContext,
     fixture: &Fixture,
@@ -79,34 +106,28 @@ fn mount(
     width: f32,
     height: f32,
 ) -> (AnyWindowHandle, Entity<ProfileSyncPanel>) {
-    cx.update(|cx| {
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(width), px(height)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |window, cx| {
-                cx.new(|cx| {
-                    let mut panel = ProfileSyncPanel::new(
-                        fixture.store.clone(),
-                        &fixture.state,
-                        runtime,
-                        window,
-                        cx,
-                    );
-                    if let Some(review) = review {
-                        panel.complete(Ok(Report::Review(review)), window, cx);
-                    }
-                    panel
-                })
-            },
-        )
-        .checked()
-    })
+    let store = fixture.store.clone();
+    let state = fixture.state.clone();
+    crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(width), px(height)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |window, cx| {
+            cx.new(|cx| {
+                let mut panel = ProfileSyncPanel::new(store, &state, runtime, window, cx);
+                if let Some(review) = review {
+                    panel.complete(Ok(Report::Review(review)), window, cx);
+                }
+                panel
+            })
+        },
+    )
+    .checked()
 }
 
 fn contains(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
@@ -199,13 +220,13 @@ fn body_and_footer_fit_small_windows_in_both_languages_and_themes(cx: &mut TestA
                     window.render_frame(cx);
                     assert_footer(window, &["profile-sync-close", "profile-sync-inspect"]);
                     assert!(!panel.read(cx).busy());
-                    assert!(!panel.read(cx).configured);
+                    assert!(panel.read(cx).configured_directory.is_none());
                     assert!(!fixture.directory.join("keelshell-profiles.ksync").exists());
 
                     // Pending is a controlled render fixture here; the separate
                     // core tests prove actual journal admission/recovery behavior.
                     panel.update(cx, |panel, cx| {
-                        panel.configured = true;
+                        panel.configured_directory = Some(fixture.directory.clone());
                         panel.enabled = true;
                         panel.pending = true;
                         cx.notify();

@@ -221,7 +221,10 @@ impl AiSettingsPanel {
                         },
                     ))
                     .child(label(cx, "完整请求地址", "Full request endpoint"))
-                    .child(Input::new(&self.endpoint).id("ai-profile-endpoint"))
+                    .child(
+                        crate::input_guard::exact(Input::new(&self.endpoint))
+                            .id("ai-profile-endpoint"),
+                    )
                     .child(label(
                         cx,
                         "支持 HTTP 或 HTTPS 地址；不自动探测地址。",
@@ -264,11 +267,13 @@ impl AiSettingsPanel {
                 );
                 if bearer || header {
                     form = form
-                        .child(Input::new(&self.key).id("ai-profile-key"))
+                        .child(
+                            crate::input_guard::exact(Input::new(&self.key)).id("ai-profile-key"),
+                        )
                         .child(self.vault_controls(cx));
                 }
                 form = form.child(label(cx,"模型 ID","Model ID"))
-                .child(Input::new(&self.model).id("ai-profile-model"))
+                .child(crate::input_guard::exact(Input::new(&self.model)).id("ai-profile-model"))
                 .child(div().flex().gap_2()
                     .child(Button::new("ai-models-discover").icon(IconName::Search).ghost().label(t(cx,"发现模型","Discover models"))
                         .disabled(self.operation.is_some() || self.vault_prompt.is_some()).on_click(cx.listener(|panel, _, _, cx| panel.start_operation(OperationKind::Models,cx))))
@@ -304,9 +309,9 @@ impl AiSettingsPanel {
                     form = form.child(models);
                 }
                 form = form.child(label(cx, "上下文窗口（Token）", "Declared context window (tokens)"))
-                .child(Input::new(&self.context_tokens).id("ai-profile-context-tokens").aria_label(t(cx, "上下文窗口（Token）", "Declared context window (tokens)")))
+                .child(crate::input_guard::exact(Input::new(&self.context_tokens)).id("ai-profile-context-tokens").aria_label(t(cx, "上下文窗口（Token）", "Declared context window (tokens)")))
                 .child(label(cx, "输出上限（Token）", "Output token limit"))
-                .child(Input::new(&self.output_tokens).id("ai-profile-output-tokens").aria_label(t(cx, "输出上限（Token）", "Output token limit")))
+                .child(crate::input_guard::exact(Input::new(&self.output_tokens)).id("ai-profile-output-tokens").aria_label(t(cx, "输出上限（Token）", "Output token limit")))
                 .child(label(cx, "上下文窗口按保守字节预算限制输入，并预留输出；不是实际 Token 计数。填写窗口但不填写输出时使用 4096。", "The context window limits input using a conservative byte budget and reserves output; it is not a measured token count. A window with no output limit uses 4096."))
                 .child(label(cx, "输出字段：Chat Completions 使用 max_completion_tokens，Responses 使用 max_output_tokens，Messages 使用 max_tokens；兼容服务需支持对应字段。", "Output field: max_completion_tokens for Chat Completions, max_output_tokens for Responses, max_tokens for Messages. Compatible servers must support the selected field."))
                 .child(self.inference_view(&profile, cx))
@@ -315,22 +320,22 @@ impl AiSettingsPanel {
             } else {
                 form = form
                     .child(label(cx, "CLI 可执行文件", "CLI executable"))
-                    .child(Input::new(&self.executable).id("ai-profile-executable").aria_label(t(cx, "CLI 可执行文件绝对路径", "Absolute CLI executable path")))
+                    .child(crate::input_guard::exact(Input::new(&self.executable)).id("ai-profile-executable").aria_label(t(cx, "CLI 可执行文件绝对路径", "Absolute CLI executable path")))
                     .child(label(cx, "支持任意严格三段数字版本号；运行前仍会检查 CLI 能力、隔离策略和协议兼容性。", "Any strict three-component numeric version is accepted; CLI capabilities, isolation policy and the wire protocol are still checked before each run."))
                     .child(label(cx, "推理服务基础地址", "Inference service base URL"))
-                    .child(Input::new(&self.endpoint).id("ai-profile-endpoint"))
+                    .child(crate::input_guard::exact(Input::new(&self.endpoint)).id("ai-profile-endpoint"))
                     .child(label(cx, "支持 HTTP 或 HTTPS 地址；地址将在发送前审核中展示。", "HTTP or HTTPS endpoint; the URL appears in the send review."))
                     .child(self.local_credential_view(cx))
                     .child(self.working_directory_view(&profile, cx))
                     .child(label(cx, "CLI 仅运行受审核问答；不复用现有订阅登录、工具或用户配置。仍会调用上述推理服务。", "CLI runs reviewed Ask only. Existing subscription logins, tools and user settings are not reused. The inference service above is still contacted."))
                     .child(label(cx, "模型 ID", "Model ID"))
-                    .child(Input::new(&self.model).id("ai-profile-model"))
+                    .child(crate::input_guard::exact(Input::new(&self.model)).id("ai-profile-model"))
                     .child(label(cx, "等待时限（秒）", "Waiting time limit (seconds)"))
-                    .child(Input::new(&self.local_timeout).id("ai-local-timeout").aria_label(t(cx, "等待时限（秒）", "Waiting time limit (seconds)")))
+                    .child(crate::input_guard::exact(Input::new(&self.local_timeout)).id("ai-local-timeout").aria_label(t(cx, "等待时限（秒）", "Waiting time limit (seconds)")))
                     .child(label(cx, "回答上限（KiB）", "Answer limit (KiB)"))
-                    .child(Input::new(&self.local_answer).id("ai-local-answer").aria_label(t(cx, "回答上限（KiB）", "Answer limit (KiB)")))
+                    .child(crate::input_guard::exact(Input::new(&self.local_answer)).id("ai-local-answer").aria_label(t(cx, "回答上限（KiB）", "Answer limit (KiB)")))
                     .child(label(cx, "累计输出上限（KiB）", "Combined output limit (KiB)"))
-                    .child(Input::new(&self.local_output).id("ai-local-output").aria_label(t(cx, "累计输出上限（KiB）", "Combined output limit (KiB)")))
+                    .child(crate::input_guard::exact(Input::new(&self.local_output)).id("ai-local-output").aria_label(t(cx, "累计输出上限（KiB）", "Combined output limit (KiB)")))
                     .child(label(cx, "默认 120 秒 / 1024 KiB 回答 / 2048 KiB 累计输出。时限含 CLI 检查；累计输出含推理阶段协议与诊断字节，超限会停止请求，不呈现截断回答。1 KiB = 1024 字节，不是 Token 数。", "Defaults: 120 seconds / 1024 KiB answer / 2048 KiB combined output. Time includes CLI checks; output includes inference protocol and diagnostic bytes. Exceeding a limit stops the request without presenting a truncated answer. 1 KiB = 1024 bytes, not tokens."))
                     .child(div().flex().flex_wrap().gap_2()
                         .child(Button::new("ai-local-probe").icon(IconName::Search).ghost().label(t(cx, "检查 CLI", "Check CLI"))

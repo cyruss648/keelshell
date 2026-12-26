@@ -156,10 +156,9 @@ fn listen(
     let address = listener.local_addr().checked("path listener address");
     let key = PrivateKey::from(Ed25519Keypair::from_seed(&[seed; 32]));
     let fingerprint = key.public_key().fingerprint(HashAlg::Sha256).to_string();
-    let config = Arc::new(server::Config {
-        keys: vec![key],
-        ..Default::default()
-    });
+    let mut config = server::Config::default();
+    config.keys = vec![key];
+    let config = Arc::new(config);
     let server = runtime.spawn(async move {
         let mut sessions = JoinSet::new();
         loop {
@@ -495,20 +494,18 @@ fn path_comparison_three_themes_keep_review_actions_outside_scrolling_body(
     // Mount the actual comparison component directly, keeping its real Workspace
     // authority alive; this isolates the review geometry from monitor scroll.
     let panel = h.panel.clone();
-    let (window, _) = cx.update(|cx| {
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(320.), px(580.)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |_, _| panel,
-        )
-        .checked("bounded comparison view")
-    });
+    let (window, _) = crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(320.), px(580.)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |_, _| panel,
+    )
+    .checked("bounded comparison view");
     for family in crate::design::registry() {
         for mode in [keelshell_core::Theme::Light, keelshell_core::Theme::Dark] {
             for language in [keelshell_core::Language::ZhCn, keelshell_core::Language::En] {

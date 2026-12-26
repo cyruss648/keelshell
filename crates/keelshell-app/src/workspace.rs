@@ -507,8 +507,15 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let app_windows =
-            crate::app_windows::AppWindows::for_store(&store, &state, runtime.clone(), cx);
+        // Bind a startup failure only when this exact asynchronous request
+        // constructs its workspace. A cancelled open must leave no store state.
+        let app_windows = crate::app_windows::AppWindows::for_store(
+            &store,
+            &state,
+            load_error.clone(),
+            runtime.clone(),
+            cx,
+        );
         let window_id = uuid::Uuid::new_v4();
         let window_summary = Arc::new(std::sync::Mutex::new(crate::app_windows::WindowSummary {
             id: window_id,
@@ -954,7 +961,10 @@ impl Workspace {
             window_id,
             native_window: window.window_handle(),
             configuration_epoch,
-            configuration_invalidated: false,
+            // A failed startup has no adopted snapshot. Mark it stale now so
+            // the first render preserves the actual failure instead of
+            // interpreting it as a configuration change by another window.
+            configuration_invalidated: load_error.is_some(),
             close_review: None,
             closing: None,
             cleanup_unknown: None,

@@ -1409,18 +1409,21 @@ async fn progress_admission_cases() {
         );
         let mut facts = Vec::new();
         drain_facts(&receiver, &mut facts);
-        assert_eq!(facts[0], LocalAskStage::WorkspaceReady);
-        assert_eq!(facts[1], LocalAskStage::CheckingCli);
-        assert!(facts.contains(&LocalAskStage::CliAdmitted));
-        // Lifecycle facts are nonblocking observations. The finalizing fact may
-        // still be in flight when the successful result is observed; drain its
-        // bounded channel again while the fixture owns the background worker.
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while !facts.contains(&LocalAskStage::Finalizing) && Instant::now() < deadline {
-            tokio::task::yield_now().await;
-            drain_facts(&receiver, &mut facts);
-        }
-        assert_eq!(facts.last(), Some(&LocalAskStage::Finalizing));
+        // The completed task owns all producers. A leader can exit before
+        // stdout is drained, so Finalizing can precede the final frame (ADR
+        // 0052). Require all eight facts exactly once and their causal order.
+        assert_eq!(facts.len(), LocalAskStage::ALL.len());
+        assert_eq!(&facts[..4], &LocalAskStage::ALL[..4]);
+        let position = |stage| facts.iter().position(|seen| *seen == stage).unwrap();
+        assert!(
+            position(LocalAskStage::ProtocolStarted) < position(LocalAskStage::ProtocolCompleted)
+        );
+        assert!(facts.contains(&LocalAskStage::Finalizing));
+        assert!(facts.contains(&LocalAskStage::InputDelivered));
+        assert_eq!(
+            receiver.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Disconnected)
+        );
         fixture.assert_clean();
     }
     let fixture = Fixture::new(LocalAgentKind::Codex, "-unsafe");
@@ -1977,19 +1980,15 @@ fn fixture(arguments: &[String]) {
         std::fs::write(executable.parent().unwrap().join("spawned-fixture"), []).unwrap();
     }
     let claude = filename.starts_with("claude");
+    let future = filename.contains("future");
+    let claude_version = if future { "2.1.286" } else { "2.1.285" };
     if arguments == ["--version"] {
-        println!(
-            "{}",
-            if claude && filename.contains("future") {
-                "2.1.286 (Claude Code)"
-            } else if claude {
-                "2.1.285 (Claude Code)"
-            } else if filename.contains("future") {
-                "codex-cli 0.161.0"
-            } else {
-                "codex-cli 0.160.0"
-            }
-        );
+        if claude {
+            println!("{claude_version} (Claude Code)");
+        } else {
+            let version = if future { "0.161.0" } else { "0.160.0" };
+            println!("codex-cli {version}");
+        }
         return;
     }
     if arguments.iter().any(|argument| argument == "--help") {
@@ -2130,7 +2129,7 @@ fn fixture(arguments: &[String]) {
     }
     if claude {
         emit(
-            json!({"type":"system","subtype":"init","tools":[],"mcp_servers":[],"plugins":[],"agents":[],"skills":[],"slash_commands":[],"analytics_disabled":true,"product_feedback_disabled":true,"permissionMode":"default","claude_code_version":"2.1.285","apiKeySource":"ANTHROPIC_API_KEY"}),
+            json!({"type":"system","subtype":"init","tools":[],"mcp_servers":[],"plugins":[],"agents":[],"skills":[],"slash_commands":[],"analytics_disabled":true,"product_feedback_disabled":true,"permissionMode":"default","claude_code_version":claude_version,"apiKeySource":"ANTHROPIC_API_KEY"}),
         );
         if question == "tool" {
             emit(

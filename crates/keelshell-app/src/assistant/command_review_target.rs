@@ -33,7 +33,7 @@ impl AssistantPanel {
     }
 
     pub(super) fn review_target_unavailable(&self) -> Option<Message> {
-        if self.busy {
+        if self.busy || self.response_streaming {
             return Some(Message::new(
                 "请求尚未完成，请等待最终回复后再审核。",
                 "The request is still pending. Wait for the final reply before reviewing.",
@@ -94,6 +94,7 @@ impl AssistantPanel {
         let mut view = div()
             .id(id)
             .test_support()
+            .role(accesskit::Role::Group)
             .aria_label(accessible)
             .flex()
             .flex_col()

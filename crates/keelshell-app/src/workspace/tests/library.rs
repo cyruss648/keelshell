@@ -1540,10 +1540,9 @@ async fn asynchronous_ssh_success_preserves_folder_editor_focus(cx: &mut TestApp
     let port = listener.local_addr().checked("fixture address").port();
     let key = PrivateKey::from(Ed25519Keypair::from_seed(&[0x75; 32]));
     let pin = key.public_key().fingerprint(HashAlg::Sha256).to_string();
-    let config = Arc::new(russh::server::Config {
-        keys: vec![key],
-        ..Default::default()
-    });
+    let mut config = russh::server::Config::default();
+    config.keys = vec![key];
+    let config = Arc::new(config);
     let gate = Arc::new(tokio::sync::Notify::new());
     let authenticating = Arc::new(AtomicBool::new(false));
     let received = Arc::new(std::sync::atomic::AtomicUsize::new(0));

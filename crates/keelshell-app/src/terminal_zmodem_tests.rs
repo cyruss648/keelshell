@@ -36,34 +36,32 @@ impl Harness {
         cx.update(gpui_kit::init);
         let (output, incoming) = mpsc::sync_channel(128);
         let (outgoing, commands) = mpsc::sync_channel(128);
-        let (window, terminal) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        point(px(0.), px(0.)),
-                        size(px(900.), px(580.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| {
-                    cx.new(|cx| {
-                        let mut view = TerminalView::from_transport(
-                            "Remote title".into(),
-                            14.,
-                            1_000,
-                            incoming,
-                            outgoing,
-                            Arc::new(AtomicBool::new(false)),
-                            cx,
-                        );
-                        view.attach_transport_target("operator@reviewed.example:2222".into());
-                        view
-                    })
-                },
-            )
-            .checked("mount the production terminal and Zmodem card")
-        });
+        let (window, terminal) = crate::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(0.), px(0.)),
+                    size(px(900.), px(580.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            move |_, cx| {
+                cx.new(|cx| {
+                    let mut view = TerminalView::from_transport(
+                        "Remote title".into(),
+                        14.,
+                        1_000,
+                        incoming,
+                        outgoing,
+                        Arc::new(AtomicBool::new(false)),
+                        cx,
+                    );
+                    view.attach_transport_target("operator@reviewed.example:2222".into());
+                    view
+                })
+            },
+        )
+        .checked("mount the production terminal and Zmodem card");
         Self {
             window,
             terminal,

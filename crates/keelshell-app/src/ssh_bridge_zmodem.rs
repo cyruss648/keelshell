@@ -22,6 +22,8 @@ pub(super) struct Protocol {
     controller: ZmodemController,
     pub(super) safety: Arc<ZmodemSafety>,
     pub(super) output: VecDeque<SessionEvent>,
+    #[cfg(test)]
+    pub(super) output_retained: Option<tokio::sync::oneshot::Sender<()>>,
     writes: VecDeque<Vec<u8>>,
     pending_bytes: usize,
     blocked: Option<Uuid>,
@@ -42,6 +44,8 @@ impl Protocol {
             controller,
             safety,
             output: VecDeque::new(),
+            #[cfg(test)]
+            output_retained: None,
             writes: VecDeque::new(),
             pending_bytes: 0,
             blocked: None,

@@ -103,7 +103,7 @@ pub(super) enum OpenFile<'a> {
     Local(tokio::fs::File),
     Remote {
         raw: &'a RawSftpSession,
-        handle: String,
+        handle: SftpHandle,
         writable: bool,
     },
 }
@@ -126,7 +126,10 @@ impl OpenFile<'_> {
                 Ok(file.read(buffer).await?)
             }
             Self::Remote { raw, handle, .. } => {
-                match raw.read(handle.as_str(), offset, buffer.len() as u32).await {
+                match raw
+                    .read(handle.as_bytes(), offset, buffer.len() as u32)
+                    .await
+                {
                     Ok(data) if !data.data.is_empty() && data.data.len() <= buffer.len() => {
                         buffer[..data.data.len()].copy_from_slice(&data.data);
                         Ok(data.data.len())
@@ -161,7 +164,7 @@ impl OpenFile<'_> {
             }
             Self::Remote { raw, handle, .. } => {
                 context
-                    .remote_mutation(raw.write(handle.as_str(), offset, bytes.to_vec()))
+                    .remote_mutation(raw.write(handle.as_bytes(), offset, bytes.to_vec()))
                     .await?;
                 Ok(())
             }

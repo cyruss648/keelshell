@@ -422,6 +422,31 @@ impl PreparedRequest {
         self.report
     }
 
+    /// Convert this reviewed request to an explicit streaming preview.
+    ///
+    /// The returned value is a new immutable preview. Call this before showing
+    /// the final preview and then consume that value with [`Self::approve`].
+    /// The original non-streaming body is never mutated in place, so callers
+    /// cannot send a body different from the one they displayed.
+    pub fn with_streaming(self) -> Result<Self, AiError> {
+        let mut payload: serde_json::Value =
+            serde_json::from_str(&self.json).map_err(|_| AiError::Serialization)?;
+        let stream = payload.get_mut("stream").ok_or(AiError::InvalidResponse)?;
+        *stream = serde_json::Value::Bool(true);
+        let json = serde_json::to_string_pretty(&payload).map_err(|_| AiError::Serialization)?;
+        if json.len() > MAX_INPUT_BYTES {
+            return Err(AiError::ContextTooLarge);
+        }
+        if json == self.json {
+            return Err(AiError::InvalidResponse);
+        }
+        Ok(Self {
+            provider: self.provider,
+            json,
+            report: self.report,
+        })
+    }
+
     /// Consume the preview after user confirmation. Any edit needs a new preview.
     ///
     /// This API enforces the state transition, not that a human clicked a button;
@@ -575,6 +600,40 @@ mod tests {
         let input = json["input"].as_str().ok_or(AiError::InvalidResponse)?;
         assert!(input.contains("connection refused"));
         assert!(json.get("messages").is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn streaming_preview_is_a_new_reviewable_snapshot_for_each_protocol() -> Result<(), AiError> {
+        for (endpoint, protocol, field) in [
+            (
+                "https://example.test/v1/chat/completions",
+                ProviderProtocol::ChatCompletions,
+                "messages",
+            ),
+            (
+                "https://example.test/v1/responses",
+                ProviderProtocol::Responses,
+                "input",
+            ),
+            (
+                "https://example.test/v1/messages",
+                ProviderProtocol::AnthropicMessages,
+                "messages",
+            ),
+        ] {
+            let provider = ProviderConfig::new_with_protocol(endpoint, "fixture-model", protocol)?;
+            let prepared = ContextDraft::new("question").prepare(&provider, &[], 4096)?;
+            let original: serde_json::Value = serde_json::from_str(prepared.preview_json())
+                .map_err(|_| AiError::InvalidResponse)?;
+            assert_eq!(original["stream"], false);
+            let streaming = prepared.with_streaming()?;
+            let json: serde_json::Value = serde_json::from_str(streaming.preview_json())
+                .map_err(|_| AiError::InvalidResponse)?;
+            assert_eq!(json["stream"], true);
+            assert!(json.get(field).is_some());
+            assert_eq!(streaming.provider().protocol(), protocol);
+        }
         Ok(())
     }
 

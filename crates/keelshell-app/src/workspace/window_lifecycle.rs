@@ -98,36 +98,40 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.active_modal().is_some()
-            || !self.configuration_current(cx)
-            || !self.app_windows.read(cx).can_open()
-        {
+        let reservation = if self.active_modal().is_none() && self.configuration_current(cx) {
+            self.app_windows
+                .read(cx)
+                .reserve_window(self.state.snapshot, self.configuration_epoch)
+        } else {
+            None
+        };
+        let Some((state, reservation)) = reservation else {
             self.status = Message::new(
-                "无法新建窗口：最多 8 窗，且不能处于配置写入、维护、关闭或待重载状态。",
-                "Cannot open a window: the limit is eight; finish configuration writes, maintenance, closing or explicit reload first.",
+                "无法新建窗口：最多 8 窗，请先等待开窗、配置写入、维护或关闭完成，必要时重新加载配置。",
+                "Cannot open a window: the limit is eight. Wait for pending windows, writes, maintenance or closing, and reload if required.",
             );
             self.focus_current_surface(window, cx);
             cx.notify();
             return;
-        }
-        let state = match self.app_windows.read(cx).gate.lock() {
-            Ok(gate) => gate.state().clone(),
-            Err(_) => return,
         };
-        match crate::app_windows::open(
+        let opening = crate::app_windows::open(
             self.store.clone(),
             state,
             None,
             self.runtime.clone(),
-            false,
-            cx,
-        ) {
-            Ok((_, _)) => {}
-            Err(error) => {
-                self.status = Message::detail("无法新建窗口", "Unable to open a window", error);
+            Some(reservation),
+            cx.to_async(),
+        );
+        cx.spawn(async move |this, cx| {
+            let result = opening.await;
+            let _ = this.update(cx, |view, cx| {
+                if let Err(error) = result {
+                    view.status = Message::detail("无法新建窗口", "Unable to open a window", error);
+                }
                 cx.notify();
-            }
-        }
+            });
+        })
+        .detach();
     }
 
     pub(super) fn close_workspace_window(
@@ -168,8 +172,8 @@ impl Workspace {
                 .is_ok_and(|gate| gate.available())
         {
             return Some(Message::new(
-                "请等待配置保存、重新加载或维护结束。",
-                "Wait for configuration save, reload or maintenance to settle.",
+                "请等待开窗、配置保存、重新加载或维护结束。",
+                "Wait for window creation, configuration save, reload or maintenance to settle.",
             ));
         }
         if self.connecting

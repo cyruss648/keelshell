@@ -18,6 +18,8 @@ use zeroize::Zeroizing;
 use super::{PendingChannel, open_session};
 use crate::{SshAuth, SshOptions, SshSession};
 
+const FLOOD_PAIRS: usize = 160;
+
 struct Handler {
     channels: HashMap<ChannelId, Channel<server::Msg>>,
     closed: Arc<Mutex<HashSet<ChannelId>>>,
@@ -55,10 +57,12 @@ impl server::Handler for Handler {
         session: &mut server::Session,
     ) -> Result<(), Self::Error> {
         if command == b"fill client receiver" {
-            // Each frame consumes one slot; the client Channel is deliberately
-            // unread so its 100-slot receive queue blocks the protocol loop.
-            for _ in 0..160 {
+            // russh queues adjacent DATA and EXTENDED_DATA in one slot, even
+            // across stdout/stderr. A flow-control request between writes
+            // forces distinct slots in the client's 100-slot receive queue.
+            for index in 0..FLOOD_PAIRS {
                 session.data(id, b"x".to_vec())?;
+                session.xon_xoff_request(id, index.is_multiple_of(2))?;
             }
         } else {
             session.channel_success(id)?;
@@ -85,12 +89,11 @@ impl Fixture {
     async fn new() -> Result<Self, Box<dyn Error>> {
         let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
         let fingerprint = key.public_key().fingerprint(HashAlg::Sha256).to_string();
-        let config = Arc::new(server::Config {
-            keys: vec![key],
-            auth_rejection_time: Duration::from_millis(1),
-            auth_rejection_time_initial: Some(Duration::from_millis(1)),
-            ..Default::default()
-        });
+        let mut config = server::Config::default();
+        config.keys = vec![key];
+        config.auth_rejection_time = Duration::from_millis(1);
+        config.auth_rejection_time_initial = Some(Duration::from_millis(1));
+        let config = Arc::new(config);
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
         let closed = Arc::new(Mutex::new(HashSet::new()));
@@ -167,20 +170,15 @@ async fn cancelling_explicit_close_while_protocol_sender_is_full_keeps_cleanup_o
     // Synchronize on a packet that has actually reached the client's channel
     // receiver before filling the protocol command queue. Merely awaiting the
     // exec request is insufficient: the server can still be scheduling the
-    // 160 DATA packets while the keepalives are admitted.
+    // DATA and flow-control packets while the keepalives are admitted.
     {
         let channel = flood.channel.as_mut().ok_or("flood channel")?;
-        let first = tokio::time::timeout(Duration::from_secs(2), async {
-            loop {
-                match channel.wait().await {
-                    Some(ChannelMsg::Data { data }) => break Ok(data),
-                    Some(_) => {}
-                    None => break Err("flood channel closed before first data"),
-                }
-            }
-        })
-        .await??;
-        assert_eq!(first.as_ref(), b"x", "unexpected first flood packet");
+        let Some(ChannelMsg::Data { data }) =
+            tokio::time::timeout(Duration::from_secs(2), channel.wait()).await?
+        else {
+            return Err("expected first flood data packet".into());
+        };
+        assert_eq!(data.as_ref(), b"x", "unexpected first flood packet");
     }
 
     // Fill russh's ten-slot command queue only after the protocol has observed
@@ -226,18 +224,19 @@ async fn cancelling_explicit_close_while_protocol_sender_is_full_keeps_cleanup_o
     // enqueue CLOSE; cancelling the caller must not abandon its channel.
     tokio::time::timeout(Duration::from_secs(2), async {
         let channel = flood.channel.as_mut().ok_or("flood channel")?;
-        // The first DATA packet was consumed above. Count it explicitly so the
-        // drain proves that the fixture delivered every one of its 160 packets.
-        let mut packets = 1;
-        while packets < 160 {
-            match channel.wait().await {
-                Some(ChannelMsg::Data { data }) => {
-                    assert_eq!(data.as_ref(), b"x", "unexpected flood packet");
-                    packets += 1;
-                }
-                Some(_) => {}
-                None => return Err("flood channel closed early"),
+        // Only the first DATA was consumed above. Verify the ordered pairs
+        // while draining so coalescing or missing frames cannot go unnoticed.
+        for index in 0..FLOOD_PAIRS {
+            if index != 0 {
+                let Some(ChannelMsg::Data { data }) = channel.wait().await else {
+                    return Err("expected flood data packet");
+                };
+                assert_eq!(data.as_ref(), b"x", "unexpected flood packet");
             }
+            let Some(ChannelMsg::XonXoff { client_can_do }) = channel.wait().await else {
+                return Err("expected flood flow-control request");
+            };
+            assert_eq!(client_can_do, index.is_multiple_of(2));
         }
         Ok::<_, &'static str>(())
     })

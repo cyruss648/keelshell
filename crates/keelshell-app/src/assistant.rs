@@ -20,9 +20,9 @@ use gpui_kit::{
 };
 use keelshell_ai::{
     AiError, CommandProposal, ContextDraft, DiagnosticPlan, DiagnosticRisk, LocalAgentClient,
-    LocalAgentCredential, LocalAgentError, LocalAskProgress, LocalAskStage, PreparedLocalAsk,
-    PreparedRequest, ProviderClient, ProviderConfig, ProviderProtocol, RedactionReport,
-    RequestCancellation,
+    LocalAgentCredential, LocalAgentError, LocalAskDiagnostic, LocalAskDiagnostics,
+    LocalAskProgress, LocalAskStage, LocalAskTextEvent, PreparedLocalAsk, PreparedRequest,
+    ProviderClient, ProviderConfig, ProviderProtocol, RedactionReport, RequestCancellation,
 };
 use keelshell_core::{
     AiApiStyle, AiAuthentication, AiBackend, AiProfileCatalog, KnowledgeCaptureType,
@@ -200,11 +200,13 @@ struct ReviewedCommandSuggestion {
 }
 
 const MAX_PENDING_SNIPPET_REVIEWS: usize = 32;
+const MAX_STREAMED_RESPONSE_BYTES: usize = 1024 * 1024;
 
 struct LocalRequestProgress {
     revision: u64,
     target: (String, String),
     facts: Vec<LocalAskStage>,
+    facts_scroll: ScrollHandle,
     outcome: Option<bool>,
     expanded: bool,
 }
@@ -300,6 +302,7 @@ impl LocalRequestProgress {
             revision,
             target,
             facts: Vec::with_capacity(8),
+            facts_scroll: ScrollHandle::new(),
             outcome: None,
             expanded: false,
         }
@@ -434,6 +437,9 @@ pub struct AssistantPanel {
     runtime: Arc<Runtime>,
     cancellation: Option<RequestCancellation>,
     _job: Option<Task<()>>,
+    // Explicit cancellation revokes the answer immediately. Its old observer
+    // may replace only its own "stopping" notice with a cleanup outcome.
+    local_cancel_notice: Option<(u64, Message)>,
     prompt: Entity<TextareaState>,
     content_scroll: ScrollHandle,
     response_anchor: ScrollAnchor,
@@ -447,6 +453,8 @@ pub struct AssistantPanel {
     prepared_review_id: Option<Uuid>,
     request_knowledge: Option<knowledge_context::KnowledgeContextReview>,
     response: String,
+    response_streaming: bool,
+    response_filter: Option<keelshell_ai::PreviewRedactor>,
     response_reveal_pending: bool,
     question_reveal_pending: bool,
     status: Message,
@@ -529,6 +537,7 @@ impl AssistantPanel {
             runtime,
             cancellation: None,
             _job: None,
+            local_cancel_notice: None,
             prompt,
             content_scroll,
             response_anchor,
@@ -542,6 +551,8 @@ impl AssistantPanel {
             prepared_review_id: None,
             request_knowledge: None,
             response: String::new(),
+            response_streaming: false,
+            response_filter: None,
             response_reveal_pending: false,
             question_reveal_pending: false,
             status: Message::new(
@@ -577,18 +588,8 @@ impl AssistantPanel {
             .profile
             .as_ref()
             .and_then(|selected| profiles.profiles.iter().find(|p| p.id == selected.id))
-            .or_else(|| profiles.active())
-            .cloned();
-        let key = selected
-            .as_ref()
-            .and_then(|p| credentials.get(&p.id))
-            .cloned();
-        if self.credentials != *credentials {
-            self.invalidate_request(cx);
-        }
-        self.profiles = profiles.clone();
-        self.credentials = credentials.clone();
-        self.set_profile(selected, key, cx);
+            .or_else(|| profiles.active());
+        self.apply_catalog(profiles, credentials, selected, cx);
     }
 
     /// Replace the in-memory profile snapshot with the authoritative state
@@ -601,14 +602,26 @@ impl AssistantPanel {
         credentials: &EphemeralCredentials,
         cx: &mut Context<Self>,
     ) {
+        self.apply_catalog(profiles, credentials, profiles.active(), cx);
+    }
+
+    fn apply_catalog(
+        &mut self,
+        profiles: &AiProfileCatalog,
+        credentials: &EphemeralCredentials,
+        selected: Option<&NamedAiProfile>,
+        cx: &mut Context<Self>,
+    ) {
+        let key = selected.and_then(|p| credentials.get(&p.id)).cloned();
+        // The redaction snapshot includes secrets from inactive profiles.
+        // set_profile already revokes the review if the active binding changes.
+        if self.profile.as_ref() == selected && self.key == key && self.credentials != *credentials
+        {
+            self.invalidate_request(cx);
+        }
         self.profiles = profiles.clone();
         self.credentials = credentials.clone();
-        let selected = profiles.active().cloned();
-        let key = selected
-            .as_ref()
-            .and_then(|profile| credentials.get(&profile.id))
-            .cloned();
-        self.set_profile(selected, key, cx);
+        self.set_profile(selected.cloned(), key, cx);
     }
 
     /// Select exact metadata plus a temporary credential. Changed metadata or
@@ -1117,6 +1130,8 @@ impl AssistantPanel {
     }
 
     fn invalidate_request(&mut self, cx: &mut Context<Self>) {
+        let was_running = self.busy && self.cancellation.is_some();
+        self.local_cancel_notice = None;
         self.stop_agent(cx);
         self.request_revision = self.request_revision.wrapping_add(1);
         self.invalidate_response_reviews();
@@ -1132,16 +1147,25 @@ impl AssistantPanel {
         self.preview = false;
         self.preview_scroll.set_offset(point(px(0.), px(0.)));
         self.response.clear();
+        self.response_streaming = false;
+        self.response_filter = None;
         self.response_reveal_pending = false;
         self.question_reveal_pending = false;
         self.suggestions.clear();
         self.diagnostic_plan = None;
         self.response_target = None;
         self.local_progress = None;
-        self.status = Message::new(
-            "请求已修改，请重新预览后再发送；已请求取消旧请求。",
-            "Request changed. Preview again before sending; cancellation of the old request was requested.",
-        );
+        self.status = if was_running {
+            Message::new(
+                "请求已修改，已请求取消上一次操作。请重新预览。",
+                "The request changed. Cancellation was requested for the previous operation. Preview again before sending.",
+            )
+        } else {
+            Message::new(
+                "请求已修改，请重新预览后再发送。",
+                "The request changed. Preview it again before sending.",
+            )
+        };
         cx.notify();
     }
 
@@ -1150,6 +1174,9 @@ impl AssistantPanel {
             return;
         }
         // Any new attempt replaces the old review, including a failed attempt.
+        if self.local_cancel_notice.take().is_some() {
+            self._job = None;
+        }
         self.prepared = None;
         self.prepared_key = None;
         self.prepared_review_id = None;
@@ -1297,6 +1324,10 @@ impl AssistantPanel {
                             profile.context_window_tokens,
                         )
                     })
+                    // Streaming mode is part of the reviewed immutable body.
+                    // Build this preview before it reaches accept_prepared so
+                    // the bytes shown for approval match the streaming send.
+                    .and_then(PreparedRequest::with_streaming)
                     .map(PreparedAssistantRequest::Api)
                     .map_err(|error| ai_error(&error))
             }
@@ -1330,6 +1361,9 @@ impl AssistantPanel {
                     self.prepared = None;
                     self.prepared_key = None;
                     self.preview = false;
+                    // This task validates a directory only. A previous Ask's
+                    // completed progress must not advertise a running CLI.
+                    self.local_progress = None;
                     self.busy = true;
                     self.status = Message::new(
                         "后台校验所选工作目录；完成后请审核完整目录与 SSH 片段。",
@@ -1461,12 +1495,23 @@ impl AssistantPanel {
         self.status = Message::new("正在等待模型服务回复…", "Waiting for provider…");
         self.invalidate_response_reviews();
         self.response.clear();
+        self.response_streaming = true;
+        let mut secrets = self.credentials.all_secrets();
+        secrets.extend(key.as_ref().map(|value| value.as_str()));
+        self.response_filter = Some(keelshell_ai::PreviewRedactor::new(&secrets));
         self.suggestions.clear();
         self.diagnostic_plan = None;
         self.preview = false;
         self.local_progress = None;
         match request {
             PreparedAssistantRequest::Api(request) => {
+                // Bind the target before the first delta arrives. Every
+                // streamed event must pass the same revision and target checks
+                // as the final reply.
+                self.response_target = Some(response_target.clone());
+                let (events, mut bridge) = crate::runtime_bridge::provider_stream_channel(
+                    cx.background_executor().clone(),
+                );
                 let job = crate::runtime_bridge::spawn(
                     &self.runtime,
                     cx.background_executor().clone(),
@@ -1478,10 +1523,11 @@ impl AssistantPanel {
                         )
                         .map_err(|error| ai_error(&error))?;
                         client
-                            .send_approved(
+                            .send_approved_streaming(
                                 request.approve(),
                                 key.as_ref().map(|key| key.as_str()),
                                 &cancellation,
+                                events,
                             )
                             .await
                             .map(|reply| reply.into_text())
@@ -1489,6 +1535,25 @@ impl AssistantPanel {
                     },
                 );
                 self._job = Some(cx.spawn(async move |this, cx| {
+                    // The worker already runs on Tokio. Drain its bounded channel
+                    // before observing the completion, even after a fast exit.
+                    while let Some(event) = bridge.next().await {
+                        if let keelshell_ai::ProviderStreamEvent::Delta(delta) = event
+                            && !matches!(
+                                this.update(cx, |panel, cx| {
+                                    panel.append_response_delta(
+                                        revision,
+                                        &response_target,
+                                        &delta,
+                                        cx,
+                                    )
+                                }),
+                                Ok(true)
+                            )
+                        {
+                            return;
+                        }
+                    }
                     let result = job
                         .await
                         .unwrap_or_else(|_| Err(local_agent_error(LocalAgentError::PipeFailed)));
@@ -1500,15 +1565,16 @@ impl AssistantPanel {
             PreparedAssistantRequest::Local(request) => {
                 self.local_progress =
                     Some(LocalRequestProgress::new(revision, response_target.clone()));
-                let (progress, receiver) = LocalAskProgress::channel();
-                let job = crate::runtime_bridge::spawn_local_ask(
+                let (progress, receiver) = LocalAskProgress::channel_with_events();
+                let (diagnostics, cleanup) = LocalAskDiagnostics::channel();
+                let progress = progress.with_diagnostics(diagnostics);
+                let mut job = crate::runtime_bridge::spawn_local_ask(
                     &self.runtime,
                     cx.background_executor().clone(),
                     receiver,
                     async move {
                         let credential =
-                            LocalAgentCredential::new(key.as_ref().map_or("", |key| key.as_str()))
-                                .map_err(local_agent_error)?;
+                            LocalAgentCredential::new(key.as_ref().map_or("", |key| key.as_str()))?;
                         LocalAgentClient
                             .ask_with_progress(
                                 request.approve(),
@@ -1518,7 +1584,6 @@ impl AssistantPanel {
                             )
                             .await
                             .map(|reply| reply.text().to_owned())
-                            .map_err(local_agent_error)
                     },
                 );
                 self._job = Some(cx.spawn(async move |this, cx| {
@@ -1539,15 +1604,43 @@ impl AssistantPanel {
                                     break;
                                 }
                             }
+                            Ok(crate::runtime_bridge::LocalAskEvent::Text(event)) => {
+                                if this
+                                    .update(cx, |panel, cx| {
+                                        panel.observe_local_text(
+                                            revision,
+                                            &response_target,
+                                            event,
+                                            cx,
+                                        )
+                                    })
+                                    .is_err()
+                                {
+                                    break;
+                                }
+                            }
                             event => {
                                 let result = match event {
                                     Ok(crate::runtime_bridge::LocalAskEvent::Complete(result)) => {
                                         result
                                     }
-                                    _ => Err(local_agent_error(LocalAgentError::PipeFailed)),
+                                    _ => Err(LocalAgentError::PipeFailed),
                                 };
+                                let closed =
+                                    std::iter::from_fn(|| cleanup.try_recv().ok()).any(|event| {
+                                        matches!(
+                                            event,
+                                            LocalAskDiagnostic::CloseResult { result: Ok(()) }
+                                        )
+                                    });
                                 let _ = this.update(cx, |panel, cx| {
-                                    panel.finish_reply(revision, response_target, result, cx)
+                                    panel.finish_local_reply(
+                                        revision,
+                                        response_target,
+                                        result,
+                                        closed,
+                                        cx,
+                                    )
                                 });
                                 break;
                             }
@@ -1591,12 +1684,113 @@ impl AssistantPanel {
         }
     }
 
+    fn observe_local_text(
+        &mut self,
+        revision: u64,
+        target: &(String, String),
+        event: LocalAskTextEvent,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let LocalAskTextEvent::Delta(delta) = event;
+        self.append_local_response_delta(revision, target, &delta, cx)
+    }
+
+    fn checking_working_directory(&self) -> bool {
+        self.busy && !self.response_streaming
+    }
+
+    fn request_headline(&self, cx: &App) -> String {
+        if self.checking_working_directory() {
+            t(cx, "正在校验工作目录…", "Checking working directory…").to_owned()
+        } else if self.agent.mode {
+            self.agent_status_headline(cx)
+        } else if self.response_streaming && !self.response.is_empty() {
+            t(cx, "正在接收回复…", "Receiving response…").to_owned()
+        } else {
+            t(cx, "正在等待模型服务回复…", "Waiting for provider…").to_owned()
+        }
+    }
+
     fn cancel(&mut self, cx: &mut Context<Self>) {
+        let revision = self.request_revision;
+        let checking_directory = self.checking_working_directory();
+        let observing_local = self.busy
+            && self.response_streaming
+            && !self.agent.mode
+            && self.local_progress.as_ref().is_some_and(|progress| {
+                progress.revision == revision
+                    && progress.target.0 == self.host
+                    && progress.target.1 == self.session_id
+                    && progress.outcome.is_none()
+            });
+        let observer = if observing_local {
+            self._job.take()
+        } else {
+            None
+        };
         self.invalidate_request(cx);
-        self.status = Message::new(
-            "已请求取消；后台正在停止并清理，服务端可能已处理发送的内容。",
-            "Cancellation requested; background stopping and cleanup are pending. The provider may have processed sent content.",
-        );
+        self.status = if checking_directory {
+            Message::new(
+                "已请求取消目录校验。未发送模型请求。",
+                "Directory check cancellation requested. No model request was sent.",
+            )
+        } else if observing_local {
+            Message::new(
+                "已请求取消，正在等待本地清理结果。服务端可能仍在处理。",
+                "Cancellation requested. Waiting for local cleanup. The provider may still be processing the request.",
+            )
+        } else {
+            Message::new(
+                "已请求取消。服务端可能仍在处理已发送的内容。",
+                "Cancellation requested. The provider may still be processing the request.",
+            )
+        };
+        if observing_local {
+            self.local_cancel_notice = Some((revision, self.status.clone()));
+            self._job = observer;
+        }
+        cx.notify();
+    }
+
+    fn finish_local_reply(
+        &mut self,
+        revision: u64,
+        target: (String, String),
+        result: Result<String, LocalAgentError>,
+        scratch_closed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.request_revision == revision {
+            self.finish_reply(revision, target, result.map_err(local_agent_error), cx);
+            return;
+        }
+        let Some((owner, notice)) = self.local_cancel_notice.as_ref() else {
+            return;
+        };
+        if *owner != revision
+            || self.request_revision != revision.wrapping_add(1)
+            || self.host != target.0
+            || self.session_id != target.1
+            || self.busy
+            || self.preview
+            || self.status != *notice
+        {
+            return;
+        }
+        self.local_cancel_notice = None;
+        // A close receipt alone says nothing about the process group/Job.
+        // A successful reply can race a click, but must still be discarded.
+        self.status = match result {
+            Err(LocalAgentError::Cancelled) if scratch_closed => Message::new(
+                "本地请求已取消，清理已完成。服务端可能仍在处理。",
+                "Local request cancelled and cleanup completed. The provider may still be processing the request.",
+            ),
+            Ok(_) if scratch_closed => Message::new(
+                "回复已丢弃，本地清理已完成。",
+                "Reply discarded. Local cleanup completed.",
+            ),
+            _ => local_agent_error(LocalAgentError::CleanupFailed),
+        };
         cx.notify();
     }
 
@@ -1631,6 +1825,8 @@ impl AssistantPanel {
             self.invalidate_request(cx);
             return;
         }
+        self.response_streaming = false;
+        self.response_filter = None;
         if let Some(progress) = &mut self.local_progress
             && progress.revision == revision
             && progress.target == target
@@ -1646,13 +1842,19 @@ impl AssistantPanel {
                 // A response may reflect a credential from another configuration.
                 // Revision admission precedes redaction, so obsolete results never
                 // reach the UI after their owning slots have been replaced/cleared.
-                self.response = keelshell_ai::Redactor::new(&self.credentials.all_secrets())
-                    .redact(&text)
-                    .0;
+                let Some(safe) = keelshell_ai::Redactor::new(&self.credentials.all_secrets())
+                    .redact_bounded(&text, MAX_STREAMED_RESPONSE_BYTES)
+                else {
+                    self.reject_oversized_reply(cx);
+                    return;
+                };
+                self.response = safe;
                 if self.agent.mode {
                     self.accept_agent_reply(cx);
                 } else {
                     self.suggestions = shell_blocks(&self.response);
+                    // An authoritative reply may replace the draft. Reopen
+                    // its review header even if the preview was scrolled.
                     self.response_reveal_pending = true;
                 }
                 self.diagnostic_plan = None;
@@ -1665,6 +1867,14 @@ impl AssistantPanel {
             }
             Err(error) => {
                 self.invalidate_response_reviews();
+                // A failed stream may have displayed a partial suggestion. It
+                // is never eligible for review after the provider reports an
+                // error or cancellation.
+                self.response.clear();
+                self.response_target = None;
+                self.response_reveal_pending = false;
+                self.suggestions.clear();
+                self.diagnostic_plan = None;
                 if let Some(run) = &mut self.agent.run {
                     run.fail();
                     let run_id = run.id();
@@ -1675,6 +1885,81 @@ impl AssistantPanel {
             }
         }
         cx.notify();
+    }
+
+    /// Append one provider-owned response delta after revision and target
+    /// admission. Deltas are display-only until the provider reaches its
+    /// terminal event. They never create a command review or execution ticket.
+    pub(crate) fn append_response_delta(
+        &mut self,
+        revision: u64,
+        target: &(String, String),
+        delta: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.busy
+            || !self.response_streaming
+            || self.request_revision != revision
+            || self.response_target.as_ref() != Some(target)
+            || self.host != target.0
+            || self.session_id != target.1
+        {
+            return false;
+        }
+        let filter = self.response_filter.get_or_insert_with(|| {
+            keelshell_ai::PreviewRedactor::new(&self.credentials.all_secrets())
+        });
+        let remaining = MAX_STREAMED_RESPONSE_BYTES.saturating_sub(self.response.len());
+        let Some(safe) = filter.push(delta, remaining) else {
+            self.reject_oversized_reply(cx);
+            return false;
+        };
+        if safe.is_empty() {
+            return true;
+        }
+        // Reveal the preview once. Further deltas must not pull a reader
+        // back to the header while they scroll through a long answer.
+        if self.response.is_empty() {
+            self.status = Message::new("正在接收回复…", "Receiving response…");
+            self.response_reveal_pending = true;
+        }
+        self.response.push_str(&safe);
+        cx.notify();
+        true
+    }
+
+    fn reject_oversized_reply(&mut self, cx: &mut Context<Self>) {
+        // Revoke the revision as well as the visible text. A completion may
+        // already be queued on the foreground executor when this limit trips.
+        self.invalidate_request(cx);
+        self.status = Message::new(
+            "模型回复超过大小限制，已停止接收并阻止审核。",
+            "The model reply exceeded the size limit. Receiving stopped and review is blocked.",
+        );
+    }
+
+    /// Admit one Local Agent text fragment. The local target is bound lazily
+    /// on the first admitted fragment so a failed request preserves the
+    /// existing no-response-target state.
+    pub(crate) fn append_local_response_delta(
+        &mut self,
+        revision: u64,
+        target: &(String, String),
+        delta: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.response_target.is_none() {
+            if !self.busy
+                || !self.response_streaming
+                || self.request_revision != revision
+                || self.host != target.0
+                || self.session_id != target.1
+            {
+                return false;
+            }
+            self.response_target = Some(target.clone());
+        }
+        self.append_response_delta(revision, target, delta, cx)
     }
 
     fn invalidate_response_reviews(&mut self) {
@@ -1796,6 +2081,14 @@ impl AssistantPanel {
             Err(error) => self.status = error,
         }
         cx.notify();
+    }
+
+    fn can_copy_response(&self, revision: u64) -> bool {
+        revision == self.response_revision
+            && !self.busy
+            && !self.response_streaming
+            && !self.agent.mode
+            && !self.response.is_empty()
     }
 
     fn build_diagnostic_plan(&mut self, cx: &mut Context<Self>) {
@@ -1930,7 +2223,7 @@ impl AssistantPanel {
         let captured = self.context_capture_ready();
         let question = self.question_ready(cx);
         let exact_review = self.preview && self.prepared.is_some();
-        let response = !self.response.is_empty();
+        let response = !self.busy && !self.response_streaming && !self.response.is_empty();
         let knowledge = self.knowledge_preview.is_some();
         let knowledge_saved = self
             .knowledge_preview
@@ -1996,7 +2289,10 @@ impl AssistantPanel {
             AssistantWorkflowStep::Knowledge
         } else if (self.preview && self.prepared.is_some())
             || self.busy
-            || self.local_progress.is_some()
+            || self
+                .local_progress
+                .as_ref()
+                .is_some_and(|progress| progress.outcome.is_none())
         {
             AssistantWorkflowStep::Send
         } else if !self.response.is_empty() {
@@ -2011,6 +2307,7 @@ impl AssistantPanel {
     fn assistant_header_view(&self, cx: &mut Context<Self>) -> AnyElement {
         let visual = crate::design::palette(cx);
         let current = self.current_workflow_step();
+        let library_label = t(cx, "本地知识库", "Local knowledge library");
         let safety_label = if self.agent.mode {
             t(
                 cx,
@@ -2033,6 +2330,8 @@ impl AssistantPanel {
                 current.label(cx),
                 safety_label
             ))
+            .w_full()
+            .min_w_0()
             .p_3()
             .rounded(px(crate::design::components(cx).panel_radius))
             .bg(rgb(visual.chrome))
@@ -2040,16 +2339,18 @@ impl AssistantPanel {
             .border_color(rgb(visual.border))
             .flex()
             .flex_col()
-            .gap_2()
+            .gap_1()
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
-                    .gap_2()
+                    .gap_1()
                     .child(
                         div()
                             .flex()
+                            .flex_shrink_0()
                             .items_center()
                             .gap_2()
                             .child(
@@ -2063,34 +2364,38 @@ impl AssistantPanel {
                                     .child(IconName::Sparkles),
                             )
                             .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_1()
-                                    .child(
-                                        div().text_lg().font_weight(FontWeight::SEMIBOLD).child(t(
-                                            cx,
-                                            "AI 助手",
-                                            "AI assistant",
-                                        )),
-                                    )
-                                    .child(div().text_xs().text_color(rgb(visual.muted)).child(t(
-                                        cx,
-                                        "解释输出、准备动作、保留审核证据",
-                                        "Explain output, prepare actions, and keep review evidence",
-                                    ))),
+                                Label::new(t(cx, "AI 助手", "AI assistant"))
+                                    .id("assistant-header-title")
+                                    .text_lg()
+                                    .font_weight(FontWeight::SEMIBOLD),
                             ),
                     )
                     .child(
                         Button::new("open-knowledge-library")
                             .ghost()
                             .compact()
-                            .label(t(cx, "本地知识库", "Local knowledge library"))
+                            .label(t(cx, "本地知识库", "Knowledge library"))
+                            .accessibility_label(library_label)
+                            .tooltip(library_label)
                             .on_click(cx.listener(|view, _, _, cx| {
                                 view.show_knowledge_library = true;
                                 cx.notify();
                             })),
                     ),
+            )
+            // The description needs the full sidebar width. Keeping it in
+            // the title group would push the library button out of view.
+            .child(
+                Label::new(t(
+                    cx,
+                    "解释输出、准备动作、保留审核证据",
+                    "Explain output, prepare actions, and keep review evidence",
+                ))
+                .id("assistant-header-description")
+                .w_full()
+                .min_w_0()
+                .text_xs()
+                .text_color(rgb(visual.muted)),
             )
             .child(
                 div()
@@ -2098,12 +2403,20 @@ impl AssistantPanel {
                     .test_support()
                     .aria_label(safety_label)
                     .flex()
+                    .min_w_0()
                     .items_center()
                     .gap_2()
                     .text_xs()
                     .text_color(rgb(visual.muted))
                     .child(IconName::Lock)
-                    .child(safety_label),
+                    .child(
+                        Label::new(safety_label)
+                            .id("assistant-safety-text")
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .text_color(rgb(visual.muted)),
+                    ),
             )
             .into_any_element()
     }
@@ -2319,9 +2632,7 @@ impl AssistantPanel {
                 div()
                     .id("assistant-status-message")
                     .test_support()
-                    .text_xs()
-                    .text_color(rgb(visual.text))
-                    .child(self.status.render(cx)),
+                    .child(Label::new(self.status.render(cx)).text_xs().text_color(rgb(visual.text))),
             )
             .child(
                 div()
@@ -2344,9 +2655,8 @@ impl AssistantPanel {
         let visual = crate::design::palette(cx);
         let report = request.redaction_report();
         let label = format!(
-            "{} · {} · {} redactions · {} bytes omitted",
+            "{} · {} redactions · {} bytes omitted",
             t(cx, "人工审核请求", "Human-reviewed request"),
-            request.destination(),
             report.total_redactions(),
             report.truncated_bytes
         );
@@ -2408,39 +2718,64 @@ impl AssistantPanel {
 
     fn response_review_header(&self, cx: &mut Context<Self>) -> AnyElement {
         let visual = crate::design::palette(cx);
+        let (title, detail, tone) = if self.response_streaming {
+            (
+                t(cx, "正在接收回复", "Receiving response"),
+                t(
+                    cx,
+                    "完整回复通过检查后才能审核。",
+                    "Review unlocks after the full reply is verified.",
+                ),
+                visual.accent,
+            )
+        } else {
+            (
+                t(cx, "回复审核", "Response review"),
+                t(
+                    cx,
+                    "请先审核建议。命令栏未自动填入内容。",
+                    "Review suggestions first. The command bar is unchanged.",
+                ),
+                visual.success,
+            )
+        };
+        // The narrow sidebar must also fit the English review condition.
+        // Allow a full-width second row instead of clipping the safety cue.
         div()
             .id("assistant-response-header")
             .test_support()
             .anchor_scroll(Some(self.response_anchor.clone()))
-            .aria_label(t(
-                cx,
-                "模型回复已到达；回复和命令建议都需要人工审核",
-                "Model response received; the reply and command suggestions require human review",
-            ))
+            .aria_label(format!("{title}. {detail}"))
+            .w_full()
+            .min_w_0()
             .p_2()
             .rounded(px(crate::design::components(cx).control_radius))
             .bg(rgb(visual.surface_active))
             .border_1()
-            .border_color(rgb(visual.success))
+            .border_color(rgb(tone))
             .flex()
-            .items_center()
-            .justify_between()
-            .gap_2()
+            .flex_col()
+            .gap_1()
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
                     .child(IconName::Eye)
-                    .child(t(cx, "回复审核", "Response review")),
+                    .child(
+                        Label::new(title)
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD),
+                    ),
             )
-            .child(div().text_xs().text_color(rgb(visual.success)).child(t(
-                cx,
-                "未自动写入命令栏",
-                "Nothing inserted automatically",
-            )))
+            .child(
+                Label::new(detail)
+                    .id("assistant-response-condition")
+                    .w_full()
+                    .min_w_0()
+                    .text_xs()
+                    .text_color(rgb(tone)),
+            )
             .into_any_element()
     }
 
@@ -2987,16 +3322,29 @@ impl Render for AssistantPanel {
         if self.preview
             && let Some(request) = self.prepared.as_ref()
         {
+            let destination =
+                Message::detail("发送至", "Destination", request.destination()).render(cx);
+            let options = request.request_options_summary(self.profile.as_ref(), cx);
             content = content
                 .child(self.request_review_summary(request, cx))
-                .child(div().text_xs().child(
-                    Message::detail("发送至", "Destination", request.destination()).render(cx),
-                ))
                 .child(
-                    div()
+                    Label::new(destination)
+                        .id("assistant-request-destination")
+                        .w_full()
+                        .min_w_0()
                         .text_xs()
-                        .child(request.request_options_summary(self.profile.as_ref(), cx)),
+                        .text_color(rgb(visual.text)),
                 )
+                .when(!options.is_empty(), |content| {
+                    content.child(
+                        Label::new(options)
+                            .id("assistant-request-options")
+                            .w_full()
+                            .min_w_0()
+                            .text_xs()
+                            .text_color(rgb(visual.text)),
+                    )
+                })
                 .child(
                     div()
                         .relative()
@@ -3051,13 +3399,18 @@ impl Render for AssistantPanel {
         }
         if !self.response.is_empty() && !self.agent.mode {
             // Provider output stays plain text and never triggers implicit requests.
+            let revision = self.response_revision;
             content = content
                 .child(self.response_review_header(cx))
-                .child(self.review_target_view("assistant-response-target".into(), cx))
+                .when(!self.response_streaming, |content| {
+                    content.child(self.review_target_view("assistant-response-target".into(), cx))
+                })
                 .child(
                     Button::new("build-diagnostic-plan")
                         .ghost()
-                        .disabled(self.review_target_unavailable().is_some())
+                        .disabled(
+                            self.response_streaming || self.review_target_unavailable().is_some(),
+                        )
                         .label(t(cx, "整理为诊断计划", "Build diagnostic plan"))
                         .on_click(cx.listener(|view, _, _, cx| view.build_diagnostic_plan(cx))),
                 )
@@ -3070,19 +3423,29 @@ impl Render for AssistantPanel {
                         .bg(rgb(visual.canvas))
                         .border_1()
                         .border_color(rgb(visual.border))
-                        .text_sm()
-                        .child(self.response.clone()),
+                        .child(
+                            Label::new(self.response.clone())
+                                .id("assistant-response-text")
+                                .text_sm()
+                                .text_color(rgb(visual.text)),
+                        ),
                 )
                 .child(
                     Button::new("copy-ai-reply")
                         .ghost()
+                        .disabled(!self.can_copy_response(revision))
                         .label(t(cx, "复制回复", "Copy response"))
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(view.response.clone()))
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            if view.can_copy_response(revision) {
+                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                    view.response.clone(),
+                                ));
+                            }
                         })),
                 );
-            content = content.child(self.review_target_view("diagnostic-review-target".into(), cx));
             if let Some(plan) = self.diagnostic_plan.as_ref() {
+                content =
+                    content.child(self.review_target_view("diagnostic-review-target".into(), cx));
                 let mut plan_view = div()
                     .p_2()
                     .rounded(px(crate::design::components(cx).control_radius))
@@ -3133,7 +3496,10 @@ impl Render for AssistantPanel {
                             .child(
                                 Button::new(("review-diagnostic-step", index))
                                     .ghost()
-                                    .disabled(self.review_target_unavailable().is_some())
+                                    .disabled(
+                                        self.response_streaming
+                                            || self.review_target_unavailable().is_some(),
+                                    )
                                     .label(t(cx, "送入命令审阅区", "Place in command review"))
                                     .on_click(cx.listener(move |view, _, _, cx| {
                                         view.suggest_diagnostic_step(index, cx)
@@ -3142,7 +3508,10 @@ impl Render for AssistantPanel {
                             .child(
                                 Button::new(("save-diagnostic-step", index))
                                     .ghost()
-                                    .disabled(self.review_target_unavailable().is_some())
+                                    .disabled(
+                                        self.response_streaming
+                                            || self.review_target_unavailable().is_some(),
+                                    )
                                     .label(t(cx, "保存为命令片段", "Save as snippet"))
                                     .on_click(cx.listener(move |view, _, _, cx| {
                                         view.save_diagnostic_step(index, cx)
@@ -3175,7 +3544,10 @@ impl Render for AssistantPanel {
                         .child(
                             Button::new(("review-suggestion", index))
                                 .ghost()
-                                .disabled(self.review_target_unavailable().is_some())
+                                .disabled(
+                                    self.response_streaming
+                                        || self.review_target_unavailable().is_some(),
+                                )
                                 .label(t(cx, "送入命令审阅区", "Place in command review"))
                                 .on_click(
                                     cx.listener(move |view, _, _, cx| view.suggest(index, cx)),
@@ -3184,7 +3556,10 @@ impl Render for AssistantPanel {
                         .child(
                             Button::new(("save-suggestion", index))
                                 .ghost()
-                                .disabled(self.review_target_unavailable().is_some())
+                                .disabled(
+                                    self.response_streaming
+                                        || self.review_target_unavailable().is_some(),
+                                )
                                 .label(t(cx, "保存为命令片段", "Save as snippet"))
                                 .on_click(cx.listener(move |view, _, _, cx| {
                                     view.save_suggestion(index, cx)
@@ -3212,31 +3587,35 @@ impl Render for AssistantPanel {
                     None => visual.accent,
                 };
                 bar = bar
-                    .child(div().text_xs().text_color(rgb(visual.muted)).child(t(
-                        cx,
-                        if self.agent.mode {
-                            "本地推理 · 本回合请求进度"
-                        } else {
-                            "本地 Ask · 请求进度"
-                        },
-                        if self.agent.mode {
-                            "Local inference · Current round progress"
-                        } else {
-                            "Local Ask · Request progress"
-                        },
-                    )))
                     .child(
-                        div()
+                        Label::new(if self.agent.mode {
+                            t(
+                                cx,
+                                "本地推理 · 本回合请求进度",
+                                "Local inference · Current round progress",
+                            )
+                        } else {
+                            t(cx, "本地 Ask · 请求进度", "Local Ask · Request progress")
+                        })
+                        .id("local-ask-progress-title")
+                        .text_xs()
+                        .text_color(rgb(visual.muted)),
+                    )
+                    .child(
+                        Label::new(progress.headline().render(cx))
                             .id("local-ask-headline")
-                            .test_support()
                             .text_xs()
-                            .text_color(rgb(color))
-                            .child(progress.headline().render(cx)),
+                            .text_color(rgb(color)),
                     )
                     .child(
                         Button::new("local-ask-toggle-facts")
                             .ghost()
-                            .icon(IconName::ChevronDown)
+                            .aria_expanded(progress.expanded)
+                            .icon(if progress.expanded {
+                                IconName::ChevronDown
+                            } else {
+                                IconName::ChevronRight
+                            })
                             .label(
                                 Message::new(
                                     format!("事实记录 ({})", progress.facts.len()),
@@ -3252,41 +3631,64 @@ impl Render for AssistantPanel {
                             })),
                     );
                 if progress.expanded {
-                    bar = bar
+                    let facts = div()
+                        .id("local-ask-facts")
+                        .test_support()
+                        .w_full()
+                        .min_w_0()
+                        .max_h(px(144.))
+                        .overflow_y_scroll()
+                        .track_scroll(&progress.facts_scroll)
+                        .pr(px(18.))
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .children(progress.facts.iter().enumerate().map(|(index, stage)| {
+                            Label::new(stage_message(*stage).render(cx))
+                                .id(("local-ask-fact", index))
+                                .flex_shrink_0()
+                                .min_w_0()
+                                .text_xs()
+                                .text_color(rgb(visual.muted))
+                        }));
+                    let scrollbar = div()
+                        .id("local-ask-facts-scrollbar")
+                        .test_support()
+                        .aria_label(t(cx, "事实记录滚动条", "Observed facts scrollbar"))
+                        .absolute()
+                        .inset_0()
                         .child(
-                            div()
-                                .id("local-ask-facts")
-                                .test_support()
-                                .max_h(px(144.))
-                                .overflow_y_scroll()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .children(progress.facts.iter().enumerate().map(
-                                    |(index, stage)| {
-                                        div()
-                                            .id(("local-ask-fact", index))
-                                            .test_support()
-                                            .text_xs()
-                                            .text_color(rgb(visual.muted))
-                                            .child(stage_message(*stage).render(cx))
-                                    },
-                                )),
-                        )
-                        .child(div().text_xs().text_color(rgb(visual.muted)).child(t(
-                            cx,
-                            "事实可能交错；结束回执不代表请求成功。",
-                            "Facts may interleave; an end receipt does not establish success.",
-                        )));
+                            Scrollbar::vertical(&progress.facts_scroll)
+                                .id("local-ask-facts-scrollbar-control")
+                                .mode(ScrollbarMode::Always)
+                                .styles(|styles| {
+                                    styles
+                                        .track(|style| {
+                                            style.width(px(12.)).bg(rgb(visual.canvas).into())
+                                        })
+                                        .thumb(|style| style.width(px(7.)).bg(rgb(visual.muted)))
+                                }),
+                        );
+                    bar = bar
+                        .child(div().relative().min_w_0().child(facts).child(scrollbar))
+                        .child(
+                            Label::new(t(
+                                cx,
+                                "事实可能交错。结束回执不代表请求成功。",
+                                "Facts may interleave. An end receipt does not establish success.",
+                            ))
+                            .id("local-ask-facts-note")
+                            .text_xs()
+                            .text_color(rgb(visual.muted)),
+                        );
                 }
             } else {
-                bar = bar.child(div().text_xs().text_color(rgb(visual.accent)).child(
-                    if self.agent.mode {
-                        self.agent_status_headline(cx)
-                    } else {
-                        t(cx, "正在等待模型服务回复…", "Waiting for provider…").to_owned()
-                    },
-                ));
+                bar = bar.child(
+                    Label::new(self.request_headline(cx))
+                        .id("assistant-request-headline")
+                        .text_xs()
+                        .text_color(rgb(visual.accent)),
+                );
             }
             if self.agent_active() {
                 bar = bar
@@ -3298,7 +3700,17 @@ impl Render for AssistantPanel {
                     Button::new("assistant-cancel-request")
                         .ghost()
                         .label(t(cx, "取消请求", "Cancel request"))
-                        .on_click(cx.listener(|panel, _, _, cx| panel.cancel(cx))),
+                        .on_click(cx.listener({
+                            let revision = self.request_revision;
+                            move |panel, _, _, cx| {
+                                if panel.busy
+                                    && panel.request_revision == revision
+                                    && !panel.agent.mode
+                                {
+                                    panel.cancel(cx);
+                                }
+                            }
+                        })),
                 );
             }
             Some(bar)
@@ -3331,6 +3743,9 @@ impl Render for AssistantPanel {
         if self.response_reveal_pending && !self.response.is_empty() && !self.agent.mode {
             self.response_reveal_pending = false;
             self.response_anchor.scroll_to(window, cx);
+            // The anchor applies its offset on the next frame without
+            // invalidating the panel. A paused stream may send no more input.
+            window.request_animation_frame();
         }
         div()
             .h_full()

@@ -44,25 +44,23 @@ fn mount_with_ssh(ssh: SshFixture, cx: &mut TestAppContext) -> Fixture {
     let state = store.save(&state).expect("save fixture");
     let (output, incoming) = mpsc::sync_channel(32);
     let (outgoing, commands) = mpsc::sync_channel(32);
-    let (window, workspace) = cx.update(|cx| {
-        gpui_kit::init(cx);
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(1600.), px(1200.)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |window, cx| {
-                cx.new(|cx| {
-                    Workspace::new(store.clone(), state, None, ssh.runtime.clone(), window, cx)
-                })
-            },
-        )
-        .expect("mount workspace")
-    });
+    cx.update(gpui_kit::init);
+    let workspace_store = store.clone();
+    let runtime = ssh.runtime.clone();
+    let (window, workspace) = crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(1600.), px(1200.)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |window, cx| {
+            cx.new(|cx| Workspace::new(workspace_store, state, None, runtime, window, cx))
+        },
+    )
+    .expect("mount workspace");
     cx.update_window(window, |_, window, cx| {
         let terminal = cx.new(|cx| {
             TerminalView::from_transport(

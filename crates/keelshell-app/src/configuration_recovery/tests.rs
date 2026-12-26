@@ -40,22 +40,22 @@ async fn mount(
     store
         .save(&AppState::default())
         .checked("seed valid metadata");
-    let (window, panel) = cx.update(|cx| {
+    cx.update(|cx| {
         gpui_kit::init(cx);
         crate::i18n::set_language(Language::ZhCn, cx);
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(900.), px(580.)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |_, cx| cx.new(|cx| ConfigRecoveryPanel::new(store, cx)),
-        )
-        .checked("mount production recovery panel")
     });
+    let (window, panel) = crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(900.), px(580.)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |_, cx| cx.new(|cx| ConfigRecoveryPanel::new(store, cx)),
+    )
+    .checked("mount production recovery panel");
     cx.wait_for(window, Duration::from_secs(10), |_, cx| {
         !panel.read(cx).busy
     })

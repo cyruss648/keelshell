@@ -98,7 +98,7 @@ impl Render for ReconnectEditor {
                     ("reconnect-maximum", t(cx, "最长等待（秒）", "Maximum delay (s)"), self.maximum.clone()),
                 ].into_iter().map(|(id, label, state)| div().w(px(160.)).min_w_0().flex().flex_col().gap_1()
                     .child(div().text_xs().text_color(rgb(visual.muted)).child(label))
-                    .child(Input::new(&state).id(id))))))
+                    .child(crate::input_guard::exact(Input::new(&state)).id(id))))))
     }
 }
 
@@ -114,22 +114,24 @@ mod tests {
 
     #[gpui_kit::test]
     fn compact_bilingual_policy_keeps_draft_and_requires_bounded_numbers(cx: &mut TestAppContext) {
-        let (window, editor) = cx.update(|cx| {
+        cx.update(|cx| {
             gpui_kit::init(cx);
             i18n::set_language(Language::ZhCn, cx);
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        point(px(0.), px(0.)),
-                        size(px(360.), px(460.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| cx.new(|cx| ReconnectEditor::new(ReconnectPolicy::Manual, window, cx)),
-            )
-            .unwrap_or_else(|error| panic!("mount real policy editor: {error:?}"))
         });
+        let (window, editor) = crate::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(0.), px(0.)),
+                    size(px(360.), px(460.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            move |window, cx| {
+                cx.new(|cx| ReconnectEditor::new(ReconnectPolicy::Manual, window, cx))
+            },
+        )
+        .unwrap_or_else(|error| panic!("mount real policy editor: {error:?}"));
         cx.update_window(window, |_, window, cx| {
             assert_eq!(editor.read(cx).draft(cx), Ok(ReconnectPolicy::Manual));
             window.render_frame(cx);

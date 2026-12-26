@@ -1127,7 +1127,7 @@ fn fixture(args: &[String], _exe: &std::path::Path, claude: bool, future: bool) 
     if claude {
         println!(
             "{}",
-            json!({"type":"system","subtype":"init","tools":[],"mcp_servers":[],"plugins":[],"agents":[],"skills":[],"slash_commands":[],"analytics_disabled":true,"product_feedback_disabled":true,"permissionMode":"default","claude_code_version":"2.1.285","apiKeySource":"ANTHROPIC_API_KEY"})
+            json!({"type":"system","subtype":"init","tools":[],"mcp_servers":[],"plugins":[],"agents":[],"skills":[],"slash_commands":[],"analytics_disabled":true,"product_feedback_disabled":true,"permissionMode":"default","claude_code_version":(if future { "2.1.286" } else { "2.1.285" }),"apiKeySource":"ANTHROPIC_API_KEY"})
         );
         println!(
             "{}",

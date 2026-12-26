@@ -62,25 +62,27 @@ fn mount(cx: &mut TestAppContext, snippet: Option<Snippet>) -> Fixture {
     cx.update(|cx| {
         gpui_kit::init(cx);
         set_language(Language::ZhCn, cx);
-        let (window, view) = gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(1000.), px(760.)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |window, cx| {
-                let editor = cx.new(|cx| SnippetEditor::new(snippet, window, cx));
-                cx.new(|_| FixtureView {
-                    editor,
-                    width: 900.,
-                    height: 560.,
-                })
-            },
-        )
-        .checked("mount snippet editor");
+    });
+    let (window, view) = crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(1000.), px(760.)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |window, cx| {
+            let editor = cx.new(|cx| SnippetEditor::new(snippet, window, cx));
+            cx.new(|_| FixtureView {
+                editor,
+                width: 900.,
+                height: 560.,
+            })
+        },
+    )
+    .checked("mount snippet editor");
+    cx.update(|cx| {
         let editor = view.read(cx).editor.clone();
         let events = Rc::new(RefCell::new(Events::default()));
         let received = Rc::clone(&events);

@@ -278,22 +278,22 @@ mod tests {
 
     #[gpui_kit::test]
     fn already_open_tooltip_retranslates_without_pointer_movement(cx: &mut TestAppContext) {
-        let (window, _) = cx.update(|cx| {
+        cx.update(|cx| {
             gpui_kit::init(cx);
             set_language(Language::En, cx);
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        point(px(0.), px(0.)),
-                        size(px(640.), px(400.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| cx.new(|_| TooltipFixture),
-            )
-            .unwrap_or_else(|error| panic!("tooltip test window: {error}"))
         });
+        let (window, _) = crate::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(0.), px(0.)),
+                    size(px(640.), px(400.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            move |_, cx| cx.new(|_| TooltipFixture),
+        )
+        .unwrap_or_else(|error| panic!("tooltip test window: {error}"));
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             window.hover("live-locale-tooltip", cx);
@@ -330,26 +330,26 @@ mod tests {
 
     #[gpui_kit::test]
     fn wrapped_button_tooltip_retranslates_without_pointer_movement(cx: &mut TestAppContext) {
-        let (window, _) = cx.update(|cx| {
+        cx.update(|cx| {
             gpui_kit::init(cx);
             set_language(Language::En, cx);
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        point(px(0.), px(0.)),
-                        size(px(640.), px(400.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| {
-                    cx.new(|_| WrappedTooltipFixture {
-                        scroll: ScrollHandle::new(),
-                    })
-                },
-            )
-            .unwrap_or_else(|error| panic!("wrapped tooltip test window: {error}"))
         });
+        let (window, _) = crate::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(0.), px(0.)),
+                    size(px(640.), px(400.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            move |_, cx| {
+                cx.new(|_| WrappedTooltipFixture {
+                    scroll: ScrollHandle::new(),
+                })
+            },
+        )
+        .unwrap_or_else(|error| panic!("wrapped tooltip test window: {error}"));
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             window.hover("wrapped-live-locale-tooltip", cx);
@@ -370,26 +370,26 @@ mod tests {
 
     #[gpui_kit::test]
     fn wrapped_button_tooltip_survives_a_second_frame_before_hover(cx: &mut TestAppContext) {
-        let (window, _) = cx.update(|cx| {
+        cx.update(|cx| {
             gpui_kit::init(cx);
             set_language(Language::En, cx);
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        point(px(0.), px(0.)),
-                        size(px(640.), px(400.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| {
-                    cx.new(|_| WrappedTooltipFixture {
-                        scroll: ScrollHandle::new(),
-                    })
-                },
-            )
-            .unwrap_or_else(|error| panic!("second-frame tooltip test window: {error}"))
         });
+        let (window, _) = crate::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(0.), px(0.)),
+                    size(px(640.), px(400.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            move |_, cx| {
+                cx.new(|_| WrappedTooltipFixture {
+                    scroll: ScrollHandle::new(),
+                })
+            },
+        )
+        .unwrap_or_else(|error| panic!("second-frame tooltip test window: {error}"));
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             window.simulate_next_frame(cx);
@@ -445,15 +445,14 @@ mod tests {
             }
         }
 
-        let (handle, view) = cx.update(|cx| {
-            gpui_kit::init(cx);
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+        cx.update(gpui_kit::init);
+        let (handle, view) =
+            crate::open_test_window(WindowOptions::default(), cx, move |window, cx| {
                 cx.new(|cx| DirectionInput {
                     state: cx.new(|cx| InputState::new(window, cx)),
                 })
             })
-            .unwrap_or_else(|error| panic!("locale direction test window: {error}"))
-        });
+            .unwrap_or_else(|error| panic!("locale direction test window: {error}"));
         for selected in [Language::ZhCn, Language::En] {
             cx.update_window(handle, |_, window, cx| {
                 // The deterministic scheduler defaults to LTR, so seed the

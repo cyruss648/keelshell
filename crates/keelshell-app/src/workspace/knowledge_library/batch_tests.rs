@@ -71,24 +71,20 @@ fn fixture(cx: &mut TestAppContext, width: f32, height: f32) -> Fixture {
         gpui_kit::init(cx);
         crate::i18n::set_language(state.settings.language, cx);
     });
-    let (window, workspace) = cx.update(|cx| {
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(width), px(height)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |window, cx| {
-                cx.new(|cx| {
-                    Workspace::new(workspace_store, workspace_state, None, runtime, window, cx)
-                })
-            },
-        )
-        .unwrap()
-    });
+    let (window, workspace) = crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(width), px(height)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |window, cx| {
+            cx.new(|cx| Workspace::new(workspace_store, workspace_state, None, runtime, window, cx))
+        },
+    )
+    .unwrap();
     cx.update_window(window, |_, window, cx| {
         window.activate_window();
         workspace.update(cx, |workspace, cx| {

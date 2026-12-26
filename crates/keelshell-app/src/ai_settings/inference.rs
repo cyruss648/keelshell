@@ -407,7 +407,7 @@ impl AiSettingsPanel {
             body = body
                 .child(label(cx, "思考预算（Token）", "Thinking budget (tokens)"))
                 .child(
-                    Input::new(&self.inference_inputs[0])
+                    crate::input_guard::exact(Input::new(&self.inference_inputs[0]))
                         .id("ai-inference-budget")
                         .aria_label(t(cx, "思考预算（Token）", "Thinking budget (tokens)")),
                 );
@@ -419,9 +419,9 @@ impl AiSettingsPanel {
         }
         body.child(Button::new("ai-sampling-support").ghost().label(t(cx, "已核对当前模型支持采样", "I checked this model supports sampling")).selected(profile.sampling_by_model.get(&profile.model).is_some_and(|s| s.declared_supported)).disabled(profile.model.is_empty()).on_click(cx.listener(|p, _, w, cx| p.toggle_sampling_support(w, cx))))
             .child(label(cx, "温度（空白省略）", "Temperature (blank omits)"))
-            .child(Input::new(&self.inference_inputs[1]).id("ai-inference-temperature").aria_label(t(cx, "温度（空白省略）", "Temperature (blank omits)")))
+            .child(crate::input_guard::exact(Input::new(&self.inference_inputs[1])).id("ai-inference-temperature").aria_label(t(cx, "温度（空白省略）", "Temperature (blank omits)")))
             .child(label(cx, "Top P（空白省略）", "Top P (blank omits)"))
-            .child(Input::new(&self.inference_inputs[2]).id("ai-inference-top-p").aria_label(t(cx, "Top P（空白省略）", "Top P (blank omits)")))
+            .child(crate::input_guard::exact(Input::new(&self.inference_inputs[2])).id("ai-inference-top-p").aria_label(t(cx, "Top P（空白省略）", "Top P (blank omits)")))
             .child(label(cx, "温度 0–2（Messages 0–1），Top P 0–1；最多三位小数。只填一个；不能与启用的推理混用。空白与显式 0 不同。请求被服务端拒绝时不会改参数重试。", "Temperature 0–2 (Messages 0–1), Top P 0–1; up to three decimals. Set only one; do not mix with active reasoning. Blank differs from explicit 0. Rejected requests are not retried with different parameters."))
             .into_any_element()
     }

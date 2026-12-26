@@ -26,7 +26,7 @@ impl Workspace {
                 "The completion directory is separate from terminal cwd and only used for explicit queries",
             )
             .child(
-                Input::new(&self.remote_completion.directory)
+                crate::input_guard::exact(Input::new(&self.remote_completion.directory))
                     .small()
                     .aria_label(t(cx, "补全基准目录 · 独立于终端工作目录", "Completion directory · separate from terminal cwd"))
                     .disabled(!ready),

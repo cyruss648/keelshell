@@ -27,20 +27,18 @@ fn mount(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<KnowledgeLibrary>,
         .collect(),
         ..Default::default()
     };
-    let (window, panel) = cx.update(|cx| {
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(380.), px(580.)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |window, cx| cx.new(|cx| KnowledgeLibrary::new(window, cx)),
-        )
-        .unwrap()
-    });
+    let (window, panel) = crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(380.), px(580.)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |window, cx| cx.new(|cx| KnowledgeLibrary::new(window, cx)),
+    )
+    .unwrap();
     panel.update(cx, |view, cx| view.set_snapshot(&state, cx));
     (window, panel, state)
 }
@@ -228,10 +226,16 @@ fn knowledge_category_unchanged_or_invalid_input_has_no_candidate_and_no_label_i
     for value in [
         "  Ops  ".to_owned(),
         "Personal fixture\tlabel".to_owned(),
+        "Personal fixture\nlabel".to_owned(),
+        "Personal fixture\rlabel".to_owned(),
         "界".repeat(43),
     ] {
         edit_category(window, &panel, &state.knowledge_entries[0], &value, cx);
         panel.update(cx, |view, cx| {
+            assert_eq!(
+                view.category_input.read(cx).value().as_ref(),
+                value.as_str()
+            );
             view.prepare_category(&state.knowledge_entries[0], cx);
             assert!(view.review.is_none());
             assert!(!view.message.render(cx).contains("Personal fixture"));

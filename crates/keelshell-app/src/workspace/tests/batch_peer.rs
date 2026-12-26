@@ -90,10 +90,9 @@ impl Server {
         let port = listener.local_addr().checked("batch address").port();
         let key = PrivateKey::from(Ed25519Keypair::from_seed(&[0x64; 32]));
         let fingerprint = key.public_key().fingerprint(HashAlg::Sha256).to_string();
-        let config = Arc::new(server::Config {
-            keys: vec![key],
-            ..Default::default()
-        });
+        let mut config = server::Config::default();
+        config.keys = vec![key];
+        let config = Arc::new(config);
         let requests = Arc::new(Mutex::new(Vec::new()));
         let observed = requests.clone();
         let task=runtime.spawn(async move {

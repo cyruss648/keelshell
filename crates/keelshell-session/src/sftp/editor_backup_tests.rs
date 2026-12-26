@@ -12,7 +12,8 @@ use keelshell_core::{MAX_TEXT_EDIT_BYTES, TextDocument, TextEncoding};
 use russh::keys::{HashAlg, PrivateKey, ssh_key::Algorithm};
 use russh::{Channel, ChannelId, server};
 use russh_sftp::protocol::{
-    Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, Packet, Status, StatusCode, Version,
+    Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, Packet, SftpHandle, Status,
+    StatusCode, Version,
 };
 use tokio::net::TcpListener;
 use tokio::task::{JoinHandle, JoinSet};
@@ -166,7 +167,7 @@ struct OpenedFile {
 
 struct Filesystem {
     shared: Arc<Shared>,
-    handles: HashMap<String, OpenedFile>,
+    handles: HashMap<SftpHandle, OpenedFile>,
 }
 
 fn is_backup(path: &str) -> bool {
@@ -280,7 +281,7 @@ impl russh_sftp::server::Handler for Filesystem {
                 state.events.push(Event::TargetStaged);
             }
         }
-        let handle = id.to_string();
+        let handle = SftpHandle::from(&id.to_be_bytes());
         self.handles.insert(
             handle.clone(),
             OpenedFile {
@@ -292,7 +293,7 @@ impl russh_sftp::server::Handler for Filesystem {
         Ok(Handle { id, handle })
     }
 
-    async fn fstat(&mut self, id: u32, handle: String) -> Result<Attrs, StatusCode> {
+    async fn fstat(&mut self, id: u32, handle: SftpHandle) -> Result<Attrs, StatusCode> {
         let opened = self.handles.get_mut(&handle).ok_or(StatusCode::Failure)?;
         opened.fstats += 1;
         let mut state = self.shared.state();
@@ -317,7 +318,7 @@ impl russh_sftp::server::Handler for Filesystem {
     async fn write(
         &mut self,
         id: u32,
-        handle: String,
+        handle: SftpHandle,
         offset: u64,
         content: Vec<u8>,
     ) -> Result<Status, StatusCode> {
@@ -345,7 +346,7 @@ impl russh_sftp::server::Handler for Filesystem {
     async fn read(
         &mut self,
         id: u32,
-        handle: String,
+        handle: SftpHandle,
         offset: u64,
         length: u32,
     ) -> Result<Data, StatusCode> {
@@ -387,7 +388,7 @@ impl russh_sftp::server::Handler for Filesystem {
         Ok(Data { id, data })
     }
 
-    async fn close(&mut self, id: u32, handle: String) -> Result<Status, StatusCode> {
+    async fn close(&mut self, id: u32, handle: SftpHandle) -> Result<Status, StatusCode> {
         let opened = self.handles.remove(&handle).ok_or(StatusCode::Failure)?;
         if is_backup(&opened.path) && !opened.writable {
             if self.shared.hold == HoldPoint::ReadClose {
@@ -575,12 +576,11 @@ impl Fixture {
         });
         let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
         let fingerprint = key.public_key().fingerprint(HashAlg::Sha256).to_string();
-        let config = Arc::new(server::Config {
-            keys: vec![key],
-            auth_rejection_time: Duration::from_millis(1),
-            auth_rejection_time_initial: Some(Duration::from_millis(1)),
-            ..Default::default()
-        });
+        let mut config = server::Config::default();
+        config.keys = vec![key];
+        config.auth_rejection_time = Duration::from_millis(1);
+        config.auth_rejection_time_initial = Some(Duration::from_millis(1));
+        let config = Arc::new(config);
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
         let peer = Peer {

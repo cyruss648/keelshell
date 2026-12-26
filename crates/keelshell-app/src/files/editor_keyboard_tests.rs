@@ -60,47 +60,49 @@ impl Harness {
         let session = server.connect(&runtime);
         let (output, incoming) = mpsc::sync_channel(64);
         let (outgoing, commands) = mpsc::sync_channel(64);
-        let (window, scene) = cx.update(|cx| {
+        cx.update(|cx| {
             gpui_kit::init(cx);
             crate::i18n::set_language(keelshell_core::Language::ZhCn, cx);
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        point(px(0.), px(0.)),
-                        size(px(1100.), px(580.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| {
-                    cx.new(|cx| KeyboardScene {
-                        panel: cx.new(|cx| {
-                            FilesPanel::new(
-                                session.clone(),
-                                "keyboard fixture SSH".into(),
-                                runtime.clone(),
-                                window,
-                                cx,
-                            )
-                        }),
-                        terminal: cx.new(|cx| {
-                            TerminalView::from_transport(
-                                "keyboard fixture terminal".into(),
-                                14.,
-                                1000,
-                                incoming,
-                                outgoing,
-                                Arc::new(AtomicBool::new(false)),
-                                cx,
-                            )
-                        }),
-                        other: cx.new(|cx| InputState::new(window, cx)),
-                        show_files: true,
-                    })
-                },
-            )
-            .checked("mount actual editor and terminal")
         });
+        let panel_runtime = runtime.clone();
+        let panel_session = session.clone();
+        let (window, scene) = crate::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(0.), px(0.)),
+                    size(px(1100.), px(580.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            move |window, cx| {
+                cx.new(|cx| KeyboardScene {
+                    panel: cx.new(|cx| {
+                        FilesPanel::new(
+                            panel_session,
+                            "keyboard fixture SSH".into(),
+                            panel_runtime,
+                            window,
+                            cx,
+                        )
+                    }),
+                    terminal: cx.new(|cx| {
+                        TerminalView::from_transport(
+                            "keyboard fixture terminal".into(),
+                            14.,
+                            1000,
+                            incoming,
+                            outgoing,
+                            Arc::new(AtomicBool::new(false)),
+                            cx,
+                        )
+                    }),
+                    other: cx.new(|cx| InputState::new(window, cx)),
+                    show_files: true,
+                })
+            },
+        )
+        .checked("mount actual editor and terminal");
         let panel = scene.read_with(cx, |scene, _| scene.panel.clone());
         Self {
             window,

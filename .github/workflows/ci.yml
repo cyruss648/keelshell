@@ -72,6 +72,19 @@ jobs:
           exit $LASTEXITCODE
       - name: Rust quality gate
         run: python scripts/check.py
+      # The signed CLI downloads are opt-in. A normal CI run or a pull
+      # request must not fetch or launch either vendor's distribution.
+      - name: Windows installed CLI loopback
+        if: >-
+          !cancelled() && runner.os == 'Windows' && github.event_name == 'push' &&
+          github.ref == 'refs/heads/main' &&
+          contains(github.event.head_commit.message, '[verify-windows-cli]')
+        shell: pwsh
+        run: |
+          cargo fetch --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B scripts/check_windows_local_agents.py
+          exit $LASTEXITCODE
       - name: Prepare Linux OpenSSH interoperability server
         if: runner.os == 'Linux'
         shell: bash
@@ -93,3 +106,42 @@ jobs:
           path: work/openssh-interop/
           if-no-files-found: warn
           retention-days: 7
+  # Use the native ARM runner from the release matrix. Cross-linking the
+  # tests alone cannot exercise Job membership or descendant termination.
+  windows-arm-cli:
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      contains(github.event.head_commit.message, '[verify-windows-cli]')
+    runs-on: windows-11-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-build
+      - name: Verify native ARM64 Rust host
+        id: host
+        shell: bash
+        run: |
+          rustc -vV | grep -Fx 'host: aarch64-pc-windows-msvc'
+          cargo fetch --locked --target aarch64-pc-windows-msvc
+      - name: Windows ARM64 process and cleanup tests
+        shell: bash
+        run: |
+          cargo test --locked -p keelshell-ai -- --test-threads=4
+          cargo test --locked -p keelshell-ai --test local_agent_process -- --readiness-error-tests
+          cargo test --locked -p keelshell-ai --test local_agent_directory_process -- --observer-io-error-tests
+          cargo test --locked -p keelshell-ai --test local_agent_process -- --controller-small-stack
+      - name: Windows ARM64 installed CLI loopback
+        if: >-
+          !cancelled() && steps.host.outcome == 'success'
+        run: python -B scripts/check_windows_local_agents.py
+      - name: Windows ARM64 shell output and lifecycle
+        if: >-
+          !cancelled() && steps.host.outcome == 'success'
+        shell: bash
+        run: |
+          cargo test --locked -p keelshell-session --lib --test ssh_loopback -- \
+            shell_output_ ssh::channel::tests:: session_lifecycle:: | tee shell-tests.txt
+          grep -F 'ssh::tests::shell_output_skips_empty_data_and_releases_a_blocked_reservation ... ok' shell-tests.txt
+          grep -F 'session_lifecycle::coalesced_shell_output_is_bounded_and_ordered_before_exit ... ok' shell-tests.txt

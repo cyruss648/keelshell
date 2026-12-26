@@ -100,24 +100,22 @@ fn mount(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<AssistantPanel>, A
             .build()
             .unwrap(),
     );
-    let (window, panel) = cx.update(|cx| {
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(380.), px(580.)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |window, cx| {
-                cx.new(|cx| {
-                    AssistantPanel::new(&catalog, &EphemeralCredentials::new(), runtime, window, cx)
-                })
-            },
-        )
-        .unwrap()
-    });
+    let (window, panel) = crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(380.), px(580.)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |window, cx| {
+            cx.new(|cx| {
+                AssistantPanel::new(&catalog, &EphemeralCredentials::new(), runtime, window, cx)
+            })
+        },
+    )
+    .unwrap();
     let mut state = AppState::default();
     state
         .record_knowledge_entry(entry("Remote refused the earlier connection"))

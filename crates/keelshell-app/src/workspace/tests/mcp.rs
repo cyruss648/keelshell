@@ -18,6 +18,39 @@ use tokio_util::sync::CancellationToken;
 use super::batch_peer as command_peer;
 use crate::files::test_server as file_peer;
 
+#[gpui_kit::test]
+fn mcp_root_paste_never_retargets_a_grant_by_normalizing_the_path(cx: &mut TestAppContext) {
+    use gpui_kit::component::WindowExt;
+
+    let fixture = mount(cx, Vec::new());
+    let paste = if cfg!(target_os = "macos") {
+        "cmd-v"
+    } else {
+        "ctrl-v"
+    };
+    cx.update_window(fixture.window, |_, window, cx| {
+        fixture
+            .workspace
+            .update(cx, |view, cx| view.open_mcp(window, cx));
+        window.render_frame(cx);
+        let root = fixture.workspace.read(cx).mcp.root.clone();
+        root.read(cx).focus_handle(cx).focus(window, cx);
+        window.render_frame(cx);
+        cx.write_to_clipboard(ClipboardItem::new_string("/reviewed".into()));
+        window.press(paste, cx);
+        window.render_frame(cx);
+        assert_eq!(root.read(cx).value(), "/reviewed");
+        root.update(cx, |input, cx| input.select_all(window, cx));
+        cx.write_to_clipboard(ClipboardItem::new_string("/other\troot".into()));
+        window.press(paste, cx);
+        window.render_frame(cx);
+        assert_eq!(root.read(cx).value(), "/reviewed");
+        assert!(!window.notifications(cx).is_empty());
+        assert!(!fixture.workspace.read(cx).mcp_test_enabled());
+    })
+    .checked("guard the remote grant root");
+}
+
 struct Harness {
     fixture: Fixture,
     panes: Vec<RemotePane>,

@@ -18,20 +18,18 @@ fn path_comparison_localizes_painted_review_failures_and_observed_differences(
     let h = Harness::new(cx);
     h.preview(cx);
     let panel = h.panel.clone();
-    let (window, _) = cx.update(|cx| {
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(400.), px(900.)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |_, _| panel,
-        )
-        .checked("localized comparison view")
-    });
+    let (window, _) = crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(400.), px(900.)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |_, _| panel,
+    )
+    .checked("localized comparison view");
     for language in [keelshell_core::Language::ZhCn, keelshell_core::Language::En] {
         cx.update_window(window, |_, window, cx| {
             crate::i18n::set_language(language, cx);

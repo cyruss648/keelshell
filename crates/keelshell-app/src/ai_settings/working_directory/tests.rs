@@ -55,6 +55,38 @@ fn late_directory_check_does_not_adopt_after_revision_change(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn native_picker_rejects_paths_that_would_check_another_directory(cx: &mut TestAppContext) {
+    let (window, panel) = mount(cx, fixture_profile());
+    let parent = tempfile::tempdir().expect("picker fixture");
+    std::fs::create_dir(parent.path().join("alias")).expect("normalization alias");
+    for name in ["al\tias", "al\nias", "al\rias"] {
+        cx.update_window(window, |_, window, cx| {
+            panel.update(cx, |panel, cx| {
+                panel.set_backend(Some(AiLocalAgent::Codex), window, cx);
+                panel.local_directory.update(cx, |field, cx| {
+                    field.set_value("previous draft", window, cx)
+                });
+                panel.sync_editor(cx);
+                panel.choose_directory(window, cx);
+            });
+        })
+        .expect("open picker");
+        assert!(cx.did_prompt_for_paths());
+        cx.simulate_path_prompt_response(|_| Some(vec![parent.path().join(name)]));
+        cx.run_until_parked();
+        panel.read_with(cx, |panel, cx| {
+            assert_eq!(panel.local_directory.read(cx).value(), "previous draft");
+            assert_eq!(
+                panel.status,
+                super::local_agent_error(LocalAgentError::DirectoryInvalid)
+            );
+            assert!(panel.operation.is_none());
+            assert!(panel.local_directory_checked.is_none());
+        });
+    }
+}
+
+#[gpui_kit::test]
 fn native_picker_late_selection_cannot_overwrite_a_newer_directory_draft(cx: &mut TestAppContext) {
     let (window, panel) = mount(cx, fixture_profile());
     cx.update_window(window, |_, window, cx| {

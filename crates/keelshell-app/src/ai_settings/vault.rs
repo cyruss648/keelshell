@@ -471,7 +471,7 @@ impl AiSettingsPanel {
                     .child(t(cx, "凭据库主密码", "Vault master password")),
             )
             .child(
-                Input::new(&prompt.master)
+                crate::input_guard::exact(Input::new(&prompt.master))
                     .id("ai-vault-master")
                     .disabled(prompt.busy),
             );
@@ -483,7 +483,7 @@ impl AiSettingsPanel {
                     "Repeat master password (used for a new vault)",
                 )))
                 .child(
-                    Input::new(&prompt.confirmation)
+                    crate::input_guard::exact(Input::new(&prompt.confirmation))
                         .id("ai-vault-confirmation")
                         .disabled(prompt.busy),
                 );

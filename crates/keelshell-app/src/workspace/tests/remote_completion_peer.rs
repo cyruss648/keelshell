@@ -136,10 +136,9 @@ impl Server {
         let address = listener.local_addr().checked("file server address");
         let key = PrivateKey::from(Ed25519Keypair::from_seed(&[0x59; 32]));
         let fingerprint = key.public_key().fingerprint(HashAlg::Sha256).to_string();
-        let config = Arc::new(server::Config {
-            keys: vec![key],
-            ..Default::default()
-        });
+        let mut config = server::Config::default();
+        config.keys = vec![key];
+        let config = Arc::new(config);
         let filesystem = filesystem::Filesystem::default();
         let active = Arc::new(AtomicUsize::new(0));
         let opened = Arc::new(AtomicUsize::new(0));
@@ -209,14 +208,14 @@ impl russh_sftp::server::Handler for CompletionFilesystem {
     async fn close(
         &mut self,
         id: u32,
-        handle: String,
+        handle: russh_sftp::protocol::SftpHandle,
     ) -> Result<russh_sftp::protocol::Status, Self::Error> {
         self.0.close(id, handle).await
     }
     async fn write(
         &mut self,
         id: u32,
-        handle: String,
+        handle: russh_sftp::protocol::SftpHandle,
         offset: u64,
         bytes: Vec<u8>,
     ) -> Result<russh_sftp::protocol::Status, Self::Error> {
@@ -247,7 +246,7 @@ impl russh_sftp::server::Handler for CompletionFilesystem {
     async fn readdir(
         &mut self,
         id: u32,
-        handle: String,
+        handle: russh_sftp::protocol::SftpHandle,
     ) -> Result<russh_sftp::protocol::Name, Self::Error> {
         let mut result = self.0.readdir(id, handle).await?;
         for file in &mut result.files {

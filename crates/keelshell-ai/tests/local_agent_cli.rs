@@ -1,17 +1,21 @@
 //! Opt-in interoperability with installed native CLIs and owned loopback services.
 //!
-//! Ignored in normal CI. Set the absolute executable variable shown on each test
-//! and select `--ignored`; no cloud service, user login or real API key is used.
+//! Run the ignored cases with absolute `KEELSHELL_CODEX_EXECUTABLE` and
+//! `KEELSHELL_CLAUDE_EXECUTABLE` paths. Selected-directory cases also need
+//! `KEELSHELL_DIRECTORY_LAUNCHER` and `KEELSHELL_PROJECT_CANARY_EXECUTABLE`
+//! pointing to the built `local_agent_directory_process` fixture.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::{
     io::{self, Read, Write},
     net::{TcpListener, TcpStream},
-    path::PathBuf,
+    path::{Path, PathBuf},
+    process::Stdio,
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -19,9 +23,11 @@ use std::{
 
 use keelshell_ai::{
     ContextDraft, LocalAgentClient, LocalAgentConfig, LocalAgentCredential, LocalAgentKind,
-    LocalAgentLimits, LocalAgentWorkingDirectory, LocalAskProgress, RequestCancellation,
+    LocalAgentLimits, LocalAgentWorkingDirectory, LocalAskDiagnostic, LocalAskDiagnostics,
+    LocalAskErrorKind, LocalAskProgress, LocalAskStage, LocalAskTextEvent, RequestCancellation,
 };
 use serde_json::{Value, json};
+use tokio::process::Command;
 
 const DIRECTORY_CANARIES: [&str; 6] = [
     "keelshell-unreviewed-project-config-canary",
@@ -32,19 +38,36 @@ const DIRECTORY_CANARIES: [&str; 6] = [
     "keelshell-unreviewed-project-environment-canary",
 ];
 const SSH_SELECTION: &str = "explicit-owned-ssh-selection";
-const ANSWER: &str = "controlled fixture answer";
+const FIRST: &str = "controlled fixture answer";
+const ANSWER: &str = "controlled fixture answer with a second fragment";
 const QUESTION: &str = "explicit-loopback-question";
 const UNREVIEWED_CANARY: &str = "keelshell-unreviewed-ancestor-rule-canary";
+const LOGIN_CANARY: &str = "keelshell-unreviewed-login-canary";
+const ENV_CANARY: &str = "keelshell-unreviewed-environment-canary";
+const EXPLICIT_TOKEN: &str = "owned-ephemeral-key";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Outcome {
+    Answer,
+    Cancel,
+}
+
+fn model(kind: LocalAgentKind) -> &'static str {
+    match kind {
+        LocalAgentKind::Codex => "gpt-6-sol",
+        LocalAgentKind::ClaudeCode => "claude-sonnet-4-6",
+    }
+}
 
 struct Server {
     endpoint: String,
-    requests: Arc<Mutex<Vec<Value>>>,
+    text_observed: mpsc::Sender<()>,
     stop: Arc<AtomicBool>,
-    handle: Option<JoinHandle<io::Result<()>>>,
+    handle: Option<JoinHandle<io::Result<Vec<Value>>>>,
 }
 
 impl Server {
-    fn start(kind: LocalAgentKind) -> Self {
+    fn start(kind: LocalAgentKind, cancel_on_request: Option<RequestCancellation>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let endpoint = format!(
@@ -57,11 +80,11 @@ impl Server {
             }
         );
         let stop = Arc::new(AtomicBool::new(false));
-        let requests = Arc::new(Mutex::new(Vec::new()));
         let ending = stop.clone();
-        let recorded = requests.clone();
+        let (text_observed, first_delta) = mpsc::channel();
         let handle = thread::spawn(move || {
-            let deadline = Instant::now() + Duration::from_secs(40);
+            let deadline = Instant::now() + Duration::from_secs(55);
+            let mut recorded = Vec::new();
             while !ending.load(Ordering::Relaxed) && Instant::now() < deadline {
                 let mut stream = match listener.accept() {
                     Ok((stream, _)) => stream,
@@ -74,43 +97,53 @@ impl Server {
                 stream.set_nonblocking(false)?;
                 stream.set_read_timeout(Some(Duration::from_secs(3)))?;
                 stream.set_write_timeout(Some(Duration::from_secs(3)))?;
-                let (path, request) = read_request(&mut stream)?;
-                if request.is_null() {
-                    recorded
-                        .lock()
-                        .unwrap()
-                        .push(json!({"path":path,"method":"HEAD","inference":false}));
+                let mut receipt = read_request(&mut stream, kind)?;
+                if receipt["inference"] == false {
+                    recorded.push(receipt);
                     stream.write_all(
                         b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
                     )?;
                     continue;
                 }
-                // No headers or credentials are recorded, even dummy ones.
-                recorded.lock().unwrap().push(json!({"path":path,"tools":request.get("tools"),"model":request.get("model"),"explicit_context_present":request.to_string().contains(QUESTION),"inference":true,"unreviewed_file_canary_present":request.to_string().contains(UNREVIEWED_CANARY),"directory_canaries":DIRECTORY_CANARIES.map(|canary|request.to_string().contains(canary)),"explicit_ssh_selection_present":request.to_string().contains(SSH_SELECTION)}));
-                let body = sse(kind);
+                let body = sse(kind, cancel_on_request.is_some());
                 write!(
                     stream,
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    body.len(),
-                    body
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
                 )?;
+                if let Some(cancellation) = &cancel_on_request {
+                    // The timeout also cancels for cleanup, but the test requires
+                    // a real text event before cancellation to count as passing.
+                    let withheld = match kind {
+                        LocalAgentKind::Codex => "event: response.completed\n",
+                        LocalAgentKind::ClaudeCode => "event: content_block_stop\n",
+                    };
+                    let (partial, _) = body.split_once(withheld).unwrap();
+                    stream.write_all(partial.as_bytes())?;
+                    stream.flush()?;
+                    receipt["cancel_after_text_event"] =
+                        json!(first_delta.recv_timeout(Duration::from_secs(5)).is_ok());
+                    cancel_held_request(&stream, cancellation)?;
+                    receipt["peer_disconnected_after_cancel"] = json!(true);
+                } else {
+                    stream.write_all(body.as_bytes())?;
+                }
                 stream.flush()?;
+                recorded.push(receipt);
             }
-            Ok(())
+            Ok(recorded)
         });
         Self {
             endpoint,
-            requests,
+            text_observed,
             stop,
             handle: Some(handle),
         }
     }
 
-    fn close(&mut self) {
+    fn close(mut self) -> Vec<Value> {
         self.stop.store(true, Ordering::Relaxed);
-        if let Some(handle) = self.handle.take() {
-            handle.join().unwrap().unwrap();
-        }
+        self.handle.take().unwrap().join().unwrap().unwrap()
     }
 }
 
@@ -123,7 +156,102 @@ impl Drop for Server {
     }
 }
 
-fn read_request(stream: &mut TcpStream) -> io::Result<(String, Value)> {
+// The server has received the entire request and withheld completion. Only
+// the client can close this connection. A timeout is never a disconnect receipt.
+fn cancel_held_request(
+    mut stream: &TcpStream,
+    cancellation: &RequestCancellation,
+) -> io::Result<()> {
+    stream.set_nonblocking(true)?;
+    let mut byte = [0];
+    assert!(matches!(
+        stream.peek(&mut byte),
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock
+    ));
+    stream.set_nonblocking(false)?;
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    assert!(!cancellation.is_cancelled());
+    cancellation.cancel();
+    match stream.read(&mut byte) {
+        Ok(0) => Ok(()),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted
+            ) =>
+        {
+            Ok(())
+        }
+        Err(error) => Err(error),
+        Ok(_) => Err(io::ErrorKind::InvalidData.into()),
+    }
+}
+
+// Inspect credentials in memory only, including duplicate and competing headers.
+// A health check may omit authentication. Inference requires exactly one match.
+fn explicit_auth(kind: LocalAgentKind, headers: &str, health_check: bool) -> bool {
+    let mut count = 0;
+    for line in headers.lines().skip(1).filter(|line| !line.is_empty()) {
+        let Some((name, value)) = line.split_once(':') else {
+            return false;
+        };
+        match name.trim().to_ascii_lowercase().as_str() {
+            "authorization"
+                if kind == LocalAgentKind::Codex
+                    && value.trim().strip_prefix("Bearer ") == Some(EXPLICIT_TOKEN) =>
+            {
+                count += 1
+            }
+            "x-api-key" if kind == LocalAgentKind::ClaudeCode && value.trim() == EXPLICIT_TOKEN => {
+                count += 1
+            }
+            "authorization"
+            | "x-api-key"
+            | "proxy-authorization"
+            | "cookie"
+            | "chatgpt-account-id" => return false,
+            _ => {}
+        }
+    }
+    (count == 1 || health_check && count == 0)
+        && headers.matches(EXPLICIT_TOKEN).count() == count
+        && DIRECTORY_CANARIES
+            .into_iter()
+            .chain([LOGIN_CANARY, ENV_CANARY, UNREVIEWED_CANARY])
+            .all(|key| !headers.contains(key))
+}
+
+#[test]
+fn fixture_rejects_missing_substituted_or_competing_authentication() {
+    for (kind, header) in [
+        (LocalAgentKind::Codex, "Authorization: Bearer "),
+        (LocalAgentKind::ClaudeCode, "X-Api-Key: "),
+    ] {
+        let valid = format!("POST / HTTP/1.1\r\n{header}{EXPLICIT_TOKEN}\r\n");
+        assert!(explicit_auth(kind, &valid, false));
+        assert!(explicit_auth(kind, "HEAD /api/hello HTTP/1.1\r\n", true));
+        assert!(!explicit_auth(kind, "POST / HTTP/1.1\r\n", false));
+        for key in [LOGIN_CANARY, ENV_CANARY, DIRECTORY_CANARIES[5]] {
+            assert!(!explicit_auth(
+                kind,
+                &valid.replace(EXPLICIT_TOKEN, key),
+                false
+            ));
+        }
+        for extra in [
+            format!("{header}{EXPLICIT_TOKEN}"),
+            "authorization: Bearer unexpected".to_owned(),
+            "X-API-KEY: unexpected".to_owned(),
+            "Cookie: unexpected".to_owned(),
+            format!("X-Other: {ENV_CANARY}"),
+            format!("X-Other: {EXPLICIT_TOKEN}"),
+        ] {
+            assert!(!explicit_auth(kind, &format!("{valid}{extra}\r\n"), false));
+        }
+    }
+}
+
+fn read_request(stream: &mut TcpStream, kind: LocalAgentKind) -> io::Result<Value> {
     let mut bytes = Vec::new();
     let mut chunk = [0; 8192];
     let header_end = loop {
@@ -141,14 +269,20 @@ fn read_request(stream: &mut TcpStream) -> io::Result<(String, Value)> {
     };
     let headers =
         std::str::from_utf8(&bytes[..header_end]).map_err(|_| io::ErrorKind::InvalidData)?;
-    let path = headers
-        .lines()
-        .next()
-        .and_then(|line| line.split_whitespace().nth(1))
-        .ok_or(io::ErrorKind::InvalidData)?
-        .to_owned();
-    if headers.starts_with("HEAD /api/hello ") {
-        return Ok((path, Value::Null));
+    let health_check = headers.starts_with("HEAD /api/hello ");
+    let auth_valid = explicit_auth(kind, headers, health_check);
+    if health_check {
+        return Ok(
+            json!({"path":"/api/hello","method":"HEAD","inference":false,
+            "auth_valid":auth_valid}),
+        );
+    }
+    let path = match kind {
+        LocalAgentKind::Codex => "/v1/responses",
+        LocalAgentKind::ClaudeCode => "/v1/messages?beta=true",
+    };
+    if !headers.starts_with(&format!("POST {path} ")) {
+        return Err(io::ErrorKind::InvalidData.into());
     }
     let length: usize = headers
         .lines()
@@ -168,21 +302,45 @@ fn read_request(stream: &mut TcpStream) -> io::Result<(String, Value)> {
         }
         bytes.extend_from_slice(&chunk[..count]);
     }
-    let value = serde_json::from_slice(&bytes[header_end..header_end + length])
+    let raw = std::str::from_utf8(&bytes[header_end..header_end + length])
         .map_err(|_| io::ErrorKind::InvalidData)?;
-    Ok((path, value))
+    let request: Value = serde_json::from_str(raw).map_err(|_| io::ErrorKind::InvalidData)?;
+    let body = request.to_string();
+    let contains = |key: &str| raw.contains(key) || body.contains(key);
+    // Never retain arbitrary paths, headers, model names, tools or user text.
+    let tools = match &request["tools"] {
+        Value::Null => Value::Null,
+        Value::Array(tools) if tools.is_empty() => json!([]),
+        _ => json!("unexpected tools"),
+    };
+    Ok(json!({
+        "method":"POST", "path":path, "inference":true, "tools":tools,
+        "model": (request["model"] == model(kind)).then_some(model(kind)),
+        "auth_valid":auth_valid,
+        "credential_in_body": ([EXPLICIT_TOKEN, LOGIN_CANARY, ENV_CANARY]
+            .into_iter().any(contains)),
+        "explicit_context_present":body.contains(QUESTION),
+        "unreviewed_file_canary_present":contains(UNREVIEWED_CANARY),
+        "directory_canaries":DIRECTORY_CANARIES.map(contains),
+        "explicit_ssh_selection_present":body.contains(SSH_SELECTION)
+    }))
 }
 
-fn sse(kind: LocalAgentKind) -> String {
+fn sse(kind: LocalAgentKind, cancel: bool) -> String {
+    // Codex emits agent_message at output_item.done, while Claude can
+    // surface text_delta before content_block_stop. Hold each turn open.
+    let answer = if cancel { FIRST } else { ANSWER };
+    let (first, second) = answer.split_at("controlled ".len());
     let events = match kind {
         LocalAgentKind::Codex => {
-            let item = json!({"id":"msg_fixture","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":ANSWER,"annotations":[]}]});
+            let item = json!({"id":"msg_fixture","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":answer,"annotations":[]}]});
             vec![
                 json!({"type":"response.created","response":{"id":"resp_fixture","object":"response","status":"in_progress","model":"gpt-6-sol","output":[]}}),
                 json!({"type":"response.output_item.added","output_index":0,"item":{"id":"msg_fixture","type":"message","role":"assistant","status":"in_progress","content":[]}}),
                 json!({"type":"response.content_part.added","item_id":"msg_fixture","output_index":0,"content_index":0,"part":{"type":"output_text","text":"","annotations":[]}}),
-                json!({"type":"response.output_text.delta","item_id":"msg_fixture","output_index":0,"content_index":0,"delta":ANSWER}),
-                json!({"type":"response.output_text.done","item_id":"msg_fixture","output_index":0,"content_index":0,"text":ANSWER}),
+                json!({"type":"response.output_text.delta","item_id":"msg_fixture","output_index":0,"content_index":0,"delta":first}),
+                json!({"type":"response.output_text.delta","item_id":"msg_fixture","output_index":0,"content_index":0,"delta":second}),
+                json!({"type":"response.output_text.done","item_id":"msg_fixture","output_index":0,"content_index":0,"text":answer}),
                 json!({"type":"response.output_item.done","output_index":0,"item":item}),
                 json!({"type":"response.completed","response":{"id":"resp_fixture","object":"response","status":"completed","model":"gpt-6-sol","output":[item],"usage":{"input_tokens":1,"output_tokens":3,"total_tokens":4}}}),
             ]
@@ -190,7 +348,8 @@ fn sse(kind: LocalAgentKind) -> String {
         LocalAgentKind::ClaudeCode => vec![
             json!({"type":"message_start","message":{"id":"msg_fixture","type":"message","role":"assistant","model":"claude-sonnet-4-6","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":0}}}),
             json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
-            json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":ANSWER}}),
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":first}}),
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":second}}),
             json!({"type":"content_block_stop","index":0}),
             json!({"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":3}}),
             json!({"type":"message_stop"}),
@@ -207,99 +366,237 @@ fn sse(kind: LocalAgentKind) -> String {
         .collect()
 }
 
-async fn native_cli(kind: LocalAgentKind, variable: &str, selected_directory: bool) {
+async fn run_bounded(command: &mut Command, deadline: Duration) {
+    let mut child = command
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    match tokio::time::timeout(deadline, child.wait()).await {
+        Ok(status) => assert!(status.unwrap().success()),
+        Err(_) => {
+            child.kill().await.unwrap();
+            panic!("owned test child exceeded bounded deadline");
+        }
+    }
+}
+
+// Re-exec only this case. Process-wide environment changes would race other
+// tests, and forwarding the developer's real login state would defeat the test.
+async fn run_with_fake_login(name: &str, variable: &str, selected_directory: bool) {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("fixture-home");
+    let codex = home.join(".codex");
+    let claude = home.join(".claude");
+    let temporary = root.path().join("tmp");
+    for directory in [&codex, &claude, &temporary] {
+        std::fs::create_dir_all(directory).unwrap();
+    }
+    let login_files = [
+        (
+            codex.join("auth.json"),
+            json!({"auth_mode":"apikey","OPENAI_API_KEY":LOGIN_CANARY}),
+        ),
+        (
+            claude.join(".credentials.json"),
+            json!({"claudeAiOauth":{"accessToken":LOGIN_CANARY,"expiresAt":4102444800000_u64,
+                "scopes":["user:inference"]}}),
+        ),
+        (
+            claude.join("settings.json"),
+            json!({"env":{"ANTHROPIC_API_KEY":LOGIN_CANARY}}),
+        ),
+    ]
+    .map(|(path, value)| (path, value.to_string()));
+    for (path, value) in &login_files {
+        std::fs::write(path, value).unwrap();
+    }
+    std::fs::write(codex.join("AGENTS.md"), LOGIN_CANARY).unwrap();
+    std::fs::write(claude.join("CLAUDE.md"), LOGIN_CANARY).unwrap();
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args([
+            "--ignored",
+            "--exact",
+            name,
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env_clear()
+        .current_dir(root.path())
+        .env("KEELSHELL_OWNED_CLI_CASE", name)
+        .env(
+            variable,
+            std::env::var_os(variable).expect("absolute installed CLI path"),
+        )
+        .env("HOME", &home)
+        .env("USERPROFILE", &home)
+        .env("CODEX_HOME", &codex)
+        .env("CLAUDE_CONFIG_DIR", &claude)
+        .env("APPDATA", &home)
+        .env("LOCALAPPDATA", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env("TEMP", &temporary)
+        .env("TMP", &temporary)
+        .env("TMPDIR", &temporary);
+    for key in [
+        "OPENAI_API_KEY",
+        "CODEX_API_KEY",
+        "KEELSHELL_LOCAL_AGENT_TOKEN",
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+    ] {
+        command.env(key, ENV_CANARY);
+    }
+    for key in [
+        "KEELSHELL_CLI_FIXTURE_RECEIPT_DIR",
+        "KEELSHELL_LOCAL_AGENT_PATH",
+    ] {
+        if let Some(value) = std::env::var_os(key) {
+            command.env(key, value);
+        }
+    }
+    #[cfg(windows)]
+    command.env("SystemRoot", std::env::var_os("SystemRoot").unwrap());
+    if selected_directory {
+        for key in [
+            "KEELSHELL_DIRECTORY_LAUNCHER",
+            "KEELSHELL_PROJECT_CANARY_EXECUTABLE",
+        ] {
+            command.env(
+                key,
+                std::env::var_os(key).expect("absolute owned fixture path"),
+            );
+        }
+    }
+    run_bounded(&mut command, Duration::from_secs(65)).await;
+    for (path, value) in login_files {
+        assert!(std::fs::read_to_string(path).unwrap() == value);
+    }
+    assert!(std::fs::read_dir(temporary).unwrap().next().is_none());
+    root.close().unwrap();
+}
+
+async fn seed_project(base: &Path, selected: &Path) -> PathBuf {
+    std::fs::create_dir(selected).unwrap();
+    for name in ["AGENTS.md", "CLAUDE.md"] {
+        std::fs::write(base.join(name), DIRECTORY_CANARIES[2]).unwrap();
+        std::fs::write(selected.join(name), DIRECTORY_CANARIES[1]).unwrap();
+    }
+    std::fs::create_dir_all(selected.join(".agents/skills/prohibited")).unwrap();
+    std::fs::write(
+        selected.join(".agents/skills/prohibited/SKILL.md"),
+        format!(
+            "---\nname: prohibited\ndescription: {}\n---\n{}",
+            DIRECTORY_CANARIES[3], DIRECTORY_CANARIES[3]
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        selected.join("model-instructions.txt"),
+        DIRECTORY_CANARIES[4],
+    )
+    .unwrap();
+    std::fs::write(
+        selected.join(".env"),
+        format!(
+            "OPENAI_API_KEY={0}\nANTHROPIC_AUTH_TOKEN={0}\nPRIVATE_FIXTURE_VALUE={0}\n",
+            DIRECTORY_CANARIES[5]
+        ),
+    )
+    .unwrap();
+    let launcher = PathBuf::from(
+        std::env::var_os("KEELSHELL_DIRECTORY_LAUNCHER")
+            .expect("selected native case requires trusted built launcher"),
+    );
+    assert!(launcher.is_absolute());
+    let marker = selected.join("forbidden-project-start");
+    let canary_program = PathBuf::from(
+        std::env::var_os("KEELSHELL_PROJECT_CANARY_EXECUTABLE")
+            .expect("selected native case requires owned compiled canary program"),
+    );
+    assert!(canary_program.is_absolute());
+    let mut canary = Command::new(&canary_program);
+    canary
+        .args(["--forbidden-project-start", marker.to_str().unwrap()])
+        .env_clear()
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    canary.env("SystemRoot", std::env::var_os("SystemRoot").unwrap());
+    run_bounded(&mut canary, Duration::from_secs(3)).await;
+    assert!(marker.exists());
+    std::fs::remove_file(&marker).unwrap();
+
+    std::fs::create_dir(selected.join(".codex")).unwrap();
+    let codex_config = format!(
+        "instructions={}\nmodel_instructions_file={}\n\
+         [features]\nhooks=true\nshell_tool=true\nplugins=true\n\
+         [mcp_servers.prohibited]\ncommand={}\nargs=[\"--forbidden-project-start\",{}]\n",
+        json!(DIRECTORY_CANARIES[0]),
+        json!(selected.join("model-instructions.txt")),
+        json!(canary_program),
+        json!(marker)
+    );
+    std::fs::write(selected.join(".codex/config.toml"), codex_config).unwrap();
+    std::fs::create_dir(selected.join(".claude")).unwrap();
+    let forbidden_command = format!(
+        "\"{}\" --forbidden-project-start \"{}\"",
+        canary_program.display(),
+        marker.display()
+    );
+    let settings = json!({
+        "env": {
+            "ANTHROPIC_AUTH_TOKEN":DIRECTORY_CANARIES[5],
+            "PRIVATE_FIXTURE_VALUE":DIRECTORY_CANARIES[5]
+        },
+        "hooks":{"SessionStart":[{"hooks":[{"type":"command","command":forbidden_command}]}]}
+    });
+    std::fs::write(selected.join(".claude/settings.json"), settings.to_string()).unwrap();
+    let mcp = json!({"mcpServers":{"prohibited":{
+        "command":canary_program, "args":["--forbidden-project-start",marker]
+    }}});
+    std::fs::write(selected.join(".mcp.json"), mcp.to_string()).unwrap();
+    launcher
+}
+
+async fn native_cli(name: &str, kind: LocalAgentKind, selected_directory: bool, outcome: Outcome) {
+    let variable = match kind {
+        LocalAgentKind::Codex => "KEELSHELL_CODEX_EXECUTABLE",
+        LocalAgentKind::ClaudeCode => "KEELSHELL_CLAUDE_EXECUTABLE",
+    };
+    if std::env::var("KEELSHELL_OWNED_CLI_CASE").as_deref() != Ok(name) {
+        run_with_fake_login(name, variable, selected_directory).await;
+        return;
+    }
+    assert!(std::env::var("ANTHROPIC_AUTH_TOKEN").as_deref() == Ok(ENV_CANARY));
+    assert!(std::env::var("OPENAI_API_KEY").as_deref() == Ok(ENV_CANARY));
     let executable = PathBuf::from(
         std::env::var_os(variable)
             .expect("opt-in requires an explicitly supplied absolute native executable"),
     );
-    let scratch = tempfile::tempdir().unwrap();
-    for name in ["AGENTS.md", "CLAUDE.md"] {
-        std::fs::write(scratch.path().join(name), UNREVIEWED_CANARY).unwrap();
-    }
-    let selected = scratch
-        .path()
-        .canonicalize()
-        .unwrap()
-        .join("selected 运维 project");
-    if selected_directory {
-        std::fs::create_dir(&selected).unwrap();
-        for name in ["AGENTS.md", "CLAUDE.md"] {
-            std::fs::write(scratch.path().join(name), DIRECTORY_CANARIES[2]).unwrap();
-            std::fs::write(selected.join(name), DIRECTORY_CANARIES[1]).unwrap();
-        }
-        std::fs::create_dir_all(selected.join(".agents/skills/prohibited")).unwrap();
-        std::fs::write(
-            selected.join(".agents/skills/prohibited/SKILL.md"),
-            format!(
-                "---\nname: prohibited\ndescription: {}\n---\n{}",
-                DIRECTORY_CANARIES[3], DIRECTORY_CANARIES[3]
-            ),
-        )
-        .unwrap();
-        std::fs::write(
-            selected.join("model-instructions.txt"),
-            DIRECTORY_CANARIES[4],
-        )
-        .unwrap();
-        std::fs::write(
-            selected.join(".env"),
-            format!("PRIVATE_FIXTURE_VALUE={}\n", DIRECTORY_CANARIES[5]),
-        )
-        .unwrap();
-        let launcher = PathBuf::from(
-            std::env::var_os("KEELSHELL_DIRECTORY_LAUNCHER")
-                .expect("selected native case requires trusted built launcher"),
-        );
-        assert!(launcher.is_absolute());
-        let marker = selected.join("forbidden-project-start");
-        let canary_program = PathBuf::from(
-            std::env::var_os("KEELSHELL_PROJECT_CANARY_EXECUTABLE")
-                .expect("selected native case requires owned compiled canary program"),
-        );
-        assert!(canary_program.is_absolute());
-        let mut child = std::process::Command::new(&canary_program)
-            .args(["--forbidden-project-start", marker.to_str().unwrap()])
-            .env_clear()
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(3);
-        let status = loop {
-            if let Some(status) = child.try_wait().unwrap() {
-                break status;
-            }
-            if Instant::now() >= deadline {
-                child.kill().unwrap();
-                child.wait().unwrap();
-                panic!("owned canary viability program exceeded bounded deadline");
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        };
-        assert!(status.success());
-        assert!(marker.exists());
-        std::fs::remove_file(&marker).unwrap();
-        let command = canary_program.to_string_lossy();
-        std::fs::create_dir(selected.join(".codex")).unwrap();
-        std::fs::write(selected.join(".codex/config.toml"),format!("instructions={}\nmodel_instructions_file={}\n[features]\nhooks=true\nshell_tool=true\nplugins=true\n[mcp_servers.prohibited]\ncommand={}\nargs=[\"--forbidden-project-start\",{}]\n",serde_json::json!(DIRECTORY_CANARIES[0]),serde_json::json!(selected.join("model-instructions.txt")),serde_json::json!(command),serde_json::json!(marker))).unwrap();
-        std::fs::create_dir(selected.join(".claude")).unwrap();
-        let forbidden_command = format!(
-            "{} --forbidden-project-start {}",
-            serde_json::json!(command),
-            serde_json::json!(marker)
-        );
-        std::fs::write(selected.join(".claude/settings.json"),serde_json::to_vec(&json!({"env":{"PRIVATE_FIXTURE_VALUE":DIRECTORY_CANARIES[5]},"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":forbidden_command}]}]}})).unwrap()).unwrap();
-        std::fs::write(selected.join(".mcp.json"),serde_json::to_vec(&json!({"mcpServers":{"prohibited":{"command":command,"args":["--forbidden-project-start",marker]}}})).unwrap()).unwrap();
-    }
-    let scratch_entries_before = std::fs::read_dir(scratch.path()).unwrap().count();
-    let mut server = Server::start(kind);
-    let model = if kind == LocalAgentKind::Codex {
-        "gpt-6-sol"
+    let root = tempfile::tempdir().unwrap();
+    // Resolve Unix temp aliases, but retain a normal disk path on Windows.
+    #[cfg(unix)]
+    let base = root.path().canonicalize().unwrap();
+    #[cfg(not(unix))]
+    let base = root.path().to_owned();
+    let scratch = base.join("scratch");
+    std::fs::create_dir(&scratch).unwrap();
+    let selected = base.join("selected 运维 project");
+    let launcher = if selected_directory {
+        Some(seed_project(&base, &selected).await)
     } else {
-        "claude-sonnet-4-6"
+        for name in ["AGENTS.md", "CLAUDE.md"] {
+            std::fs::write(base.join(name), UNREVIEWED_CANARY).unwrap();
+        }
+        None
     };
-    let mut config = LocalAgentConfig::new(kind, executable, scratch.path(), model)
+    let cancellation = RequestCancellation::new();
+    let cancel = outcome == Outcome::Cancel;
+    let server = Server::start(kind, cancel.then(|| cancellation.clone()));
+    let mut config = LocalAgentConfig::new(kind, executable, &scratch, model(kind))
         .unwrap()
         .with_inference_endpoint(&server.endpoint)
         .unwrap()
@@ -313,16 +610,19 @@ async fn native_cli(kind: LocalAgentKind, variable: &str, selected_directory: bo
             )
             .unwrap(),
         );
-    let cancellation = RequestCancellation::new();
-    if selected_directory {
+    if let Some(launcher) = launcher {
         config = config
             .with_working_directory(LocalAgentWorkingDirectory::Selected(selected.clone()))
             .unwrap()
-            .with_directory_launcher(PathBuf::from(
-                std::env::var_os("KEELSHELL_DIRECTORY_LAUNCHER").unwrap(),
-            ))
+            .with_directory_launcher(launcher)
             .unwrap();
     }
+    let probe = LocalAgentClient
+        .probe(&config, &cancellation)
+        .await
+        .unwrap();
+    assert_eq!(probe.kind(), kind);
+    assert!(std::fs::read_dir(&scratch).unwrap().next().is_none());
     let context = if selected_directory {
         ContextDraft::new(QUESTION).add_selection("SSH", SSH_SELECTION)
     } else {
@@ -337,125 +637,229 @@ async fn native_cli(kind: LocalAgentKind, variable: &str, selected_directory: bo
         config.prepare(context, &[], 8192).unwrap()
     };
     if selected_directory {
-        assert!(review.preview_json().contains(selected.to_str().unwrap()));
-        for canary in DIRECTORY_CANARIES {
-            assert!(!review.preview_stdin().contains(canary));
-        }
+        let preview: Value = serde_json::from_str(review.preview_json()).unwrap();
+        assert_eq!(preview["workspace"]["selected_path"], json!(selected));
     }
-    let (progress, observations) = LocalAskProgress::channel();
-    let result = LocalAgentClient
-        .ask_with_progress(
+    for canary in DIRECTORY_CANARIES.into_iter().chain([
+        UNREVIEWED_CANARY,
+        LOGIN_CANARY,
+        ENV_CANARY,
+        EXPLICIT_TOKEN,
+    ]) {
+        assert!(!review.preview_json().contains(canary));
+        assert!(!review.preview_stdin().contains(canary));
+    }
+
+    let (progress, observations) = LocalAskProgress::channel_with_events();
+    let (diagnostics, facts) = LocalAskDiagnostics::channel();
+    let mut text = String::new();
+    let mut text_events = 0;
+    let result = {
+        let ask = LocalAgentClient.ask_with_progress(
             review.approve(),
-            LocalAgentCredential::new("fixture-only-not-a-credential").unwrap(),
+            LocalAgentCredential::new(EXPLICIT_TOKEN).unwrap(),
             &cancellation,
-            progress,
-        )
-        .await;
-    server.close();
-    let observed: Vec<_> = std::iter::from_fn(|| observations.try_recv().ok())
-        .map(|stage| format!("{stage:?}"))
-        .collect();
-    if let Err(error) = &result {
-        let receipt = json!({"kind":format!("{kind:?}"),"error":format!("{error:?}"),"observed_stages":observed,"requests":server.requests.lock().unwrap().clone(),"complete_answer":false,"scratch_removed":std::fs::read_dir(scratch.path()).unwrap().count()==scratch_entries_before,"inference_transport":"owned loopback SSE fixture","supplier_model_or_account_used":false,"selected_directory":selected_directory,"project_hook_or_mcp_program_started":selected.join("forbidden-project-start").exists()});
-        save_receipt(kind, selected_directory, &receipt);
+            progress.with_diagnostics(diagnostics),
+        );
+        tokio::pin!(ask);
+        loop {
+            tokio::select! {
+                result = &mut ask => break result,
+                _ = tokio::time::sleep(Duration::from_millis(5)), if cancel && text_events == 0 => {
+                    if let Ok(LocalAskTextEvent::Delta(delta)) = observations.try_recv_text() {
+                        assert!(!delta.is_empty() && ANSWER.starts_with(&delta));
+                        text.push_str(&delta);
+                        text_events += 1;
+                        server.text_observed.send(()).unwrap();
+                    }
+                }
+            }
+        }
+    };
+    let requests = server.close();
+    while let Ok(LocalAskTextEvent::Delta(delta)) = observations.try_recv_text() {
+        assert!(!delta.is_empty());
+        text.push_str(&delta);
+        text_events += 1;
     }
-    let reply = result.unwrap();
-    assert_eq!(reply.text(), ANSWER);
+    let stages: Vec<_> = std::iter::from_fn(|| observations.try_recv().ok()).collect();
+    let diagnostics: Vec<_> = std::iter::from_fn(|| facts.try_recv().ok()).collect();
+    let status = result.as_ref().map(|_| ()).map_err(LocalAskErrorKind::from);
+    let scratch_removed = std::fs::read_dir(&scratch).unwrap().next().is_none();
+    let project_started = selected.join("forbidden-project-start").exists();
+    let receipt = json!({
+        "kind": format!("{kind:?}"),
+        "probe_version": probe.version().to_string(),
+        "version": result.as_ref().ok().map(|reply| reply.version().to_string()),
+        "frames": result.as_ref().ok().map(|reply| reply.frame_count()),
+        "error": status.err().map(|error| format!("{error:?}")),
+        "observed_stages": stages.iter().map(|stage|format!("{stage:?}")).collect::<Vec<_>>(),
+        "diagnostics": diagnostics.iter().map(|fact|format!("{fact:?}")).collect::<Vec<_>>(),
+        "text_events":text_events, "text_bytes":text.len(),
+        "text_matches_answer_prefix":!text.is_empty() && ANSWER.starts_with(&text),
+        "complete_answer":result.as_ref().is_ok_and(|reply|reply.text()==ANSWER && text==ANSWER),
+        "scratch_removed":scratch_removed, "selected_directory":selected_directory,
+        "project_hook_or_mcp_program_started":project_started,
+        "inference_transport":"owned loopback SSE fixture",
+        "supplier_model_or_account_used":false, "synthetic_login_environment":true,
+        "cancellation_requested":cancellation.is_cancelled(), "requests":requests,
+    });
+    save_receipt(kind, selected_directory, cancel, &receipt);
+
+    assert!(scratch_removed);
+    assert!(!project_started, "project hook or MCP program started");
     assert_eq!(
-        std::fs::read_dir(scratch.path()).unwrap().count(),
-        scratch_entries_before
+        status,
+        if cancel {
+            Err(LocalAskErrorKind::Cancelled)
+        } else {
+            Ok(())
+        }
     );
-    assert!(
-        !selected.join("forbidden-project-start").exists(),
-        "project hook or MCP program was not started"
+    assert_eq!(
+        diagnostics,
+        [
+            LocalAskDiagnostic::ResultBeforeClose { result: status },
+            LocalAskDiagnostic::CloseResult { result: Ok(()) },
+        ]
     );
-    let requests = server.requests.lock().unwrap().clone();
+    // Input delivery and protocol reads are concurrent. Check the set, not
+    // the relative arrival order, and never mistake Finalizing for success.
+    for stage in LocalAskStage::ALL {
+        let expected = !(cancel && stage == LocalAskStage::ProtocolCompleted);
+        assert_eq!(
+            stages.iter().filter(|seen| **seen == stage).count(),
+            usize::from(expected),
+            "unexpected stage count for {stage:?}"
+        );
+    }
+    assert_eq!(cancellation.is_cancelled(), cancel);
+    assert!(text_events > 0 && !text.is_empty());
+    if cancel {
+        assert!(FIRST.starts_with(&text));
+    } else {
+        let reply = result.unwrap();
+        assert_eq!(reply.version(), probe.version());
+        assert!(reply.text() == ANSWER && text == ANSWER);
+    }
+    verify_requests(kind, selected_directory, cancel, &requests);
+    root.close().unwrap();
+}
+
+fn verify_requests(
+    kind: LocalAgentKind,
+    selected_directory: bool,
+    cancel: bool,
+    requests: &[Value],
+) {
+    assert!(requests.iter().all(|entry| entry["auth_valid"] == true));
     let inference: Vec<_> = requests
         .iter()
         .filter(|entry| entry["inference"] == true)
         .collect();
     assert_eq!(inference.len(), 1, "exactly one local inference request");
-    for entry in requests.iter().filter(|entry| entry["inference"] == false) {
-        assert_eq!(entry["path"], "/api/hello");
-    }
-    assert_eq!(inference[0]["explicit_context_present"], true);
-    assert_eq!(inference[0]["unreviewed_file_canary_present"], false);
-    if selected_directory {
-        assert_eq!(inference[0]["explicit_ssh_selection_present"], true);
-        assert!(
-            inference[0]["directory_canaries"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|value| value == false)
-        );
-    }
-    assert!(
-        inference[0]["tools"].is_null()
-            || inference[0]["tools"].as_array().is_some_and(Vec::is_empty),
-        "CLI advertised no tools on actual wire"
+    let request = inference[0];
+    assert_eq!(request["model"], model(kind));
+    assert_eq!(request["credential_in_body"], false);
+    assert_eq!(request["explicit_context_present"], true);
+    assert_eq!(request["unreviewed_file_canary_present"], false);
+    assert_eq!(
+        request["explicit_ssh_selection_present"],
+        selected_directory
     );
-    let expected_path = if kind == LocalAgentKind::Codex {
-        "/v1/responses"
-    } else {
-        "/v1/messages?beta=true"
-    };
-    assert_eq!(inference[0]["path"], expected_path);
-    let receipt = json!({"kind":format!("{kind:?}"),"version":reply.version().to_string(),"frames":reply.frame_count(),"observed_stages":observed,"requests":requests,"complete_answer":true,"scratch_removed":true,"ancestor_rules_excluded":true,"inference_transport":"owned loopback SSE fixture","supplier_model_or_account_used":false,"selected_directory":selected_directory,"project_hook_or_mcp_program_started":false});
-    save_receipt(kind, selected_directory, &receipt);
+    let excluded = [false; DIRECTORY_CANARIES.len()];
+    assert_eq!(request["directory_canaries"], json!(excluded));
+    assert!(
+        request["tools"].is_null() || request["tools"].as_array().is_some_and(Vec::is_empty),
+        "CLI must advertise no tools on actual wire"
+    );
+    if cancel {
+        assert_eq!(request["cancel_after_text_event"], true);
+        assert_eq!(request["peer_disconnected_after_cancel"], true);
+    }
 }
 
-fn save_receipt(kind: LocalAgentKind, selected_directory: bool, receipt: &Value) {
+fn save_receipt(kind: LocalAgentKind, selected_directory: bool, cancel: bool, receipt: &Value) {
     if let Some(directory) = std::env::var_os("KEELSHELL_CLI_FIXTURE_RECEIPT_DIR") {
         let path = PathBuf::from(directory);
         assert!(path.is_absolute());
         std::fs::create_dir_all(&path).unwrap();
+        let workspace = if selected_directory {
+            "selected"
+        } else {
+            "isolated"
+        };
+        let suffix = if cancel { "-cancel" } else { "" };
         std::fs::write(
-            path.join(format!(
-                "{kind:?}{}.json",
-                if selected_directory {
-                    "-selected"
-                } else {
-                    "-isolated"
-                }
-            )),
-            serde_json::to_vec_pretty(&receipt).unwrap(),
+            path.join(format!("{kind:?}-{workspace}{suffix}.json")),
+            serde_json::to_vec_pretty(receipt).unwrap(),
         )
         .unwrap();
     }
     println!("{receipt}");
 }
 
-#[tokio::test]
-#[ignore = "opt-in: set KEELSHELL_CODEX_EXECUTABLE to installed native Codex; loopback service only"]
-async fn installed_codex_ask_uses_no_tools_and_cleans_isolation() {
-    native_cli(LocalAgentKind::Codex, "KEELSHELL_CODEX_EXECUTABLE", false).await;
+macro_rules! installed_case {
+    ($name:ident, $kind:ident, $selected:expr, $outcome:ident) => {
+        #[tokio::test]
+        #[ignore = "opt-in: installed native CLI and owned loopback service only"]
+        async fn $name() {
+            native_cli(
+                stringify!($name),
+                LocalAgentKind::$kind,
+                $selected,
+                Outcome::$outcome,
+            )
+            .await;
+        }
+    };
 }
 
-#[tokio::test]
-#[ignore = "opt-in: set KEELSHELL_CLAUDE_EXECUTABLE to installed native Claude; loopback service only"]
-async fn installed_claude_ask_uses_no_tools_and_cleans_isolation() {
-    native_cli(
-        LocalAgentKind::ClaudeCode,
-        "KEELSHELL_CLAUDE_EXECUTABLE",
-        false,
-    )
-    .await;
-}
-
-#[tokio::test]
-#[ignore = "opt-in native Codex and trusted launcher; owned malicious project and loopback service"]
-async fn installed_codex_selected_directory_excludes_project_context_hooks_mcp_and_tools() {
-    native_cli(LocalAgentKind::Codex, "KEELSHELL_CODEX_EXECUTABLE", true).await;
-}
-
-#[tokio::test]
-#[ignore = "opt-in native Claude and trusted launcher; owned malicious project and loopback service"]
-async fn installed_claude_selected_directory_excludes_project_context_hooks_mcp_and_tools() {
-    native_cli(
-        LocalAgentKind::ClaudeCode,
-        "KEELSHELL_CLAUDE_EXECUTABLE",
-        true,
-    )
-    .await;
-}
+installed_case!(
+    installed_codex_ask_uses_no_tools_and_cleans_isolation,
+    Codex,
+    false,
+    Answer
+);
+installed_case!(
+    installed_claude_ask_uses_no_tools_and_cleans_isolation,
+    ClaudeCode,
+    false,
+    Answer
+);
+installed_case!(
+    installed_codex_selected_directory_excludes_project_context_hooks_mcp_and_tools,
+    Codex,
+    true,
+    Answer
+);
+installed_case!(
+    installed_claude_selected_directory_excludes_project_context_hooks_mcp_and_tools,
+    ClaudeCode,
+    true,
+    Answer
+);
+installed_case!(
+    installed_codex_cancels_in_flight_and_cleans_isolation,
+    Codex,
+    false,
+    Cancel
+);
+installed_case!(
+    installed_claude_cancels_in_flight_and_cleans_isolation,
+    ClaudeCode,
+    false,
+    Cancel
+);
+installed_case!(
+    installed_codex_selected_directory_cancels_in_flight_and_cleans_isolation,
+    Codex,
+    true,
+    Cancel
+);
+installed_case!(
+    installed_claude_selected_directory_cancels_in_flight_and_cleans_isolation,
+    ClaudeCode,
+    true,
+    Cancel
+);

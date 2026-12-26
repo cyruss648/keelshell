@@ -6,8 +6,8 @@ use super::*;
 
 pub(super) struct LocalBrowser {
     pub(super) path: Entity<InputState>,
-    // A native picker/entry may carry a non-UTF-8 path. The displayed text is
-    // never parsed back into that path unless the user edits it explicitly.
+    // Native paths can be unrepresentable in a single-line editor. Keep the
+    // native draft for refresh until the user explicitly edits the field.
     native_draft: Option<PathBuf>,
     pub(super) listing: Option<LocalListing>,
     pub(super) selected: Option<PathBuf>,
@@ -276,8 +276,9 @@ impl FilesPanel {
         self.withdraw_browser_review();
         self.local_browser.native_draft = Some(path.clone());
         self.local_browser.listing = None;
+        let display = crate::input_guard::path_text(&path).unwrap_or_default();
         self.local_browser.path.update(cx, |input, cx| {
-            input.set_value(path.to_string_lossy().into_owned(), window, cx);
+            input.set_value(display.to_owned(), window, cx);
         });
         let revision = self.local_browser.revision;
         self.local_browser.queued = Some((revision, path));
@@ -359,16 +360,24 @@ impl FilesPanel {
                     match result {
                         Some(Ok(listing)) => {
                             let count = listing.entries.len();
+                            let displayable = crate::input_guard::path_text(&listing.directory).is_some();
                             panel.local_browser.listing = Some(listing);
                             panel.local_browser.selected = None;
                             panel.local_browser.selection.clear();
                             panel
                                 .browser_scroll_handle(browser_keyboard::BrowserSide::Local)
                                 .set_offset(point(px(0.), px(0.)));
-                            panel.local_browser.status = Message::new(
-                                format!("已读取 {count} 项（仅元数据）"),
-                                format!("Loaded {count} entries (metadata only)"),
-                            );
+                            panel.local_browser.status = if displayable {
+                                Message::new(
+                                    format!("已读取 {count} 项（仅元数据）"),
+                                    format!("Loaded {count} entries (metadata only)"),
+                                )
+                            } else {
+                                Message::new(
+                                    "当前目录无法以单行 UTF-8 显示，路径框已留空。刷新会使用原始目录。",
+                                    "The current folder cannot be shown as single-line UTF-8. The field is blank and refresh uses the original folder.",
+                                )
+                            };
                         }
                         Some(Err(error)) => panel.local_browser.status = local_browse_error(error),
                         None => {
@@ -397,15 +406,15 @@ impl FilesPanel {
         if self.suspended {
             return;
         }
-        let Some(value) = path.to_str() else {
+        self.withdraw_browser_review();
+        let Some(value) = crate::input_guard::path_text(&path) else {
             self.local_browser.status = Message::new(
-                "该路径不是 UTF-8；可浏览，但不能写入当前传输路径输入。",
-                "This path is not UTF-8; it can be browsed but cannot populate the current transfer input.",
+                "该路径无法以单行 UTF-8 完整显示，传输路径未更改。",
+                "This path cannot be shown as single-line UTF-8. The transfer path is unchanged.",
             );
             cx.notify();
             return;
         };
-        self.withdraw_browser_review();
         self.local.update(cx, |input, cx| {
             input.set_value(value.to_owned(), window, cx)
         });

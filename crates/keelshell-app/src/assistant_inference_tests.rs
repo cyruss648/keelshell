@@ -34,30 +34,29 @@ fn long_protocol_reviews_keep_confirmation_visible_and_pointer_scroll_reaches_en
             active_id: Some(profile.id),
             profiles: vec![profile],
         };
-        let (handle, panel) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        point(px(0.), px(0.)),
-                        size(px(380.), px(580.)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| {
-                    cx.new(|cx| {
-                        AssistantPanel::new(
-                            &catalog,
-                            &EphemeralCredentials::new(),
-                            runtime.clone(),
-                            window,
-                            cx,
-                        )
-                    })
-                },
-            )
-            .unwrap_or_else(|error| panic!("review window: {error}"))
-        });
+        let panel_runtime = runtime.clone();
+        let (handle, panel) = crate::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(0.), px(0.)),
+                    size(px(380.), px(580.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            move |window, cx| {
+                cx.new(|cx| {
+                    AssistantPanel::new(
+                        &catalog,
+                        &EphemeralCredentials::new(),
+                        panel_runtime,
+                        window,
+                        cx,
+                    )
+                })
+            },
+        )
+        .unwrap_or_else(|error| panic!("review window: {error}"));
         cx.update_window(handle, |_, window, cx| {
             for locale in [Language::ZhCn, Language::En] {
                 for theme in [Theme::System, Theme::Light, Theme::Dark] {
@@ -184,20 +183,20 @@ fn inference_review_contains_exact_protocol_field_and_profile_edit_revokes_it(
             active_id: Some(p.id),
             profiles: vec![p.clone()],
         };
-        let (window, panel) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+        let panel_runtime = runtime.clone();
+        let (window, panel) =
+            crate::open_test_window(WindowOptions::default(), cx, move |window, cx| {
                 cx.new(|cx| {
                     AssistantPanel::new(
                         &catalog,
                         &EphemeralCredentials::new(),
-                        runtime.clone(),
+                        panel_runtime,
                         window,
                         cx,
                     )
                 })
             })
-            .unwrap_or_else(|error| panic!("open inference window: {error}"))
-        });
+            .unwrap_or_else(|error| panic!("open inference window: {error}"));
         cx.update_window(window, |_, window, cx| {
             panel.update(cx, |panel, cx| {
                 panel.prompt.update(cx, |input, cx| {
@@ -263,12 +262,11 @@ fn inactive_configured_secret_in_effort_metadata_refuses_preview(cx: &mut TestAp
     };
     let mut credentials = EphemeralCredentials::new();
     credentials.insert(inactive.id, Zeroizing::new("high".into()));
-    let (window, panel) = cx.update(|cx| {
-        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+    let (window, panel) =
+        crate::open_test_window(WindowOptions::default(), cx, move |window, cx| {
             cx.new(|cx| AssistantPanel::new(&catalog, &credentials, runtime, window, cx))
         })
-        .unwrap_or_else(|error| panic!("open inference window: {error}"))
-    });
+        .unwrap_or_else(|error| panic!("open inference window: {error}"));
     cx.update_window(window, |_, window, cx| {
         panel.update(cx, |panel, cx| {
             panel.prompt.update(cx, |input, cx| {
@@ -302,14 +300,13 @@ fn explicit_terminal_context_builds_reviewable_knowledge_preview_and_keeps_sourc
             .unwrap_or_else(|error| panic!("test runtime: {error}")),
     );
     let catalog = AiProfileCatalog::default();
-    let (window, panel) = cx.update(|cx| {
-        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+    let (window, panel) =
+        crate::open_test_window(WindowOptions::default(), cx, move |window, cx| {
             cx.new(|cx| {
                 AssistantPanel::new(&catalog, &EphemeralCredentials::new(), runtime, window, cx)
             })
         })
-        .unwrap_or_else(|error| panic!("open knowledge preview window: {error}"))
-    });
+        .unwrap_or_else(|error| panic!("open knowledge preview window: {error}"));
     let source_id = cx
         .update_window(window, |_, _, cx| {
             panel.update(cx, |panel, cx| {
@@ -445,14 +442,13 @@ fn unknown_knowledge_write_result_disables_automatic_replay(cx: &mut TestAppCont
             .unwrap_or_else(|error| panic!("test runtime: {error}")),
     );
     let catalog = AiProfileCatalog::default();
-    let (window, panel) = cx.update(|cx| {
-        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+    let (window, panel) =
+        crate::open_test_window(WindowOptions::default(), cx, move |window, cx| {
             cx.new(|cx| {
                 AssistantPanel::new(&catalog, &EphemeralCredentials::new(), runtime, window, cx)
             })
         })
-        .unwrap_or_else(|error| panic!("open knowledge save window: {error}"))
-    });
+        .unwrap_or_else(|error| panic!("open knowledge save window: {error}"));
 
     let review_id = cx
         .update_window(window, |_, _, cx| {
@@ -510,14 +506,13 @@ fn stale_knowledge_save_completion_does_not_mark_current_preview_saved(cx: &mut 
             .unwrap_or_else(|error| panic!("test runtime: {error}")),
     );
     let catalog = AiProfileCatalog::default();
-    let (window, panel) = cx.update(|cx| {
-        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+    let (window, panel) =
+        crate::open_test_window(WindowOptions::default(), cx, move |window, cx| {
             cx.new(|cx| {
                 AssistantPanel::new(&catalog, &EphemeralCredentials::new(), runtime, window, cx)
             })
         })
-        .unwrap_or_else(|error| panic!("open stale knowledge window: {error}"))
-    });
+        .unwrap_or_else(|error| panic!("open stale knowledge window: {error}"));
     let review_id = cx
         .update_window(window, |_, _, cx| {
             panel.update(cx, |panel, cx| {

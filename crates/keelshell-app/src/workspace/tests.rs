@@ -115,22 +115,20 @@ fn mount_state_sized(cx: &mut TestAppContext, state: AppState, width: f32, heigh
         i18n::set_language(state.settings.language, cx);
     });
     let workspace_store = store.clone();
-    let (window, workspace) = cx.update(|cx| {
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(width), px(height)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |window, cx| {
-                cx.new(|cx| Workspace::new(workspace_store, state, None, runtime, window, cx))
-            },
-        )
-        .checked("mount production workspace")
-    });
+    let (window, workspace) = crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(width), px(height)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |window, cx| {
+            cx.new(|cx| Workspace::new(workspace_store, state, None, runtime, window, cx))
+        },
+    )
+    .checked("mount production workspace");
     cx.update_window(window, |_, window, _| window.activate_window())
         .checked("activate test window for native focus events");
     Fixture {
@@ -2005,12 +2003,11 @@ async fn vault_successful_unlock_authenticates_over_real_loopback_ssh(cx: &mut T
     // Deterministic public test-only seed; never used by a real SSH endpoint.
     let key = PrivateKey::from(Ed25519Keypair::from_seed(&[0x71; 32]));
     let fingerprint = key.public_key().fingerprint(HashAlg::Sha256).to_string();
-    let config = Arc::new(russh::server::Config {
-        keys: vec![key],
-        auth_rejection_time: Duration::from_millis(1),
-        auth_rejection_time_initial: Some(Duration::from_millis(1)),
-        ..Default::default()
-    });
+    let mut config = russh::server::Config::default();
+    config.keys = vec![key];
+    config.auth_rejection_time = Duration::from_millis(1);
+    config.auth_rejection_time_initial = Some(Duration::from_millis(1));
+    let config = Arc::new(config);
     let authenticated = Arc::new(AtomicBool::new(false));
     let seen = authenticated.clone();
     let server = runtime.spawn(async move {
@@ -2094,12 +2091,11 @@ async fn derived_connection_json_imports_exports_and_connects_to_a_real_loopback
     let port = listener.local_addr().checked("fixture port").port();
     let key = PrivateKey::from(Ed25519Keypair::from_seed(&[0x51; 32]));
     let fingerprint = key.public_key().fingerprint(HashAlg::Sha256).to_string();
-    let config = Arc::new(russh::server::Config {
-        keys: vec![key],
-        auth_rejection_time: Duration::from_millis(1),
-        auth_rejection_time_initial: Some(Duration::from_millis(1)),
-        ..Default::default()
-    });
+    let mut config = russh::server::Config::default();
+    config.keys = vec![key];
+    config.auth_rejection_time = Duration::from_millis(1);
+    config.auth_rejection_time_initial = Some(Duration::from_millis(1));
+    let config = Arc::new(config);
     let authenticated = Arc::new(AtomicBool::new(false));
     let seen = authenticated.clone();
     let server = runtime.spawn(async move {

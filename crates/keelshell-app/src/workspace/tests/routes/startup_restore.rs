@@ -93,22 +93,21 @@ fn reopen_from_disk(fixture: &mut Fixture, snapshot: &WorkspaceLayout, cx: &mut 
     let store = fixture.store.clone();
     // The previous root stays empty. The new Workspace is the displayed root,
     // and the original fixture retains the directory and runtime ownership.
-    let (window, workspace) = cx.update(|cx| {
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(1600.), px(1000.)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |window, cx| {
-                cx.new(|cx| Workspace::new(store, loaded.clone(), None, runtime, window, cx))
-            },
-        )
-        .checked("mount fresh production Workspace from the saved file")
-    });
+    let workspace_state = loaded.clone();
+    let (window, workspace) = crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(1600.), px(1000.)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |window, cx| {
+            cx.new(|cx| Workspace::new(store, workspace_state, None, runtime, window, cx))
+        },
+    )
+    .checked("mount fresh production Workspace from the saved file");
     fixture.window = window;
     fixture.workspace = workspace;
     adopt_fixture_state(fixture, loaded.clone(), cx);

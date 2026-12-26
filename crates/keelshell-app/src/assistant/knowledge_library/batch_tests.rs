@@ -30,20 +30,18 @@ fn state(count: usize) -> AppState {
 fn mount(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<KnowledgeLibrary>, AppState) {
     cx.update(gpui_kit::init);
     let state = state(3);
-    let (window, library) = cx.update(|cx| {
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(380.), px(580.)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |window, cx| cx.new(|cx| KnowledgeLibrary::new(window, cx)),
-        )
-        .unwrap()
-    });
+    let (window, library) = crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(380.), px(580.)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |window, cx| cx.new(|cx| KnowledgeLibrary::new(window, cx)),
+    )
+    .unwrap();
     library.update(cx, |view, cx| view.set_snapshot(&state, cx));
     (window, library, state)
 }
@@ -382,8 +380,8 @@ fn assistant(
             .build()
             .unwrap(),
     );
-    let (window, panel) = cx.update(|cx| {
-        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+    let (window, panel) =
+        crate::open_test_window(WindowOptions::default(), cx, move |window, cx| {
             cx.new(|cx| {
                 super::super::AssistantPanel::new(
                     &catalog,
@@ -394,8 +392,7 @@ fn assistant(
                 )
             })
         })
-        .unwrap()
-    });
+        .unwrap();
     let state = state(3);
     cx.update_window(window, |_, window, cx| {
         panel.update(cx, |panel, cx| {

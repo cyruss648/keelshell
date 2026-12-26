@@ -249,20 +249,18 @@ fn mount_panel(
             .expect("owned update runtime"),
     );
     cx.update(gpui_kit::init);
-    cx.update(|cx| {
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(900.), px(580.)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |_window, cx| cx.new(|cx| UpdatePanel::new(runtime, preferences, cx)),
-        )
-        .expect("mount production update service")
-    })
+    crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(900.), px(580.)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |_window, cx| cx.new(|cx| UpdatePanel::new(runtime, preferences, cx)),
+    )
+    .expect("mount production update service")
 }
 
 fn metadata(tag: &str, target: &str, size: usize) -> Vec<u8> {

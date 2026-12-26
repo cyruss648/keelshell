@@ -6,6 +6,7 @@
 //! isolation policy and the supported wire protocol.
 
 mod bootstrap;
+mod claude_partial;
 mod config;
 mod diagnostics;
 mod directory;
@@ -28,7 +29,7 @@ pub use diagnostics::{
 };
 pub use directory::{LocalAgentWorkingDirectory, ValidatedLocalAgentDirectory};
 pub use process::{LocalAgentClient, LocalAgentProbe};
-pub use progress::{LocalAskProgress, LocalAskProgressReceiver, LocalAskStage};
+pub use progress::{LocalAskProgress, LocalAskProgressReceiver, LocalAskStage, LocalAskTextEvent};
 
 /// CLI failures omit process output, user paths, context and credential values.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -126,6 +127,9 @@ pub enum LocalAgentError {
     /// A structured service error occurred. Its arbitrary message is suppressed.
     #[error("Local agent reported an inference failure")]
     InferenceFailed,
+    /// The incremental answer consumer fell behind the bounded event channel.
+    #[error("Local agent incremental answer consumer fell behind")]
+    ProgressBackpressure,
     /// The process ended unsuccessfully without a successful protocol receipt.
     #[error("Local agent exited unsuccessfully")]
     ProcessFailed,
@@ -171,6 +175,9 @@ pub struct PreparedLocalAsk {
     stdin: Zeroizing<String>,
     preview: Zeroizing<String>,
     report: RedactionReport,
+    // These copies protect answer events, never authentication or stdin.
+    // They expire with the exact approved request.
+    response_secrets: Vec<Zeroizing<String>>,
     directory: Option<ValidatedLocalAgentDirectory>,
 }
 
@@ -396,6 +403,11 @@ impl LocalAgentConfig {
             stdin: Zeroizing::new(stdin),
             preview: Zeroizing::new(preview),
             report: sanitized.redaction_report(),
+            response_secrets: secrets
+                .iter()
+                .filter(|value| !value.is_empty())
+                .map(|value| Zeroizing::new((*value).to_owned()))
+                .collect(),
             directory,
         })
     }

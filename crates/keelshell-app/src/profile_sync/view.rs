@@ -97,8 +97,13 @@ impl Render for ProfileSyncPanel {
             .child(div().text_color(rgb(visual.muted)).text_sm().child(t(cx,
                 "仅同步连接元数据。不同步密码、私钥路径、凭据库、主机信任、AI 密钥、历史或终端内容。现有会话不会因同步而重新连接。目录须由你自行共享或挂载，并支持跨设备文件锁与原子替换；应用不会接入云账户。",
                 "Only connection metadata is synchronized. Passwords, private-key paths, vaults, host trust, AI keys, history and terminal contents are excluded. Active sessions are not reconnected. You must share or mount a directory supporting cross-device file locks and atomic replacement; the app does not connect cloud accounts.")))
-            .child(div().id("profile-sync-directory-field").test_support().child(Input::new(&self.directory).disabled(busy||self.configured||self.review.is_some())))
-            .child(div().id("profile-sync-password-field").test_support().child(Input::new(&self.password).disabled(busy)))
+            .child(div().id("profile-sync-directory-field").test_support().child(crate::input_guard::exact(Input::new(&self.directory)).disabled(busy||self.configured_directory.is_some()||self.review.is_some())))
+            .when(self.configured_directory.as_deref().is_some_and(|path| crate::input_guard::path_text(path).is_none()), |body| {
+                body.child(div().id("profile-sync-native-directory").test_support().text_sm().child(t(cx,
+                    "已保存的同步目录无法以单行 UTF-8 完整显示，路径框已留空。同步仍使用原始目录。",
+                    "The saved sync folder cannot be shown as single-line UTF-8. The field is blank and sync still uses the original folder.")))
+            })
+            .child(div().id("profile-sync-password-field").test_support().child(crate::input_guard::exact(Input::new(&self.password)).disabled(busy)))
             .child(div().text_xs().text_color(rgb(visual.accent)).child(self.status.render(cx)));
         if let Some(review) = &self.review {
             body = body.child(div().text_xs().child(format!(
@@ -399,15 +404,18 @@ impl Render for ProfileSyncPanel {
                         .on_click(cx.listener(|p, _, w, cx| p.submit(Action::Disable, w, cx))),
                 )
             })
-            .when(self.configured && !self.pending && !reviewed, |d| {
-                d.child(
-                    Button::new("profile-sync-forget")
-                        .ghost()
-                        .label(t(cx, "解除本机同步关联", "Forget this device pairing"))
-                        .disabled(busy)
-                        .on_click(cx.listener(|p, _, _, cx| p.request_forget(cx))),
-                )
-            })
+            .when(
+                self.configured_directory.is_some() && !self.pending && !reviewed,
+                |d| {
+                    d.child(
+                        Button::new("profile-sync-forget")
+                            .ghost()
+                            .label(t(cx, "解除本机同步关联", "Forget this device pairing"))
+                            .disabled(busy)
+                            .on_click(cx.listener(|p, _, _, cx| p.request_forget(cx))),
+                    )
+                },
+            )
             .when(self.forget_confirmation, |d| {
                 d.child(
                     Button::new("profile-sync-forget-confirm")

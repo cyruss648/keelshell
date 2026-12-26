@@ -1305,20 +1305,18 @@ async fn windows_three_theme_bilingual_compact_layout_and_paging_add_zero_ssh_co
     });
     for (width, height) in [(900., 580.), (1440., 960.)] {
         let panel = h.panel.clone();
-        let (window, _) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                        point(px(0.), px(0.)),
-                        size(px(width), px(height)),
-                    ))),
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| cx.new(|_| HistoryTestSurface(panel)),
-            )
-            .checked("compact Windows monitor surface")
-        });
+        let (window, _) = crate::open_test_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(0.), px(0.)),
+                    size(px(width), px(height)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            move |_, cx| cx.new(|_| HistoryTestSurface(panel)),
+        )
+        .checked("compact Windows monitor surface");
         for family in crate::design::registry() {
             for mode in [keelshell_core::Theme::Light, keelshell_core::Theme::Dark] {
                 for language in [Language::ZhCn, Language::En] {

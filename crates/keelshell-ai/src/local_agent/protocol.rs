@@ -3,12 +3,13 @@ use std::collections::HashSet;
 use serde_json::Value;
 use zeroize::Zeroizing;
 
+use super::claude_partial::ClaudePartial;
 use super::{LocalAgentError, LocalAgentKind, LocalAgentLimits, LocalAgentVersion};
 
-// Checked Codex patches emit one of these startup frames before turn.started.
-// The adapter disables all exposed tools and the disabled provider cannot spawn
-// the host. Only one exact warning may be admitted, once, and it never becomes
-// an answer or completion; other supplier errors remain refusals.
+// Checked Codex releases emit a bounded set of known startup warning frames before
+// `turn.started`. The adapter disables all exposed tools and the disabled provider
+// cannot spawn the host. Warnings never become an answer or completion. Unknown
+// supplier errors remain refusals.
 const HOST_DISABLED_WARNING: &str = "Code Mode is unavailable because code-mode host is disabled. Code mode will fail closed; enable `features.code_mode_host` and install `codex-code-mode-host`.";
 const HOST_UNAVAILABLE_WARNING_PREFIX: &str =
     "Code Mode is unavailable because failed to spawn code-mode host ";
@@ -17,6 +18,8 @@ const MODEL_METADATA_WARNING_SUFFIX: &str =
     "` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.";
 const IGNORED_SETTINGS_WARNING_PREFIX: &str = "Codex is ignoring ";
 const IGNORED_SETTINGS_WARNING_SUFFIX: &str = " unrecognized configuration settings. Check for typos or deprecated settings. HINT: Remove the unknown settings from your config file.";
+const PERMISSIONS_PROFILE_WARNING: &str = "Permissions profile `keelshell_ask` does not define any recognized filesystem entries for this version of Codex. Filesystem access will remain restricted.";
+const MAX_CODEX_STARTUP_WARNINGS: usize = 16;
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -33,6 +36,17 @@ struct StartupWarningItem {
     #[serde(rename = "type")]
     kind: String,
     message: String,
+    #[serde(default, rename = "severity")]
+    _severity: WarningSeverity,
+}
+
+// Older admitted CLIs omitted the field. A present field must have this
+// exact value, including for releases which do not report it consistently.
+#[derive(Default, serde::Deserialize)]
+enum WarningSeverity {
+    #[default]
+    #[serde(rename = "warning")]
+    Warning,
 }
 
 pub(super) struct AnswerStream {
@@ -43,8 +57,13 @@ pub(super) struct AnswerStream {
     started: bool,
     completed: bool,
     item_ids: HashSet<String>,
+    claude_partial: Option<ClaudePartial>,
+    probed_version: Option<LocalAgentVersion>,
+    claude_has_text: bool,
+    preview_diverged: bool,
     answer: Zeroizing<String>,
-    warning_observed: bool,
+    delta: Option<String>,
+    startup_warnings: usize,
 }
 
 impl AnswerStream {
@@ -57,9 +76,26 @@ impl AnswerStream {
             started: false,
             completed: false,
             item_ids: HashSet::new(),
+            claude_partial: None,
+            probed_version: None,
+            claude_has_text: false,
+            preview_diverged: false,
             answer: Zeroizing::new(String::new()),
-            warning_observed: false,
+            delta: None,
+            startup_warnings: 0,
         }
+    }
+
+    pub(super) fn with_probed_version(mut self, version: LocalAgentVersion) -> Self {
+        self.probed_version = Some(version);
+        self
+    }
+
+    pub(super) fn with_partial_messages(mut self, enabled: bool) -> Self {
+        if enabled && self.kind == LocalAgentKind::ClaudeCode {
+            self.claude_partial = Some(ClaudePartial::default());
+        }
+        self
     }
 
     pub(super) fn frame(&mut self, bytes: &[u8]) -> Result<(), LocalAgentError> {
@@ -72,6 +108,7 @@ impl AnswerStream {
         let value: Value =
             serde_json::from_slice(bytes).map_err(|_| LocalAgentError::InvalidProtocol)?;
         self.frames += 1;
+        self.delta = None;
         match self.kind {
             LocalAgentKind::Codex => self.codex(&value, bytes),
             LocalAgentKind::ClaudeCode => self.claude(&value),
@@ -96,9 +133,22 @@ impl AnswerStream {
         self.completed
     }
 
+    pub(super) fn take_delta(&mut self) -> Option<String> {
+        self.delta.take()
+    }
+
     fn replace_answer(&mut self, text: &str) -> Result<(), LocalAgentError> {
         if text.len() > self.limits.answer_bytes {
             return Err(LocalAgentError::OutputTooLarge);
+        }
+        // Codex can replace a commentary message with a different final
+        // answer. Never append a suffix of that replacement to the old text.
+        if !self.preview_diverged {
+            match text.strip_prefix(self.answer.as_str()) {
+                Some("") => {}
+                Some(delta) => self.delta = Some(delta.to_owned()),
+                None => self.preview_diverged = true,
+            }
         }
         self.answer = Zeroizing::new(text.to_owned());
         Ok(())
@@ -111,24 +161,23 @@ impl AnswerStream {
                 self.initialized = true;
             }
             "item.completed"
-                if self.kind == LocalAgentKind::Codex
-                    && self.initialized
-                    && !self.started
-                    && !self.warning_observed =>
+                if self.kind == LocalAgentKind::Codex && self.initialized && !self.started =>
             {
                 // Decode the original bytes again with a strict shape. Value alone
-                // would lose duplicate keys before this narrow admission.
+                // would lose duplicate keys before this narrow admission. Codex
+                // 0.180.0 can emit several known warnings, including repeated
+                // permissions-profile warnings, before the turn starts.
                 let warning: StartupWarning =
                     serde_json::from_slice(bytes).map_err(|_| LocalAgentError::InvalidProtocol)?;
                 if warning.kind != "item.completed"
-                    || warning.item.id != "item_0"
+                    || self.startup_warnings >= MAX_CODEX_STARTUP_WARNINGS
+                    || warning.item.id != format!("item_{}", self.startup_warnings)
                     || warning.item.kind != "error"
                     || !Self::is_codex_startup_warning(&warning.item.message)
-                    || !self.item_ids.insert(warning.item.id)
                 {
                     return Err(LocalAgentError::InvalidProtocol);
                 }
-                self.warning_observed = true;
+                self.startup_warnings += 1;
             }
             "turn.started" if self.initialized && !self.started => self.started = true,
             "item.started" | "item.updated" | "item.completed" if self.started => {
@@ -137,9 +186,6 @@ impl AnswerStream {
                     .filter(|item| item.is_object())
                     .ok_or(LocalAgentError::InvalidProtocol)?;
                 let id = nonempty_string(item, "id")?;
-                if id.len() > 256 {
-                    return Err(LocalAgentError::InvalidProtocol);
-                }
                 match string(item, "type")? {
                     "agent_message" if string(value, "type")? == "item.completed" => {
                         if !self.item_ids.insert(id.to_owned()) {
@@ -178,7 +224,10 @@ impl AnswerStream {
             .strip_prefix("Model metadata for `")
             .and_then(|rest| rest.strip_suffix(MODEL_METADATA_WARNING_SUFFIX))
         {
-            return !model.is_empty() && !model.contains('`');
+            return !model.trim().is_empty()
+                && model.len() <= 256
+                && !model.contains('`')
+                && !model.chars().any(char::is_control);
         }
         if let Some(details) = message
             .strip_prefix(IGNORED_SETTINGS_WARNING_PREFIX)
@@ -188,7 +237,7 @@ impl AnswerStream {
                 .parse::<usize>()
                 .is_ok_and(|count| count >= 1 && details == count.to_string());
         }
-        false
+        message == PERMISSIONS_PROFILE_WARNING
     }
 
     fn claude(&mut self, value: &Value) -> Result<(), LocalAgentError> {
@@ -215,14 +264,20 @@ impl AnswerStream {
                     }
                 }
                 validate_claude_builtins(value)?;
+                let version = LocalAgentVersion::parse(string(value, "claude_code_version")?)
+                    .ok_or(LocalAgentError::UnexpectedOperation)?;
+                if self
+                    .probed_version
+                    .is_some_and(|observed| observed != version)
+                {
+                    return Err(LocalAgentError::InvalidProtocol);
+                }
                 if value.get("analytics_disabled").and_then(Value::as_bool) != Some(true)
                     || value
                         .get("product_feedback_disabled")
                         .and_then(Value::as_bool)
                         != Some(true)
                     || string(value, "permissionMode")? != "default"
-                    || string(value, "claude_code_version")
-                        .is_ok_and(|version| LocalAgentVersion::parse(version).is_none())
                     || string(value, "apiKeySource")? != "ANTHROPIC_API_KEY"
                 {
                     return Err(LocalAgentError::UnexpectedOperation);
@@ -239,6 +294,39 @@ impl AnswerStream {
                     return Err(LocalAgentError::UnexpectedOperation);
                 }
             }
+            "system" if self.started && string(value, "subtype")? == "thinking_tokens" => {
+                if value
+                    .get("estimated_tokens")
+                    .and_then(Value::as_u64)
+                    .is_none()
+                    || value
+                        .get("estimated_tokens_delta")
+                        .and_then(Value::as_i64)
+                        .is_none()
+                {
+                    return Err(LocalAgentError::InvalidProtocol);
+                }
+            }
+            "system"
+                if self.started
+                    && self.claude_partial.is_some()
+                    && string(value, "subtype")? == "status"
+                    && string(value, "status")? == "requesting" => {}
+            "stream_event" if self.started => {
+                let partial = self
+                    .claude_partial
+                    .as_mut()
+                    .ok_or(LocalAgentError::UnexpectedOperation)?;
+                if let Some(text) = partial.event(value, self.answer.len())?
+                    && !text.is_empty()
+                {
+                    if self.answer.len().saturating_add(text.len()) > self.limits.answer_bytes {
+                        return Err(LocalAgentError::OutputTooLarge);
+                    }
+                    self.answer.push_str(text);
+                    self.delta = Some(text.to_owned());
+                }
+            }
             "assistant" if self.started => {
                 if !value.get("parent_tool_use_id").is_some_and(Value::is_null) {
                     return Err(LocalAgentError::UnexpectedOperation);
@@ -251,17 +339,28 @@ impl AnswerStream {
                     return Err(LocalAgentError::InvalidProtocol);
                 }
                 let id = nonempty_string(message, "id")?;
-                if id.len() > 256 || !self.item_ids.insert(id.to_owned()) {
-                    return Err(LocalAgentError::InvalidProtocol);
-                }
                 let content = message
                     .get("content")
                     .and_then(Value::as_array)
                     .ok_or(LocalAgentError::InvalidProtocol)?;
+                if let Some(partial) = &mut self.claude_partial {
+                    return partial.snapshot(id, content, &self.answer);
+                }
+                // Some releases send a separate thinking-only frame followed
+                // by the text frame for the same message. No second turn.
+                if content.is_empty()
+                    || self.claude_has_text
+                    || (!self.item_ids.is_empty() && !self.item_ids.contains(id))
+                {
+                    return Err(LocalAgentError::InvalidProtocol);
+                }
+                let first_message_frame = self.item_ids.insert(id.to_owned());
                 let mut answer = Zeroizing::new(String::new());
+                let mut has_text = false;
                 for block in content {
                     match string(block, "type")? {
                         "text" => {
+                            has_text = true;
                             let text = string(block, "text")?;
                             if answer.len().saturating_add(text.len()) > self.limits.answer_bytes {
                                 return Err(LocalAgentError::OutputTooLarge);
@@ -272,7 +371,13 @@ impl AnswerStream {
                         _ => return Err(LocalAgentError::UnexpectedOperation),
                     }
                 }
-                self.replace_answer(&answer)?;
+                if !first_message_frame && !has_text {
+                    return Err(LocalAgentError::InvalidProtocol);
+                }
+                if has_text {
+                    self.claude_has_text = true;
+                    self.replace_answer(&answer)?;
+                }
             }
             "result" if self.started => {
                 // Bare Claude 2.1.341 emits a top-level `type` and a separate
@@ -295,7 +400,11 @@ impl AnswerStream {
                 let result = string(value, "result")?;
                 // Both a complete assistant message and final success receipt
                 // must agree; never present a truncated stream as completed.
-                if self.item_ids.len() != 1 || result != self.answer.as_str() {
+                let complete = self
+                    .claude_partial
+                    .as_ref()
+                    .map_or(self.claude_has_text, ClaudePartial::complete);
+                if !complete || result != self.answer.as_str() {
                     return Err(LocalAgentError::InvalidProtocol);
                 }
                 self.completed = true;
@@ -313,7 +422,7 @@ impl AnswerStream {
     }
 }
 
-fn string<'a>(value: &'a Value, key: &str) -> Result<&'a str, LocalAgentError> {
+pub(super) fn string<'a>(value: &'a Value, key: &str) -> Result<&'a str, LocalAgentError> {
     value
         .get(key)
         .and_then(Value::as_str)
@@ -338,6 +447,8 @@ fn validate_claude_builtins(value: &Value) -> Result<(), LocalAgentError> {
                 | "cc-plugin-privacy"
                 | "cc-plugin-plugin-authoring"
                 | "cc-plugin-verbs"
+                | "cc-plugin-flag-gate"
+                | "cc-plugin-flag"
         ) || string(plugin, "path")? != "builtin"
             || string(plugin, "source")? != format!("{name}@builtin")
             || !seen.insert(name)
@@ -363,9 +474,9 @@ fn validate_claude_builtins(value: &Value) -> Result<(), LocalAgentError> {
     Ok(())
 }
 
-fn nonempty_string<'a>(value: &'a Value, key: &str) -> Result<&'a str, LocalAgentError> {
+pub(super) fn nonempty_string<'a>(value: &'a Value, key: &str) -> Result<&'a str, LocalAgentError> {
     let text = string(value, key)?;
-    if text.trim().is_empty() {
+    if text.trim().is_empty() || text.len() > 256 || text.chars().any(char::is_control) {
         Err(LocalAgentError::InvalidProtocol)
     } else {
         Ok(text)
@@ -391,6 +502,23 @@ mod tests {
     }
 
     #[test]
+    fn claude_init_must_identify_the_probed_executable_version() {
+        let init = serde_json::json!({"type":"system","subtype":"init","tools":[],"mcp_servers":[],"plugins":[],"agents":[],"skills":[],"slash_commands":[],"analytics_disabled":true,"product_feedback_disabled":true,"permissionMode":"default","claude_code_version":"9.7.2","apiKeySource":"ANTHROPIC_API_KEY"});
+        for (version, expected) in [
+            (LocalAgentVersion(9, 7, 2), Ok(())),
+            (
+                LocalAgentVersion(9, 7, 1),
+                Err(LocalAgentError::InvalidProtocol),
+            ),
+        ] {
+            let mut stream =
+                AnswerStream::new(LocalAgentKind::ClaudeCode, LocalAgentLimits::default())
+                    .with_probed_version(version);
+            assert_eq!(stream.frame(init.to_string().as_bytes()), expected);
+        }
+    }
+
+    #[test]
     fn codex_requires_success_and_classifies_only_complete_assistant_text() {
         let mut stream = AnswerStream::new(LocalAgentKind::Codex, LocalAgentLimits::default());
         codex_started(&mut stream);
@@ -406,8 +534,26 @@ mod tests {
         assert_eq!(stream.finish().unwrap().0.as_str(), "完整中文回答");
     }
 
+    #[test]
+    fn complete_assistant_frames_expose_only_append_only_text_deltas() {
+        let mut stream = AnswerStream::new(LocalAgentKind::Codex, LocalAgentLimits::default());
+        codex_started(&mut stream);
+        stream
+            .frame(br#"{"type":"item.completed","item":{"id":"answer-1","type":"agent_message","text":"first"}}"#)
+            .unwrap();
+        assert_eq!(stream.take_delta().as_deref(), Some("first"));
+        stream
+            .frame(br#"{"type":"item.completed","item":{"id":"answer-2","type":"agent_message","text":"first second"}}"#)
+            .unwrap();
+        assert_eq!(stream.take_delta().as_deref(), Some(" second"));
+        stream
+            .frame(br#"{"type":"turn.completed","usage":{}}"#)
+            .unwrap();
+        assert!(stream.take_delta().is_none());
+    }
+
     fn warning_frame(message: &str) -> Value {
-        serde_json::json!({"type":"item.completed","item":{"id":"item_0","type":"error","message":message}})
+        serde_json::json!({"type":"item.completed","item":{"id":"item_0","type":"error","message":message,"severity":"warning"}})
     }
 
     fn selected_initialized() -> AnswerStream {
@@ -454,7 +600,7 @@ mod tests {
         let mut value = warning_frame(HOST_DISABLED_WARNING);
         value["item"]["message"] = serde_json::json!("Unexpected configuration or inference error");
         variations.push(value.to_string());
-        for id in ["", " ", "item_1", "other-warning"] {
+        for id in ["", " ", "item_-1", "item_x", "other-warning"] {
             let mut value = warning_frame(HOST_DISABLED_WARNING);
             value["item"]["id"] = serde_json::json!(id);
             variations.push(value.to_string());
@@ -532,6 +678,72 @@ mod tests {
     }
 
     #[test]
+    fn codex_accepts_the_bounded_0180_startup_warning_set() {
+        let mut stream = selected_initialized();
+        for (id, message) in [
+            ("item_0", PERMISSIONS_PROFILE_WARNING),
+            ("item_1", PERMISSIONS_PROFILE_WARNING),
+            (
+                "item_2",
+                "Model metadata for `group/mix-balanced` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.",
+            ),
+        ] {
+            let frame = warning_frame(message).to_string().replace("item_0", id);
+            stream.frame(frame.as_bytes()).unwrap();
+        }
+        stream.frame(br#"{"type":"turn.started"}"#).unwrap();
+        stream
+            .frame(br#"{"type":"item.completed","item":{"id":"answer","type":"agent_message","text":"ok"}}"#)
+            .unwrap();
+        stream
+            .frame(br#"{"type":"turn.completed","usage":{}}"#)
+            .unwrap();
+        assert_eq!(stream.finish().unwrap().0.as_str(), "ok");
+    }
+
+    #[test]
+    fn codex_warning_severity_count_and_identifiers_are_strict() {
+        let mut legacy = warning_frame(HOST_DISABLED_WARNING);
+        legacy["item"].as_object_mut().unwrap().remove("severity");
+        let mut stream = selected_initialized();
+        stream.frame(legacy.to_string().as_bytes()).unwrap();
+        for bad in [
+            serde_json::json!(null),
+            serde_json::json!("error"),
+            serde_json::json!(0),
+        ] {
+            let mut frame = warning_frame(HOST_DISABLED_WARNING);
+            frame["item"]["severity"] = bad;
+            assert!(
+                selected_initialized()
+                    .frame(frame.to_string().as_bytes())
+                    .is_err()
+            );
+        }
+        for index in 1..=MAX_CODEX_STARTUP_WARNINGS {
+            let mut frame = warning_frame(HOST_DISABLED_WARNING);
+            frame["item"]["id"] = serde_json::json!(format!("item_{index}"));
+            assert_eq!(
+                stream.frame(frame.to_string().as_bytes()).is_ok(),
+                index < MAX_CODEX_STARTUP_WARNINGS
+            );
+        }
+        for value in [" ".to_owned(), "model\nlabel".to_owned(), "q".repeat(257)] {
+            let frame = warning_frame(&format!(
+                "Model metadata for `{value}{MODEL_METADATA_WARNING_SUFFIX}"
+            ));
+            assert!(
+                selected_initialized()
+                    .frame(frame.to_string().as_bytes())
+                    .is_err()
+            );
+            let mut stream = AnswerStream::new(LocalAgentKind::Codex, LocalAgentLimits::default());
+            let start = serde_json::json!({"type":"thread.started","thread_id":value});
+            assert!(stream.frame(start.to_string().as_bytes()).is_err());
+        }
+    }
+
+    #[test]
     fn codex_tool_and_duplicate_or_late_frames_fail_closed() {
         for kind in [
             "command_execution",
@@ -566,6 +778,25 @@ mod tests {
         stream.frame(br#"{"type":"assistant","parent_tool_use_id":null,"message":{"id":"message","role":"assistant","content":[{"type":"thinking","thinking":"private"},{"type":"text","text":"complete "},{"type":"text","text":"answer"}]}}"#).unwrap();
         stream.frame(br#"{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"complete answer","permission_denials":[]}"#).unwrap();
         assert_eq!(stream.finish().unwrap().0.as_str(), "complete answer");
+    }
+
+    #[test]
+    fn claude_accepts_split_thinking_and_text_frames_for_one_message() {
+        let mut stream = AnswerStream::new(LocalAgentKind::ClaudeCode, LocalAgentLimits::default());
+        claude_started(&mut stream);
+        stream
+            .frame(br#"{"type":"system","subtype":"thinking_tokens","estimated_tokens":11,"estimated_tokens_delta":11}"#)
+            .unwrap();
+        stream
+            .frame(br#"{"type":"assistant","parent_tool_use_id":null,"message":{"id":"message","role":"assistant","content":[{"type":"thinking","thinking":"private"}]}}"#)
+            .unwrap();
+        stream
+            .frame(br#"{"type":"assistant","parent_tool_use_id":null,"message":{"id":"message","role":"assistant","content":[{"type":"text","text":"split answer"}]}}"#)
+            .unwrap();
+        stream
+            .frame(br#"{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"split answer","permission_denials":[]}"#)
+            .unwrap();
+        assert_eq!(stream.finish().unwrap().0.as_str(), "split answer");
     }
 
     #[test]
@@ -684,3 +915,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod partial_tests;

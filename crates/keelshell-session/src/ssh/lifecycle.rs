@@ -319,9 +319,10 @@ mod tests {
             let (peer, _) = listener.accept().await?;
             let server = tokio::spawn(async move {
                 let running = server::run_stream(
-                    Arc::new(server::Config {
-                        keys: vec![key],
-                        ..Default::default()
+                    Arc::new({
+                        let mut config = server::Config::default();
+                        config.keys = vec![key];
+                        config
                     }),
                     peer,
                     Peer {
@@ -334,10 +335,11 @@ mod tests {
             let monitor = ConnectionMonitor::new();
             let mut state = monitor.subscribe();
             let mut handle = russh::client::connect_stream(
-                Arc::new(russh::client::Config {
-                    keepalive_interval: Some(Duration::from_millis(20)),
-                    keepalive_max: 1,
-                    ..Default::default()
+                Arc::new({
+                    let mut config = russh::client::Config::default();
+                    config.keepalive_interval = Some(Duration::from_millis(20));
+                    config.keepalive_max = 1;
+                    config
                 }),
                 socket,
                 super::super::Client {

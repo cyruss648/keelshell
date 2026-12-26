@@ -92,7 +92,7 @@ impl AiSettingsPanel {
                 panel.operation = None;
                 match result {
                     Ok(Ok(Some(paths))) if paths.len() == 1 => {
-                        if let Some(path) = paths[0].to_str() {
+                        if let Some(path) = crate::input_guard::path_text(&paths[0]) {
                             panel.local_directory.update(cx, |field, cx| field.set_value(path.to_owned(), window, cx));
                             panel.sync_editor(cx);
                             panel.set_directory_mode(true, cx);
@@ -257,7 +257,7 @@ impl AiSettingsPanel {
                     "Awaiting background validation; checked again when preparing the send preview"
                 ))
             );
-            view = view.child(Input::new(&self.local_directory).id("ai-local-directory-path").aria_label(t(cx,"工作目录完整绝对路径", "Full absolute working directory path")))
+            view = view.child(crate::input_guard::exact(Input::new(&self.local_directory)).id("ai-local-directory-path").aria_label(t(cx,"工作目录完整绝对路径", "Full absolute working directory path")))
                 .child(div().flex().flex_wrap().gap_2()
                     .child(Button::new("ai-local-directory-choose").icon(IconName::Folder).ghost().label(t(cx,"选择目录…", "Choose folder…")).disabled(self.operation.is_some() || self.vault_prompt.is_some())
                         .on_click(cx.listener(|panel,_,window,cx| panel.choose_directory(window,cx))))

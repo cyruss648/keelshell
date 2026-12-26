@@ -141,33 +141,31 @@ pub(crate) fn mount_sized(
             .build()
             .unwrap_or_else(|error| panic!("runtime: {error}")),
     );
-    cx.update(|cx| {
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(width), px(height)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |window, cx| {
-                cx.new(|cx| {
-                    AiSettingsPanel::new(
-                        &catalog,
-                        &EphemeralCredentials::new(),
-                        runtime,
-                        std::env::temp_dir()
-                            .join(format!("keelshell-ai-settings-{}", uuid::Uuid::new_v4()))
-                            .join("vault.json"),
-                        window,
-                        cx,
-                    )
-                })
-            },
-        )
-        .unwrap_or_else(|error| panic!("settings window: {error}"))
-    })
+    crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(width), px(height)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |window, cx| {
+            cx.new(|cx| {
+                AiSettingsPanel::new(
+                    &catalog,
+                    &EphemeralCredentials::new(),
+                    runtime,
+                    std::env::temp_dir()
+                        .join(format!("keelshell-ai-settings-{}", uuid::Uuid::new_v4()))
+                        .join("vault.json"),
+                    window,
+                    cx,
+                )
+            })
+        },
+    )
+    .unwrap_or_else(|error| panic!("settings window: {error}"))
 }
 
 fn configure_http_stream(stream: &TcpStream) {
@@ -600,6 +598,96 @@ fn local_profile() -> NamedAiProfile {
     profile.endpoint = "https://api.openai.com/v1".into();
     profile.authentication = AiAuthentication::Bearer { credential: None };
     profile
+}
+
+#[gpui_kit::test]
+fn numeric_paste_preserves_api_budgets_and_local_cli_limits(cx: &mut TestAppContext) {
+    use gpui_kit::{ClipboardItem, component::WindowExt};
+
+    for (local, profile) in [(false, fixture_profile()), (true, local_profile())] {
+        let (handle, panel) = mount_sized(cx, profile, 1100., 2000.);
+        cx.update_window(handle, |_, window, cx| {
+            window.activate_window();
+            window.render_frame(cx);
+            let paste = if cfg!(target_os = "macos") {
+                "cmd-v"
+            } else {
+                "ctrl-v"
+            };
+            let settings = panel.read(cx);
+            let fields = if local {
+                vec![
+                    settings.local_timeout.clone(),
+                    settings.local_answer.clone(),
+                    settings.local_output.clone(),
+                ]
+            } else {
+                vec![
+                    settings.context_tokens.clone(),
+                    settings.output_tokens.clone(),
+                ]
+            };
+            for field in fields {
+                let original = field.read(cx).value();
+                field.read(cx).focus_handle(cx).focus(window, cx);
+                field.update(cx, |input, cx| input.select_all(window, cx));
+                window.render_frame(cx);
+                cx.write_to_clipboard(ClipboardItem::new_string("1\t28".into()));
+                window.press(paste, cx);
+                window.render_frame(cx);
+                assert_eq!(field.read(cx).value(), original);
+                assert!(!window.notifications(cx).is_empty());
+                field.update(cx, |input, cx| input.select_all(window, cx));
+                cx.write_to_clipboard(ClipboardItem::new_string("128".into()));
+                window.press(paste, cx);
+                window.render_frame(cx);
+                assert_eq!(field.read(cx).value(), "128");
+            }
+            assert!(panel.read(cx).operation.is_none());
+        })
+        .unwrap_or_else(|error| panic!("preserve exact AI limits: {error}"));
+    }
+}
+
+#[gpui_kit::test]
+fn local_cli_paste_preserves_exact_credentials_and_destinations(cx: &mut TestAppContext) {
+    use gpui_kit::{ClipboardItem, component::WindowExt};
+
+    let (handle, panel) = mount_sized(cx, local_profile(), 1100., 1800.);
+    cx.update_window(handle, |_, window, cx| {
+        window.activate_window();
+        window.render_frame(cx);
+        let paste = if cfg!(target_os = "macos") {
+            "cmd-v"
+        } else {
+            "ctrl-v"
+        };
+        for field in [
+            panel.read(cx).endpoint.clone(),
+            panel.read(cx).executable.clone(),
+            panel.read(cx).model.clone(),
+            panel.read(cx).key.clone(),
+        ] {
+            field.read(cx).focus_handle(cx).focus(window, cx);
+            field.update(cx, |input, cx| input.select_all(window, cx));
+            window.render_frame(cx);
+            let original = field.read(cx).value();
+            for invalid in ["left\tright", "left\nright", "left\rright"] {
+                cx.write_to_clipboard(ClipboardItem::new_string(invalid.into()));
+                window.press(paste, cx);
+                window.render_frame(cx);
+                assert_eq!(field.read(cx).value(), original);
+                assert!(!window.notifications(cx).is_empty());
+            }
+        }
+        let key = panel.read(cx).key.clone();
+        key.update(cx, |input, cx| input.select_all(window, cx));
+        cx.write_to_clipboard(ClipboardItem::new_string("fixture-key".into()));
+        window.press(paste, cx);
+        assert_eq!(key.read(cx).value(), "fixture-key");
+        assert!(panel.read(cx).operation.is_none());
+    })
+    .unwrap_or_else(|error| panic!("local CLI input guard: {error}"));
 }
 
 #[gpui_kit::test]

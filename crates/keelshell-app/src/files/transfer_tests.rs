@@ -623,48 +623,44 @@ fn mount_layout_scene(
     height: f32,
     show_assistant: bool,
 ) -> (AnyWindowHandle, Entity<FilesPanel>) {
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        let mut files = None;
-        let (window, _) = gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(width), px(height)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |window, cx| {
-                let panel = cx.new(|cx| {
-                    FilesPanel::new(
-                        session,
-                        "controlled file SSH".into(),
-                        runtime.clone(),
-                        window,
-                        cx,
-                    )
-                });
-                files = Some(panel.clone());
-                let assistant = cx.new(|cx| {
-                    crate::assistant::AssistantPanel::new(
-                        &keelshell_core::AiProfileCatalog::default(),
-                        &crate::ai_settings::EphemeralCredentials::default(),
-                        runtime,
-                        window,
-                        cx,
-                    )
-                });
-                cx.new(|_| FilesLayoutScene {
-                    files: panel,
-                    assistant,
-                    show_assistant,
-                })
-            },
-        )
-        .checked("mount production file panel with real assistant");
-        (window, files.checked_option("capture mounted files entity"))
-    })
+    cx.update(gpui_kit::init);
+    let (window, scene) = crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(width), px(height)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |window, cx| {
+            let panel = cx.new(|cx| {
+                FilesPanel::new(
+                    session,
+                    "controlled file SSH".into(),
+                    runtime.clone(),
+                    window,
+                    cx,
+                )
+            });
+            let assistant = cx.new(|cx| {
+                crate::assistant::AssistantPanel::new(
+                    &keelshell_core::AiProfileCatalog::default(),
+                    &crate::ai_settings::EphemeralCredentials::default(),
+                    runtime,
+                    window,
+                    cx,
+                )
+            });
+            cx.new(|_| FilesLayoutScene {
+                files: panel,
+                assistant,
+                show_assistant,
+            })
+        },
+    )
+    .checked("mount production file panel with real assistant");
+    (window, scene.read_with(cx, |scene, _| scene.files.clone()))
 }
 
 #[gpui_kit::test]
@@ -826,21 +822,21 @@ fn mount(
     cx.update(|cx| {
         gpui_kit::init(cx);
         i18n::set_language(Language::ZhCn, cx);
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(1100.), px(440.)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |window, cx| {
-                cx.new(|cx| FilesPanel::new(session, "fixture SSH".into(), runtime, window, cx))
-            },
-        )
-        .checked("mount production FilesPanel")
-    })
+    });
+    crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(1100.), px(440.)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |window, cx| {
+            cx.new(|cx| FilesPanel::new(session, "fixture SSH".into(), runtime, window, cx))
+        },
+    )
+    .checked("mount production FilesPanel")
 }
 fn selected(path: &str, directory: bool) -> RemoteEntry {
     RemoteEntry {

@@ -271,9 +271,10 @@ pub(super) fn metadata(file: &File) -> io::Result<FileInfo> {
     let basic: FILE_BASIC_INFO = query(file, FileBasicInfo, Operation::QueryBasicInfo)?;
     let standard: FILE_STANDARD_INFO = query(file, FileStandardInfo, Operation::QueryStandardInfo)?;
     let identity: FILE_ID_INFO = query(file, FileIdInfo, Operation::QueryFileId)?;
+    let directory = standard.Directory != 0;
     if basic.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
-        || standard.DeletePending
-        || (!standard.Directory && standard.NumberOfLinks != 1)
+        || standard.DeletePending != 0
+        || (!directory && standard.NumberOfLinks != 1)
         || standard.EndOfFile < 0
     {
         return Err(invalid(
@@ -285,12 +286,12 @@ pub(super) fn metadata(file: &File) -> io::Result<FileInfo> {
             volume: identity.VolumeSerialNumber,
             file: identity.FileId.Identifier,
         },
-        bytes: if standard.Directory {
+        bytes: if directory {
             0
         } else {
             standard.EndOfFile as u64
         },
-        directory: standard.Directory,
+        directory,
         links: standard.NumberOfLinks,
         attributes: basic.FileAttributes,
         created: basic.CreationTime,
@@ -333,9 +334,9 @@ pub(super) fn entries(parent: &File) -> io::Result<Vec<String>> {
                 storage.as_mut_ptr().cast(),
                 (storage.len() * size_of::<u64>()) as u32,
                 FileNamesInformation,
-                false,
+                u8::from(false),
                 ptr::null(),
-                restart,
+                u8::from(restart),
             )
         };
         if status == STATUS_NO_MORE_FILES {
@@ -400,7 +401,7 @@ pub(super) fn rename_no_replace(source: &File, parent: &File, name: &str) -> io:
     // header and exact UTF-16 tail. ReplaceIfExists remains false; RootDirectory
     // is a borrowed actual directory, and name is one previously checked child.
     unsafe {
-        (*information).Anonymous.ReplaceIfExists = false;
+        (*information).Anonymous.ReplaceIfExists = u8::from(false);
         (*information).RootDirectory = parent.as_raw_handle();
         (*information).FileNameLength = (name.len() * size_of::<u16>()) as u32;
         ptr::copy_nonoverlapping(

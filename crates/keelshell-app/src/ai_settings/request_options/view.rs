@@ -43,7 +43,7 @@ impl AiSettingsPanel {
                 .gap_1()
                 .child(super::super::view::label(cx, "请求头名称", "Header name"))
                 .child(
-                    Input::new(&h.name)
+                    crate::input_guard::exact(Input::new(&h.name))
                         .id(("ai-header-name", index))
                         .aria_label(t(cx, "请求头名称", "Header name")),
                 );
@@ -93,7 +93,7 @@ impl AiSettingsPanel {
                     "Environment variable name (name only)",
                 ));
                 row = row.child(
-                    Input::new(&h.reference)
+                    crate::input_guard::exact(Input::new(&h.reference))
                         .id(("ai-header-reference", index))
                         .aria_label(t(cx, "环境变量名称", "Environment variable name")),
                 );
@@ -104,13 +104,13 @@ impl AiSettingsPanel {
                     "Secret value (temporary or unlocked)",
                 ));
                 row = row.child(
-                    Input::new(&h.value)
+                    crate::input_guard::exact(Input::new(&h.value))
                         .id(("ai-header-value", index))
                         .aria_label(t(cx, "请求头秘密值", "Header secret value")),
                 );
                 if h.source == Source::Vault {
                     row = row.child(
-                        Input::new(&h.reference)
+                        crate::input_guard::exact(Input::new(&h.reference))
                             .id(("ai-header-vault-id", index))
                             .aria_label(t(cx, "凭据库 UUID", "Vault UUID")),
                     );
@@ -158,7 +158,7 @@ impl AiSettingsPanel {
         }
         view = view.child(route);
         if editor.proxy {
-            view = view.child(super::super::view::label(cx, "代理地址：http(s)://、socks5:// 或 socks5h://；不接受 URL 密码、路径和查询", "Proxy origin: http(s)://, socks5:// or socks5h://; no URL credentials, paths or queries")).child(Input::new(&editor.proxy_url).id("ai-proxy-url").aria_label(t(cx, "代理地址", "Proxy URL")));
+            view = view.child(super::super::view::label(cx, "代理地址：http(s)://、socks5:// 或 socks5h://；不接受 URL 密码、路径和查询", "Proxy origin: http(s)://, socks5:// or socks5h://; no URL credentials, paths or queries")).child(crate::input_guard::exact(Input::new(&editor.proxy_url)).id("ai-proxy-url").aria_label(t(cx, "代理地址", "Proxy URL")));
             view = view.child(
                 Button::new("ai-proxy-auth-toggle")
                     .ghost()
@@ -201,7 +201,7 @@ impl AiSettingsPanel {
                         "Environment variable name (username/password JSON value)",
                     ));
                     view = view.child(
-                        Input::new(&editor.proxy_reference)
+                        crate::input_guard::exact(Input::new(&editor.proxy_reference))
                             .id("ai-proxy-env")
                             .aria_label(t(
                                 cx,
@@ -217,19 +217,19 @@ impl AiSettingsPanel {
                             "Proxy username",
                         ))
                         .child(
-                            Input::new(&editor.username)
+                            crate::input_guard::exact(Input::new(&editor.username))
                                 .id("ai-proxy-username")
                                 .aria_label(t(cx, "代理用户名", "Proxy username")),
                         )
                         .child(super::super::view::label(cx, "代理密码", "Proxy password"))
                         .child(
-                            Input::new(&editor.password)
+                            crate::input_guard::exact(Input::new(&editor.password))
                                 .id("ai-proxy-password")
                                 .aria_label(t(cx, "代理密码", "Proxy password")),
                         );
                     if editor.proxy_source == Source::Vault {
                         view = view.child(
-                            Input::new(&editor.proxy_reference)
+                            crate::input_guard::exact(Input::new(&editor.proxy_reference))
                                 .id("ai-proxy-vault-id")
                                 .aria_label(t(cx, "代理凭据 UUID", "Proxy credential UUID")),
                         );

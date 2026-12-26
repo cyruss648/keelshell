@@ -483,11 +483,9 @@ impl SshSession {
     {
         let timeout = options.timeout;
         let routes = ForwardRoutes::default();
-        let config = client::Config {
-            keepalive_interval: Some(Duration::from_secs(30)),
-            keepalive_max: 3,
-            ..Default::default()
-        };
+        let mut config = client::Config::default();
+        config.keepalive_interval = Some(Duration::from_secs(30));
+        config.keepalive_max = 3;
         let state = ConnectionMonitor::new();
         let mut handle = client::connect_stream(
             Arc::new(config),
@@ -637,31 +635,26 @@ impl SshSession {
             let connection = self.state.clone();
             let task = tokio::spawn(async move {
                 while let Some(message) = reader.wait().await {
-                    let event = match message {
+                    match message {
                         ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. } => {
-                            Some(SessionEvent::Data(data.to_vec()))
+                            if enqueue_shell_data(&tx, &data).await.is_err() {
+                                observed.cancel();
+                                return;
+                            }
                         }
                         ChannelMsg::ExitStatus { exit_status } => {
                             observed.observe(ShellEnd::Exited { code: exit_status });
-                            None
                         }
                         ChannelMsg::ExitSignal { signal_name, .. } => {
                             observed.observe(ShellEnd::Signalled {
                                 signal: lifecycle::signal_name(&signal_name),
                             });
-                            None
                         }
                         ChannelMsg::Close => {
                             observed.channel_closed();
                             break;
                         }
-                        _ => None,
-                    };
-                    if let Some(event) = event
-                        && tx.send(event).await.is_err()
-                    {
-                        observed.cancel();
-                        return;
+                        _ => {}
                     }
                 }
                 if observed.completion().is_none() {
@@ -1096,7 +1089,24 @@ impl SshSession {
     }
 }
 
+const SHELL_DATA_LIMIT: usize = 32 * 1024;
+
+// russh can coalesce an entire receive window into one message. Reserve a
+// queue slot before copying each chunk. The shell owns this single producer,
+// so close/drop can abort a blocked reservation and exit cannot overtake data.
+async fn enqueue_shell_data(
+    tx: &mpsc::Sender<SessionEvent>,
+    data: &[u8],
+) -> std::result::Result<(), mpsc::error::SendError<()>> {
+    for chunk in data.chunks(SHELL_DATA_LIMIT) {
+        let slot = tx.reserve().await?;
+        slot.send(SessionEvent::Data(chunk.to_vec()));
+    }
+    Ok(())
+}
+
 /// An interactive SSH shell with a bounded event receiver.
+/// Each data event carries between one byte and 32 KiB, in channel order.
 pub struct SshShell {
     monitor: Arc<ShellMonitor>,
     writer: Arc<ChannelWriteHalf<client::Msg>>,
@@ -1504,6 +1514,43 @@ mod tests {
     use russh::client;
     use tokio::sync::{mpsc, oneshot};
     use zeroize::Zeroizing;
+
+    #[test]
+    fn shell_output_skips_empty_data_and_releases_a_blocked_reservation() {
+        use std::{
+            pin::pin,
+            task::{Context, Poll, Waker},
+        };
+
+        let mut cx = Context::from_waker(Waker::noop());
+        let input = vec![0x55; super::SHELL_DATA_LIMIT + 1];
+        for close_receiver in [false, true] {
+            let (tx, mut rx) = mpsc::channel(1);
+            assert!(matches!(
+                pin!(super::enqueue_shell_data(&tx, &[])).poll(&mut cx),
+                Poll::Ready(Ok(()))
+            ));
+            assert!(rx.is_empty());
+            {
+                let mut send = pin!(super::enqueue_shell_data(&tx, &input));
+                assert!(send.as_mut().poll(&mut cx).is_pending());
+                assert_eq!(rx.len(), 1);
+                if close_receiver {
+                    rx.close();
+                    assert!(matches!(send.poll(&mut cx), Poll::Ready(Err(_))));
+                }
+                // Dropping the pending future models aborting the reader task.
+            }
+            let Ok(super::SessionEvent::Data(first)) = rx.try_recv() else {
+                panic!("expected the admitted prefix");
+            };
+            assert_eq!(first, input[..super::SHELL_DATA_LIMIT]);
+            assert!(rx.is_empty());
+            if !close_receiver {
+                assert!(tx.try_reserve().is_ok());
+            }
+        }
+    }
 
     #[test]
     fn keyboard_interactive_answers_are_bounded_and_ordered() {

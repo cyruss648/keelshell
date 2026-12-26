@@ -75,28 +75,26 @@ fn long_confirmation_keeps_both_actions_inside_the_file_panel(cx: &mut TestAppCo
         "{message}{}",
         "\nAdditional reviewed directory entry.".repeat(40)
     );
-    let (window, panel) = cx.update(|cx| {
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(1440.), px(900.)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |_, cx| {
-                cx.new(|_| ConfirmationFixture {
-                    width: 1408.,
-                    message,
-                    scroll: gpui_kit::ScrollHandle::new(),
-                    confirmations: 0,
-                    cancellations: 0,
-                })
-            },
-        )
-        .unwrap_or_else(|error| panic!("confirmation test window: {error}"))
-    });
+    let (window, panel) = crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(1440.), px(900.)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |_, cx| {
+            cx.new(|_| ConfirmationFixture {
+                width: 1408.,
+                message,
+                scroll: gpui_kit::ScrollHandle::new(),
+                confirmations: 0,
+                cancellations: 0,
+            })
+        },
+    )
+    .unwrap_or_else(|error| panic!("confirmation test window: {error}"));
     for width in [1408., 760., 480.] {
         for language in [keelshell_core::Language::ZhCn, keelshell_core::Language::En] {
             cx.update_window(window, |_, window, cx| {
@@ -162,28 +160,26 @@ fn multiline_review_has_a_real_scroll_range_and_wheel_reaches_the_end(cx: &mut T
     original_lines.push(format!("SHA-256: {}", "a".repeat(64)));
     original_lines.push("END-OF-COMPLETE-REVIEW-中文".into());
     let message = original_lines.join("\n");
-    let (window, panel) = cx.update(|cx| {
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(900.), px(580.)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |_, cx| {
-                cx.new(|_| ConfirmationFixture {
-                    width: 868.,
-                    message,
-                    scroll: gpui_kit::ScrollHandle::new(),
-                    confirmations: 0,
-                    cancellations: 0,
-                })
-            },
-        )
-        .unwrap_or_else(|error| panic!("review scroll fixture: {error}"))
-    });
+    let (window, panel) = crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(900.), px(580.)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |_, cx| {
+            cx.new(|_| ConfirmationFixture {
+                width: 868.,
+                message,
+                scroll: gpui_kit::ScrollHandle::new(),
+                confirmations: 0,
+                cancellations: 0,
+            })
+        },
+    )
+    .unwrap_or_else(|error| panic!("review scroll fixture: {error}"));
     for (width, height) in [(900., 580.), (1440., 900.)] {
         for language in [keelshell_core::Language::ZhCn, keelshell_core::Language::En] {
             for theme in [
@@ -258,28 +254,26 @@ fn independent_large_literal_review_uses_reversible_coordinate_wheels(cx: &mut T
     lines.push(String::new());
     let message = lines.join("\n");
     assert!(message.len() > 96 * 1024 && message.len() < 128 * 1024);
-    let (window, panel) = cx.update(|cx| {
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(900.), px(580.)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |_, cx| {
-                cx.new(|_| ConfirmationFixture {
-                    width: 480.,
-                    message,
-                    scroll: gpui_kit::ScrollHandle::new(),
-                    confirmations: 0,
-                    cancellations: 0,
-                })
-            },
-        )
-        .unwrap_or_else(|error| panic!("independent large literal review: {error}"))
-    });
+    let (window, panel) = crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(900.), px(580.)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |_, cx| {
+            cx.new(|_| ConfirmationFixture {
+                width: 480.,
+                message,
+                scroll: gpui_kit::ScrollHandle::new(),
+                confirmations: 0,
+                cancellations: 0,
+            })
+        },
+    )
+    .unwrap_or_else(|error| panic!("independent large literal review: {error}"));
     for language in [keelshell_core::Language::ZhCn, keelshell_core::Language::En] {
         cx.update_window(window, |_, window, cx| {
             crate::i18n::set_language(language, cx);

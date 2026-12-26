@@ -594,7 +594,7 @@ async fn request_options_real_settings_apply_uses_same_proxy_for_discovery_test_
         window.click("prepare-request", cx);
     })
     .unwrap_or_else(|error| panic!("review UI options: {error}"));
-    assistant.read_with(cx, |panel, cx| {
+    let reviewed_options = assistant.read_with(cx, |panel, cx| {
         let prepared = panel
             .prepared
             .as_ref()
@@ -611,10 +611,14 @@ async fn request_options_real_settings_apply_uses_same_proxy_for_discovery_test_
             assert!(!summary.contains(secret));
             assert!(!prepared.preview_json().contains(secret));
         }
+        summary
     });
     let mut exchange = None;
     cx.update_window(assistant_handle, |_, window, cx| {
         window.render_frame(cx);
+        let options = window.find("assistant-request-options");
+        assert_eq!(options.role(), Some(gpui_kit::accesskit::Role::Label));
+        assert_eq!(options.value(), Some(reviewed_options.as_str()));
         window.scroll(
             "assistant-scroll",
             gpui_kit::ScrollDelta::Lines(point(0., -1000.)),
@@ -635,6 +639,12 @@ async fn request_options_real_settings_apply_uses_same_proxy_for_discovery_test_
         "validated Ask request arrived before release"
     );
     assert!(assistant.read_with(cx, |panel, _| panel.busy));
+    cx.update_window(assistant_handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("assistant-request-destination").is_none());
+        assert!(window.try_find("assistant-request-options").is_none());
+    })
+    .expect("confirmed requests leave no routing preview while in flight");
     exchange.release_reply();
     cx.wait_for(assistant_handle, Duration::from_secs(5), |_, cx| {
         !assistant.read(cx).busy
@@ -705,7 +715,8 @@ fn request_options_credential_change_on_inactive_profile_revokes_review(cx: &mut
             name: "x-project".into(),
             value_ref: reference.clone(),
         });
-        let mut credentials = panel.credentials.clone();
+        let original_credentials = panel.credentials.clone();
+        let mut credentials = original_credentials.clone();
         credentials.insert_request(
             inactive,
             SecretPurpose::Header("x-project".into()),
@@ -715,6 +726,20 @@ fn request_options_credential_change_on_inactive_profile_revokes_review(cx: &mut
         panel.set_profiles(&profiles, &credentials, cx);
         assert!(panel.prepared.is_none());
         assert!(panel.request_revision > revision);
+        panel.prepare(cx);
+        let reviewed = panel.prepared_review_id;
+        assert!(reviewed.is_some());
+        panel.replace_profiles(&profiles, &credentials, cx);
+        assert_eq!(panel.prepared_review_id, reviewed);
+        // Reloading a catalog can remove just one inactive header secret.
+        // The selected model and its key have not changed.
+        let revision = panel.request_revision;
+        panel.replace_profiles(&profiles, &original_credentials, cx);
+        assert!(panel.prepared.is_none());
+        assert!(panel.prepared_review_id.is_none());
+        assert!(!panel.preview);
+        assert_eq!(panel.request_revision, revision.wrapping_add(1));
+        panel.replace_profiles(&profiles, &credentials, cx);
         panel.set_context(
             "synthetic-inactive-secret".into(),
             "host".into(),
@@ -779,24 +804,22 @@ fn mount_with_size(
             .build()
             .unwrap_or_else(|error| panic!("test runtime: {error}")),
     );
-    let fixture = cx.update(|cx| {
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    size(px(width), px(height)),
-                ))),
-                ..Default::default()
-            },
-            cx,
-            |window, cx| {
-                cx.new(|cx| {
-                    AssistantPanel::new(&catalog, &EphemeralCredentials::new(), runtime, window, cx)
-                })
-            },
-        )
-        .unwrap_or_else(|error| panic!("assistant window: {error}"))
-    });
+    let fixture = crate::open_test_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(width), px(height)),
+            ))),
+            ..Default::default()
+        },
+        cx,
+        move |window, cx| {
+            cx.new(|cx| {
+                AssistantPanel::new(&catalog, &EphemeralCredentials::new(), runtime, window, cx)
+            })
+        },
+    )
+    .unwrap_or_else(|error| panic!("assistant window: {error}"));
     cx.update_window(fixture.0, |_, window, cx| {
         fixture.1.update(cx, |panel, cx| {
             panel.prompt.update(cx, |prompt, cx| {
@@ -1464,6 +1487,9 @@ async fn approved_send_delivers_delayed_tokio_reply_after_gpui_waits(cx: &mut Te
         preview,
         "only the exact approved payload reaches the provider"
     );
+    let payload: serde_json::Value =
+        serde_json::from_str(&preview).unwrap_or_else(|error| panic!("preview JSON: {error}"));
+    assert_eq!(payload["stream"], serde_json::Value::Bool(true));
 }
 
 #[test]
@@ -1541,7 +1567,26 @@ fn diagnostic_plan_buttons_only_emit_reviewable_text(cx: &mut TestAppContext) {
     });
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
+        // The verified reply schedules its scroll anchor on the next native
+        // frame. The test window has no platform frame clock.
+        window.simulate_next_frame(cx);
+        window.render_frame(cx);
+        let viewport = window.find("assistant-scroll").bounds();
+        let build = window.find("build-diagnostic-plan").bounds();
+        assert!(
+            build.is_contained_within(&viewport),
+            "{build:?} outside {viewport:?}"
+        );
         window.click("build-diagnostic-plan", cx);
+        assert!(panel.read(cx).diagnostic_plan.is_some());
+    })
+    .unwrap_or_else(|error| panic!("build diagnostic plan: {error}"));
+    cx.run_until_parked();
+    assert!(
+        observed.lock().unwrap().is_none(),
+        "building a plan cannot emit a suggestion"
+    );
+    cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         // The generated plan extends the scrollable response; exercise the
         // visible control through the same scrolling path as a user.
@@ -1551,6 +1596,12 @@ fn diagnostic_plan_buttons_only_emit_reviewable_text(cx: &mut TestAppContext) {
             cx,
         );
         window.render_frame(cx);
+        let viewport = window.find("assistant-scroll").bounds();
+        let step = window.find(("review-diagnostic-step", 0_usize)).bounds();
+        assert!(
+            step.is_contained_within(&viewport),
+            "{step:?} outside {viewport:?}"
+        );
         window.click(("review-diagnostic-step", 0_usize), cx);
     })
     .unwrap_or_else(|error| panic!("diagnostic plan buttons: {error}"));
@@ -1650,6 +1701,102 @@ fn owned_selected_directory_path(root: &std::path::Path) -> std::path::PathBuf {
     #[cfg(not(unix))]
     let path = root.to_path_buf();
     path
+}
+
+#[gpui_kit::test]
+fn request_preview_destination_is_readable_once_in_both_languages(cx: &mut TestAppContext) {
+    use keelshell_core::AiLocalAgent;
+
+    let (handle, panel) = mount_with_size(cx, 306., 580.);
+    let endpoint = format!("https://provider.example/{}/v1", "x".repeat(144));
+    for agent in [
+        Some(AiLocalAgent::ClaudeCode),
+        Some(AiLocalAgent::Codex),
+        None,
+    ] {
+        let mut config = agent.map_or_else(|| profile("API"), local_profile);
+        config.endpoint = endpoint.clone();
+        let exact = panel.update(cx, |panel, cx| {
+            let key = agent.map(|_| Zeroizing::new("synthetic-preview-key".into()));
+            panel.set_profile(Some(config), key, cx);
+            panel.prepare(cx);
+            panel
+                .prepared
+                .as_ref()
+                .expect("prepared review")
+                .preview_json()
+                .to_owned()
+        });
+        cx.update_window(handle, |_, window, cx| {
+            for language in [Language::ZhCn, Language::En] {
+                set_language(language, cx);
+                panel.update(cx, |panel, cx| panel.refresh_locale(window, cx));
+                window.render_frame(cx);
+                let viewport = window.find("assistant-scroll").bounds();
+                let destination = window
+                    .try_find("assistant-request-destination")
+                    .expect("the visible destination needs a dedicated accessible value");
+                let scroll = panel.read(cx).content_scroll.clone();
+                let y = scroll.offset().y + viewport.top() - destination.bounds().top();
+                scroll.set_offset(point(px(0.), y));
+                window.render_frame(cx);
+                let destination = window.find("assistant-request-destination");
+                let expected = match language {
+                    Language::ZhCn => format!("发送至：{endpoint}"),
+                    Language::En => format!("Destination: {endpoint}"),
+                };
+                assert_eq!(destination.role(), Some(gpui_kit::accesskit::Role::Label));
+                assert_eq!(destination.value(), Some(expected.as_str()));
+                let rendered = gpui_kit::base::test_support::texts(window);
+                assert!(rendered.iter().any(|text| {
+                    text.visible() && text.path() == destination.path() && text.text() == expected
+                }));
+                assert!(destination.label().is_none());
+                let summary = window.find("assistant-request-review-summary");
+                assert!(!summary.label().expect("review summary").contains(&endpoint));
+                assert!(
+                    destination.visible() && destination.bounds().is_contained_within(&viewport)
+                );
+                assert!(destination.bounds().size.height > px(40.), "long URL wraps");
+                let preview = window.find("assistant-request-full-preview").bounds();
+                assert!(summary.bounds().bottom() <= destination.bounds().top());
+                assert!(destination.bounds().bottom() <= preview.top());
+                let options = window.try_find("assistant-request-options");
+                if agent.is_some() {
+                    assert!(options.is_none(), "no empty CLI routing label");
+                } else {
+                    let options = options.expect("API route preview");
+                    assert_eq!(options.role(), Some(gpui_kit::accesskit::Role::Label));
+                    let value = options.value().expect("accessible route");
+                    assert!(rendered.iter().any(|text| {
+                        text.visible() && text.path() == options.path() && text.text() == value
+                    }));
+                    assert!(value.contains(if language == Language::En {
+                        "Proxy authentication"
+                    } else {
+                        "代理认证"
+                    }));
+                    assert!(options.bounds().top() >= destination.bounds().bottom());
+                    assert!(options.bounds().bottom() <= preview.top());
+                }
+                assert!(window.find("send-approved-request").visible());
+                assert_eq!(
+                    panel
+                        .read(cx)
+                        .prepared
+                        .as_ref()
+                        .expect("same review")
+                        .preview_json(),
+                    exact
+                );
+            }
+            panel.update(cx, |panel, cx| panel.invalidate_request(cx));
+            window.render_frame(cx);
+            assert!(window.try_find("assistant-request-destination").is_none());
+            assert!(window.try_find("assistant-request-options").is_none());
+        })
+        .expect("review destination");
+    }
 }
 
 #[gpui_kit::test]
@@ -2504,6 +2651,60 @@ fn assistant_workflow_surface_separates_capture_preview_reply_and_knowledge_revi
         );
     })
     .unwrap_or_else(|error| panic!("assistant workflow surface: {error}"));
+}
+
+#[gpui_kit::test]
+fn assistant_header_keeps_the_library_and_safety_cue_inside_the_bilingual_sidebar(
+    cx: &mut TestAppContext,
+) {
+    // The 900 px desktop workspace gives the assistant 34% of its width.
+    let (window, panel) = mount_with_size(cx, 306., 580.);
+    for width in [306., 360., 240., 720.] {
+        cx.simulate_window_resize(window, size(px(width), px(580.)));
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            assert_eq!(window.viewport_size(), size(px(width), px(580.)));
+            for language in [Language::ZhCn, Language::En] {
+                set_language(language, cx);
+                for agent in [false, true] {
+                    panel.update(cx, |panel, cx| {
+                        panel.agent.mode = agent;
+                        panel.refresh_locale(window, cx);
+                        panel.content_scroll.set_offset(point(px(0.), px(0.)));
+                    });
+                    window.render_frame(cx);
+                    let header = window.find("assistant-header").bounds();
+                    let scroll = window.find("assistant-scroll").bounds();
+                    let mut previous = Vec::new();
+                    for id in [
+                        "assistant-header-icon",
+                        "assistant-header-title",
+                        "open-knowledge-library",
+                        "assistant-header-description",
+                        "assistant-safety-summary",
+                    ] {
+                        let node = window.find(id);
+                        let bounds = node.bounds();
+                        assert!(
+                            node.visible()
+                                && bounds.is_contained_within(&header)
+                                && bounds.is_contained_within(&scroll),
+                            "{width}/{language:?}/agent={agent} clipped {id}: {bounds:?} in {header:?} / {scroll:?}"
+                        );
+                        for (other, rect) in &previous {
+                            assert!(
+                                !bounds.intersects(rect),
+                                "{width}/{language:?}/agent={agent} overlap {id} and {other}"
+                            );
+                        }
+                        previous.push((id, bounds));
+                    }
+                    let warning = window.find("assistant-safety-text");
+                    assert!(warning.visible() && warning.bounds().is_contained_within(&header));
+                }
+            }
+        }).unwrap_or_else(|error| panic!("assistant header: {error}"));
+    }
 }
 
 #[gpui_kit::test]

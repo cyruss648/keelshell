@@ -337,7 +337,11 @@ impl Workspace {
                 .gap_1()
                 .min_w_0()
                 .child(div().text_xs().text_color(rgb(visual.muted)).child(label))
-                .child(Input::new(state).id(id).aria_label(label))
+                .child(
+                    crate::input_guard::exact(Input::new(state))
+                        .id(id)
+                        .aria_label(label),
+                )
         };
         let auth_label = if self.quick_password {
             t(

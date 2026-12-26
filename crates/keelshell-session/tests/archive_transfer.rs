@@ -19,7 +19,8 @@ use keelshell_session::{
 use russh::keys::{HashAlg, PrivateKey, ssh_key::Algorithm};
 use russh::{Channel, ChannelId, server};
 use russh_sftp::protocol::{
-    Attrs, Data, FileAttributes, Handle, Name, OpenFlags, Packet, Status, StatusCode, Version,
+    Attrs, Data, FileAttributes, Handle, Name, OpenFlags, Packet, SftpHandle, Status, StatusCode,
+    Version,
 };
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
@@ -67,7 +68,7 @@ impl russh_sftp::server::Handler for ArchiveFilesystem {
     async fn lstat(&mut self, id: u32, path: String) -> Result<Attrs, StatusCode> {
         self.inner.lstat(id, path).await
     }
-    async fn fstat(&mut self, id: u32, handle: String) -> Result<Attrs, StatusCode> {
+    async fn fstat(&mut self, id: u32, handle: SftpHandle) -> Result<Attrs, StatusCode> {
         self.inner.fstat(id, handle).await
     }
     async fn open(
@@ -89,13 +90,13 @@ impl russh_sftp::server::Handler for ArchiveFilesystem {
         }
         self.inner.open(id, filename, flags, attrs).await
     }
-    async fn close(&mut self, id: u32, handle: String) -> Result<Status, StatusCode> {
+    async fn close(&mut self, id: u32, handle: SftpHandle) -> Result<Status, StatusCode> {
         self.inner.close(id, handle).await
     }
     async fn read(
         &mut self,
         id: u32,
-        handle: String,
+        handle: SftpHandle,
         offset: u64,
         length: u32,
     ) -> Result<Data, StatusCode> {
@@ -104,7 +105,7 @@ impl russh_sftp::server::Handler for ArchiveFilesystem {
     async fn write(
         &mut self,
         id: u32,
-        handle: String,
+        handle: SftpHandle,
         offset: u64,
         bytes: Vec<u8>,
     ) -> Result<Status, StatusCode> {
@@ -219,12 +220,11 @@ impl Server {
     async fn start() -> TestResult<Self> {
         let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
         let fingerprint = key.public_key().fingerprint(HashAlg::Sha256).to_string();
-        let config = Arc::new(server::Config {
-            keys: vec![key],
-            auth_rejection_time: Duration::from_millis(1),
-            auth_rejection_time_initial: Some(Duration::from_millis(1)),
-            ..Default::default()
-        });
+        let mut config = server::Config::default();
+        config.keys = vec![key];
+        config.auth_rejection_time = Duration::from_millis(1);
+        config.auth_rejection_time_initial = Some(Duration::from_millis(1));
+        let config = Arc::new(config);
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
         let filesystem = sftp_fixture::Filesystem::default();

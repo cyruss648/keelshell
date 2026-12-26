@@ -262,8 +262,9 @@ impl AiClient {
         }
         let parsed = parse_assistant_response(&body, protocol, api_key)?;
         // A provider may echo the authorization key. Never reflect that key into UI.
-        let (text, _) = Redactor::new(&secrets.into_iter().chain(api_key).collect::<Vec<_>>())
-            .redact(&parsed.text);
+        let text = Redactor::new(&secrets.into_iter().chain(api_key).collect::<Vec<_>>())
+            .redact_bounded(&parsed.text, self.max_response_bytes)
+            .ok_or(AiError::ResponseTooLarge)?;
         Ok(AssistantReply { text })
     }
 }
@@ -357,15 +358,23 @@ fn parse_chat_response(
     {
         return Err(AiError::InvalidResponse);
     }
-    let message = response
+    let choice = response
         .choices
         .into_iter()
         .next()
-        .ok_or(AiError::EmptyReply)?
-        .message;
-    let text = message.content.ok_or(AiError::EmptyReply)?;
+        .ok_or(AiError::EmptyReply)?;
+    let text = choice.message.content.ok_or(AiError::EmptyReply)?;
     if text.trim().is_empty() {
         return Err(AiError::EmptyReply);
+    }
+    if choice
+        .finish_reason
+        .as_deref()
+        .is_some_and(|reason| reason != "stop")
+        || choice.message.refusal.is_some()
+        || response.error.is_some()
+    {
+        return Err(AiError::InvalidResponse);
     }
     Ok(ParsedAssistantResponse {
         text,
@@ -397,6 +406,15 @@ fn parse_responses_response(
         .collect::<String>();
     if text.trim().is_empty() {
         return Err(AiError::EmptyReply);
+    }
+    if response
+        .status
+        .as_deref()
+        .is_some_and(|state| state != "completed")
+        || response.incomplete_details.is_some()
+        || response.error.is_some()
+    {
+        return Err(AiError::InvalidResponse);
     }
     Ok(ParsedAssistantResponse {
         text,
@@ -434,6 +452,14 @@ fn parse_anthropic_response(
     if text.trim().is_empty() {
         return Err(AiError::EmptyReply);
     }
+    if response
+        .stop_reason
+        .as_deref()
+        .is_some_and(|reason| reason != "end_turn")
+        || response.error.is_some()
+    {
+        return Err(AiError::InvalidResponse);
+    }
     Ok(ParsedAssistantResponse {
         text,
         model: response.model,
@@ -442,20 +468,26 @@ fn parse_anthropic_response(
 
 #[derive(Deserialize)]
 struct ChatResponse {
+    error: Option<serde_json::Value>,
     choices: Vec<Choice>,
     model: Option<String>,
 }
 #[derive(Deserialize)]
 struct Choice {
+    finish_reason: Option<String>,
     message: Message,
 }
 #[derive(Deserialize)]
 struct Message {
+    refusal: Option<String>,
     content: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct ResponsesResponse {
+    status: Option<String>,
+    incomplete_details: Option<serde_json::Value>,
+    error: Option<serde_json::Value>,
     output: Vec<ResponsesOutput>,
     model: Option<String>,
 }
@@ -474,6 +506,8 @@ struct ResponsesContent {
 
 #[derive(Deserialize)]
 struct AnthropicResponse {
+    stop_reason: Option<String>,
+    error: Option<serde_json::Value>,
     role: String,
     content: Vec<AnthropicContent>,
     model: Option<String>,
@@ -489,6 +523,33 @@ struct AnthropicContent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn partial_json_fallback_with_explicit_failure_is_never_reviewable() {
+        for (protocol, payload) in [
+            (
+                ProviderProtocol::ChatCompletions,
+                r#"{"choices":[{"message":{"content":"partial"},"finish_reason":"length"}]}"#,
+            ),
+            (
+                ProviderProtocol::ChatCompletions,
+                r#"{"choices":[{"message":{"content":"partial","refusal":"declined"}}]}"#,
+            ),
+            (
+                ProviderProtocol::Responses,
+                r#"{"status":"incomplete","output":[{"type":"message","content":[{"type":"output_text","text":"partial"}]}]}"#,
+            ),
+            (
+                ProviderProtocol::AnthropicMessages,
+                r#"{"role":"assistant","stop_reason":"max_tokens","content":[{"type":"text","text":"partial"}]}"#,
+            ),
+        ] {
+            assert!(matches!(
+                parse_assistant_response(payload.as_bytes(), protocol, None),
+                Err(AiError::InvalidResponse)
+            ));
+        }
+    }
 
     #[test]
     fn unsupported_schemes_and_credentials_in_urls_are_rejected() {

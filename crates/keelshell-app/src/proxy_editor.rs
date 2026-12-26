@@ -174,7 +174,7 @@ impl Render for ProxyEditor {
                         .text_color(rgb(visual.muted))
                         .child(label.to_owned()),
                 )
-                .child(Input::new(state).id(id))
+                .child(crate::input_guard::exact(Input::new(state)).id(id))
         };
         div().id("proxy-editor").flex_shrink_0().test_support().min_w_0().p_3().rounded(px(8.)).bg(rgb(visual.canvas)).border_1().border_color(rgb(visual.border)).flex().flex_col().gap_2()
             .child(div().flex().items_center().gap_2()
