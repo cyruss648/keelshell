@@ -111,6 +111,11 @@ fn member_socket_fragmented_nonce_is_required_before_stop() {
         assert_eq!(fragmented.bytes_read, 17);
     }
     drop(server);
+    // The fragmented-authentication fixture intentionally uses nonblocking
+    // sockets to observe the gap. Switch the response side back to blocking
+    // mode before draining the complete response, otherwise read_to_end may
+    // report WouldBlock even though the peer has already been dropped.
+    client.set_nonblocking(false).unwrap();
     let mut response = Vec::new();
     client.read_to_end(&mut response).unwrap();
     assert_eq!(

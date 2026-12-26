@@ -1,12 +1,20 @@
 # KeelShell 功能状态与推进计划
 
-更新日期为 2026-12-10。
+更新日期为 2026-12-26。
+
+本次全量评审后的持续改造入口为[评审改造方案](REMEDIATION_PLAN.md)，当前批次证据见[2026-12-26 改造进度记录](testing/records/2026-12-26-full-review-remediation.md)。
 
 本文是 KeelShell 的功能级状态总表。它把源码实现、专项测试、限定原生观察和完整产品验收分开记录，方便新的 AI 会话直接接续。精确命令、原始输出和截图仍以 `docs/testing/records/` 为准，设计决定以 `docs/adr/` 为准，产品行为以 `docs/product/` 为准。
 
 ## 当前总览
 
-当前 `main` 的功能源码基线为 `49f46b7`，本批已完成窗口关闭审核、AI 审核命令片段保存、workspace 依赖集中化、一次性审核绑定、保存回调校验、会话生命周期投影、传输关闭门禁和 Windows CDB 离线诊断脚本收口。窗口专项为 19 项通过、0 项失败，受影响包严格 Clippy 通过。MCP 固定目标栏专项为 5 项通过、0 项失败，覆盖三套主题、明暗模式、中英文、900×580 和 1440×900 的 GPUI 回归。当前编辑器补验为 `review_viewport 12/12`、`conflict_merge 35/35`、`editor_format 20/20`，严格 Clippy 和隔离 macOS arm64 包构建通过。当前续接专项为命令审核目标 1 项、片段编辑器 11 项、AI 片段保存 10 项、审核绑定 3 项、session tabs 9 项、tooltip i18n 5 项、生命周期回归 4 项、审核绑定回收 1 项和 SSH bridge 15 项通过。
+## 2026-12-26 改造批次
+
+当前源码已完成首批可本地关闭问题。AI Unix socket 测试在响应读取前恢复阻塞模式，MCP owned output capture 使用仍有界的 5 秒 EOF 观察窗口。`keelshell-core` 与 `keelshell-session` 共用 host 校验规则，拒绝 URI 控制字符、命令行前缀、空白和非法 IPv6。workspace 工具栏加入有界横向滚动，并新增 480×580 宽度专项。当前改造后的完整门禁包括 Python `546 passed / 3 skipped`、app `1434 passed / 0 failed / 2 ignored`、严格 Clippy 和完整 controller 阶段通过。
+
+这些结果最高只达到 S1 工程证据。三平台原生桌面、真实供应商和外部 MCP、Zmodem strict `OO`、签名公证、安装升级回滚和辅助技术仍按[评审改造方案](REMEDIATION_PLAN.md)保持开放。
+
+当前 `main` 的评审源码基线为 `f249aafb5fcb7f7591478c46edc27c8ebb1c351a`。功能历史基线 `49f46b7` 仍保留在早期记录中，不代表当前 HEAD。本批的功能源码基线为 `49f46b7`，本批已完成窗口关闭审核、AI 审核命令片段保存、workspace 依赖集中化、一次性审核绑定、保存回调校验、会话生命周期投影、传输关闭门禁和 Windows CDB 离线诊断脚本收口。窗口专项为 19 项通过、0 项失败，受影响包严格 Clippy 通过。MCP 固定目标栏专项为 5 项通过、0 项失败，覆盖三套主题、明暗模式、中英文、900×580 和 1440×900 的 GPUI 回归。当前编辑器补验为 `review_viewport 12/12`、`conflict_merge 35/35`、`editor_format 20/20`，严格 Clippy 和隔离 macOS arm64 包构建通过。当前续接专项为命令审核目标 1 项、片段编辑器 11 项、AI 片段保存 10 项、审核绑定 3 项、session tabs 9 项、tooltip i18n 5 项、生命周期回归 4 项、审核绑定回收 1 项和 SSH bridge 15 项通过。
 
 2026-12-10 接续在 `4bef3522` 之上把空工作区改为连接库优先，快速连接保留为连接库工具栏和命令面板的显式入口。自有连接 JSON 的领域往返、生产按钮导入导出以及真实本机 loopback SSH 认证专项通过；测试素材由本机既有连接配置离线转换成 KeelShell 自有格式，没有新增外部格式导入功能，也没有复制密码字段。提交后 CI 的 macOS AI 隔离子进程夹具出现 pipe EOF 与 `try_wait` 时序竞争，`dd51d813` 修正夹具后完整门禁为 `3508 passed / 0 failed / 68 ignored`，三平台 `Quality` 与两条 Windows 专项全部成功。详见[2026-12-10 记录](testing/records/2026-12-10-landing-and-connection-json.md)。
 

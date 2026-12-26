@@ -121,7 +121,7 @@ pub use knowledge_context::{
 };
 pub use model::{
     AiSettings, AppState, AuthMethod, Connection, ImportReport, Language, SCHEMA_VERSION, Settings,
-    SnapshotRevision, Snippet, Theme,
+    SnapshotRevision, Snippet, Theme, validate_connection_host,
 };
 pub use network_diagnostic::{
     DIAGNOSTIC_REMOTE_SECONDS, MAX_DIAGNOSTIC_INPUT_BYTES, MAX_DIAGNOSTIC_OUTPUT_BYTES,

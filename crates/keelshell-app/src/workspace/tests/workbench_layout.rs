@@ -366,6 +366,30 @@ fn compact_toolbar_keeps_critical_actions_discoverable_and_terminal_usable(
 }
 
 #[gpui_kit::test]
+fn narrow_toolbar_exposes_a_bounded_horizontal_scroll_surface(cx: &mut TestAppContext) {
+    let fixture = mount_sized(cx, Vec::new(), 480., 580.);
+    let panes = attach_remote_panes(&fixture, cx);
+    cx.update_window(fixture.window, |_, window, cx| {
+        settle(window, cx);
+        let toolbar = window.find("workspace-toolbar").bounds();
+        assert_eq!(toolbar.size.width, px(480.));
+        assert!(window.find("toggle-navigation").visible());
+        assert!(window.find("toggle-assistant").visible());
+        window.scroll(
+            "workspace-toolbar",
+            ScrollDelta::Pixels(point(px(240.), px(0.))),
+            cx,
+        );
+        settle(window, cx);
+        assert!(window.find("workspace-toolbar").bounds().size.width <= px(480.));
+        assert!(window.find("toggle-navigation").visible());
+        assert!(window.find("toggle-assistant").visible());
+    })
+    .checked("exercise narrow toolbar scroll surface");
+    assert!(panes.iter().all(|pane| writes(pane).is_empty()));
+}
+
+#[gpui_kit::test]
 fn navigation_headers_expose_panel_semantics_and_token_geometry(cx: &mut TestAppContext) {
     let fixture = mount_sized(cx, Vec::new(), 900., 580.);
     let panes = attach_remote_panes(&fixture, cx);

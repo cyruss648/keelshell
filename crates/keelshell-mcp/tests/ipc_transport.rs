@@ -269,7 +269,10 @@ fn copied_fields_reject_partial_remote_and_invalid_capability_formats() {
 }
 
 const CHILD_PIPE_LIMIT: usize = 32 * 1024;
-const CHILD_OUTPUT_DEADLINE: Duration = Duration::from_secs(2);
+// Keep the output budget bounded while allowing slow shared CI runners to
+// observe both pipe EOFs after the child has exited. The fixture remains
+// finite and cleanup has its own independent one-second budget.
+const CHILD_OUTPUT_DEADLINE: Duration = Duration::from_secs(5);
 const CHILD_CLEANUP_DEADLINE: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

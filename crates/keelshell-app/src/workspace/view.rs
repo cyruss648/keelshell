@@ -1383,6 +1383,12 @@ impl Workspace {
             .flex_shrink_0()
             .flex()
             .items_center()
+            // Keep every action reachable when the window is narrower than
+            // the combined toolbar groups. Horizontal scrolling is preferable
+            // to silently clipping a command or its focus target.
+            .overflow_x_scroll()
+            .restrict_scroll_to_axis()
+            .whitespace_nowrap()
             .text_color(rgb(visual.text))
             .border_b_1()
             .border_color(rgb(visual.border))

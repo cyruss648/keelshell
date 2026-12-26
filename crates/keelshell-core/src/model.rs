@@ -133,20 +133,7 @@ impl Connection {
         }
         text("connection.name", &self.name, 120, false)?;
         text("connection.group", &self.group, 120, true)?;
-        text("connection.host", &self.host, 253, false)?;
-        if self.host.starts_with('-')
-            || self
-                .host
-                .chars()
-                .any(|c| c.is_whitespace() || "/\\@?#".contains(c))
-            || (self.host.contains(':') && self.host.parse::<std::net::Ipv6Addr>().is_err())
-            || self.host.contains(['[', ']'])
-        {
-            return Err(ValidationError::new(
-                "connection.host",
-                "must be a hostname or IP literal",
-            ));
-        }
+        validate_connection_host(&self.host)?;
         if self.port == 0 {
             return Err(ValidationError::new("connection.port", "must be nonzero"));
         }
@@ -213,6 +200,29 @@ impl Connection {
     pub(crate) fn endpoint_key(&self) -> (String, u16, &str) {
         (normalized_host(&self.host), self.port, &self.username)
     }
+}
+
+/// Validate a hostname or IP literal before it reaches a transport resolver.
+///
+/// This shared rule keeps persisted connection profiles and direct transport
+/// callers aligned. It rejects URI syntax, command-line-like prefixes,
+/// whitespace and malformed IPv6 while keeping ordinary DNS names and IP
+/// literals valid.
+pub fn validate_connection_host(host: &str) -> Result<(), ValidationError> {
+    text("connection.host", host, 253, false)?;
+    if host.starts_with('-')
+        || host
+            .chars()
+            .any(|c| c.is_whitespace() || "/\\@?#".contains(c))
+        || (host.contains(':') && host.parse::<std::net::Ipv6Addr>().is_err())
+        || host.contains(['[', ']'])
+    {
+        return Err(ValidationError::new(
+            "connection.host",
+            "must be a hostname or IP literal",
+        ));
+    }
+    Ok(())
 }
 
 /// A saved command template. Selecting one must not execute it automatically.
@@ -929,6 +939,37 @@ pub(crate) fn text(
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod host_tests {
+    use super::validate_connection_host;
+
+    #[test]
+    fn connection_host_validation_accepts_names_and_ip_literals() {
+        for host in ["example.internal", "10.0.0.8", "2001:db8::8"] {
+            assert!(validate_connection_host(host).is_ok(), "{host}");
+        }
+    }
+
+    #[test]
+    fn connection_host_validation_rejects_uri_and_command_syntax() {
+        for host in [
+            " example.internal",
+            "example.internal ",
+            "example internal",
+            "example/internal",
+            "example\\internal",
+            "example@internal",
+            "example?query",
+            "example#fragment",
+            "-example.internal",
+            "[2001:db8::8]",
+            "2001:db8::not-an-ip",
+        ] {
+            assert!(validate_connection_host(host).is_err(), "{host}");
+        }
+    }
 }
 
 #[cfg(test)]

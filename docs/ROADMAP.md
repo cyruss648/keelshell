@@ -1,12 +1,20 @@
-# 当前开发路线 — 2026-12-09
+# 当前开发路线 — 2026-12-26
 
 完整产品继续开发，FILE-05/M4、原生桌面和六目标发行仍开放。
 先读[当前交接](HANDOFF.md)，按[能力台账](product/CAPABILITIES.md)和各批精确记录接续。
 功能级完成项、待完成项、阶段出口和并行推进范围见[功能状态与推进计划](PROJECT_STATUS.md)。
+本次全量评审后的持续改造入口为[评审改造方案](REMEDIATION_PLAN.md)，进度和证据见[2026-12-26 改造进度记录](testing/records/2026-12-26-full-review-remediation.md)。当前评审源码基线为 `f249aafb5fcb7f7591478c46edc27c8ebb1c351a`。
 2026-11-17 版本保存在[前一批路线历史](ROADMAP_HISTORY_2026-11-17.md)。
 本次改写前原文逐字节保存在[本次路线历史](ROADMAP_HISTORY_2026-12-02.md)，
 SHA-256 为 `43c37301daf54260c50baead08b71ff49140bd4c96a0d45b3f82aa7b453d82d8`；
 历史状态不覆盖当前授权或精确源码回执。
+
+## 2026-12-26 评审改造批次
+
+- 已建立持续改造计划、FinalShell + AI 对标矩阵、S0–S6 证据层次和外部阻塞项记录。
+- 已修复 AI Unix socket 测试的 nonblocking `WouldBlock` 竞态，并将 MCP owned output capture 的 EOF 观察期限扩大到仍有界的 5 秒。两项聚焦测试重复验证通过。
+- 已统一 `keelshell-core` 与 `keelshell-session` 的 host 校验，新增非法 URI 字符、命令行前缀、空白和非法 IPv6 的边界测试。工具栏已加入有界横向滚动并取得 480×580 工程测试，连接管理器、文件区和三平台原生紧凑窗口仍开放。
+- 当前仍开放三平台原生主路径、AI 流式体验、真实供应商和外部 MCP、Zmodem strict `OO`、签名公证、安装升级回滚以及其他外部环境验收。
 
 ## 2026-12-10 当前批次
 

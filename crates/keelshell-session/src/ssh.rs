@@ -23,6 +23,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use keelshell_core::validate_connection_host;
 use russh::client;
 use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKeyOrCertificate, load_secret_key};
 use russh::{ChannelMsg, ChannelWriteHalf, Disconnect};
@@ -402,13 +403,14 @@ impl SshSession {
     }
 
     fn validate_options(options: &SshOptions) -> Result<()> {
-        if options.host.trim().is_empty()
-            || options.username.is_empty()
-            || options.port == 0
-            || options.timeout.is_zero()
-        {
+        if options.username.is_empty() || options.port == 0 || options.timeout.is_zero() {
             return Err(SessionError::Invalid(
                 "SSH host, user, port and timeout must be set",
+            ));
+        }
+        if validate_connection_host(&options.host).is_err() {
+            return Err(SessionError::Invalid(
+                "SSH host must be a hostname or IP literal",
             ));
         }
         if let Some(proxy) = &options.proxy {
@@ -1673,6 +1675,27 @@ mod tests {
         )
         .await;
         assert!(matches!(result, Err(SessionError::Invalid(_))));
+    }
+
+    #[test]
+    fn direct_options_reuse_core_host_validation() {
+        for host in [
+            " example.internal",
+            "example/internal",
+            "example@internal",
+            "[2001:db8::8]",
+            "2001:db8::not-an-ip",
+        ] {
+            let options = SshOptions::new(host, "operator");
+            assert!(
+                SshSession::validate_options(&options).is_err(),
+                "{host} must be rejected before DNS or TCP"
+            );
+        }
+        for host in ["example.internal", "10.0.0.8", "2001:db8::8"] {
+            let options = SshOptions::new(host, "operator");
+            assert!(SshSession::validate_options(&options).is_ok(), "{host}");
+        }
     }
 
     #[tokio::test]
