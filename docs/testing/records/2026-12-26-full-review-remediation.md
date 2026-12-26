@@ -4,7 +4,7 @@
 
 - 评审/改造基线：`f249aafb5fcb7f7591478c46edc27c8ebb1c351a`
 - 首批改造提交：`1d21f8ccb72418566e6c6f9ce75bf568ab3e8217`，已推送 `origin/main`
-- 第二批紧凑布局提交：`876a427db9145e2e0a2461e254858a6919ccd1ac`。文档回写提交：`fdd70ac765da3d54d596adc2b40a49b4bbdf6883`，两者待一并推送 `origin/main`
+- 第二批紧凑布局提交：`876a427db9145e2e0a2461e254858a6919ccd1ac`。文档回写提交：`fdd70ac765da3d54d596adc2b40a49b4bbdf6883`，后续证据修订提交 `eb4f60b17f9e97adac13eae045dda0afadad1fbd`，均已推送 `origin/main`
 - 分支：`main`
 - 工作树：启动时干净
 - 目标：按全量评审结论维护可持续改造计划，并关闭当前环境可修复问题
@@ -24,7 +24,7 @@
 | --- | --- | --- |
 | `python3 -B scripts/check.py` | 改造后当前源码完整阶段完成，无失败输出 | Python、Rust、Clippy、controller 和 workspace 测试 |
 | Python discovery | 546 passed，3 skipped | 本地工具和夹具 |
-| workspace Rust 主测试 | 改造前 1433 passed，改造后 app 主测试 1434 passed，0 failed，2 ignored | 当前源码，非完整原生验收 |
+| workspace Rust 主测试 | 改造前 1433 passed，首批改造后 1434 passed，第二批最终 app 主测试 1436 passed，0 failed，2 ignored | 当前源码，非完整原生验收 |
 | core/session 定向测试 | 改造前 684 passed，0 failed，4 ignored。改造后聚焦测试 687 passed，4 ignored | SSH/SFTP/forwarding 核心库和 host 校验 |
 | AI/MCP 定向重跑 | 重跑通过 | 真实供应商和真实 CLI 仍为 opt-in/ignored |
 | Git 状态 | `main` 与 `origin/main` 一致 | 当前源码来源 |
@@ -52,8 +52,8 @@
 | ID | 状态 | 记录 |
 | --- | --- | --- |
 | P3-01 | CLOSED | 主计划、PROJECT_STATUS 和 ROADMAP 已链接本记录，并已绑定改造提交 `1d21f8ccb72418566e6c6f9ce75bf568ab3e8217` |
-| P2-07 | PASSED_S1 | 两项时序修复已完成，AI/MCP 聚焦测试各重复 20/20 通过，改造后完整当前源码门禁已通过，app 主测试 1434 passed / 0 failed / 2 ignored |
-| P2-02 | PASSED_S1 | 工具栏加入有界横向滚动，新增 480×580 宽度测试，workbench 专项 13 passed |
+| P2-07 | PASSED_S1 | 两项时序修复已完成，AI/MCP 聚焦测试各重复 20/20 通过，最终完整当前源码门禁已通过，app 主测试 1436 passed / 0 failed / 2 ignored |
+| P2-02 | PASSED_S1 | 工具栏、连接列表、会话标签和文件区具备有界横向滚动或窄宽度约束，新增 480×580 文件区与标签测试，workbench 专项 13 passed |
 | P3-02 | PASSED_S1 | core 导出共享 host 校验，session 直接复用并增加边界测试。core/session 改造后聚焦测试 687 passed，4 ignored |
 | P1-01 | BLOCKED_EXTERNAL | 需要 Windows/Linux 实体桌面和完整 macOS 矩阵 |
 | P1-03 | BLOCKED_EXTERNAL | 需要真实供应商账户和网络 |
@@ -71,9 +71,9 @@
 
 ## 下一轮执行顺序
 
-1. 将本批源码和文档冻结在同一提交，重新执行当前源码完整 `scripts/check.py`。
-2. 为工具栏、会话标签和连接管理器补充宽度感知测试，再实施最小紧凑布局改造。
-3. 继续推进外部环境阻塞项，保持每项的 `BLOCKED_EXTERNAL` 状态，直到取得真实证据。
+1. 保持当前源码和证据提交在 `main` 与 `origin/main` 同步。
+2. 进入真实三平台、供应商、外部客户端和发行环境验收，继续保持每项的 `BLOCKED_EXTERNAL` 或 `HOLD` 状态，直到取得真实证据。
+3. 以本计划的 AI 流式设计边界为前置条件，另开跨层实现切片，不引入未接线的半成品 parser。
 
 ### 2026-12-26 / 本地可修复问题首批
 - Source SHA: 改造前 `f249aafb5fcb7f7591478c46edc27c8ebb1c351a`，改造后提交 SHA `1d21f8ccb72418566e6c6f9ce75bf568ab3e8217`
