@@ -4,12 +4,13 @@
 
 - 评审/改造基线：`f249aafb5fcb7f7591478c46edc27c8ebb1c351a`
 - 首批改造提交：`1d21f8ccb72418566e6c6f9ce75bf568ab3e8217`，已推送 `origin/main`
+- 第二批紧凑布局提交：`876a427db9145e2e0a2461e254858a6919ccd1ac`，待文档回写提交后推送 `origin/main`
 - 分支：`main`
 - 工作树：启动时干净
 - 目标：按全量评审结论维护可持续改造计划，并关闭当前环境可修复问题
 - 主计划：[REMEDIATION_PLAN.md](../../REMEDIATION_PLAN.md)
 
-第二批布局切片在第一批提交之上继续进行，冻结 SHA 将在完整门禁通过后补写。
+第二批布局切片提交为 `876a427db9145e2e0a2461e254858a6919ccd1ac`，完整门禁已在该源码上通过。
 
 ## 评审结论摘要
 
@@ -66,7 +67,7 @@
 - 生产改动：文件浏览主体增加 `min_w_0()`，连接列表和会话标签横向滚动面增加轴向限制。
 - 新增验证：480×580 文件区几何和远端表格滚动 1 项通过，480×580 会话标签和活动关闭控件可达性 1 项通过，workbench 专项 13 项通过，app 严格 Clippy 无警告。
 - AI 流式复核：当前 API 发送路径只等待完整 `send_approved()` 回复，Local Agent 只传递生命周期阶段和最终正文。流式实现需要协议 fixtures、三套供应商事件解码、runtime bridge、审核态 UI、取消和背压验证，本批没有引入未接线 parser。
-- 当前状态：P2-02 继续为 `PASSED_S1`，P1-02 继续为 `OPEN`。第二批完整 `scripts/check.py` 仍待冻结后执行。
+- 当前状态：P2-02 继续为 `PASSED_S1`，P1-02 继续为 `OPEN`。第二批完整 `scripts/check.py` 已在提交 `876a427db9145e2e0a2461e254858a6919ccd1ac` 的源码上通过，日志为 `/tmp/keelshell-remediation-gate-r3.log`。
 
 ## 下一轮执行顺序
 
