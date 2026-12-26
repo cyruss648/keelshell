@@ -10,7 +10,7 @@
 
 ## 2026-12-26 改造批次
 
-当前源码已完成两批可本地关闭问题。AI Unix socket 测试在响应读取前恢复阻塞模式，MCP owned output capture 使用仍有界的 5 秒 EOF 观察窗口。`keelshell-core` 与 `keelshell-session` 共用 host 校验规则，拒绝 URI 控制字符、命令行前缀、空白和非法 IPv6。workspace 工具栏、连接列表、会话标签和文件浏览区均补上有界横向滚动或窄宽度 flex 约束，并新增 480×580 文件区与标签专项。当前改造后的定向门禁包括文件区 1 项、会话标签 1 项、workbench 13 项、严格 Clippy 通过。完整门禁将在第二批提交冻结后重新绑定。
+当前源码已完成两批可本地关闭问题。AI Unix socket 测试在响应读取前恢复阻塞模式，MCP owned output capture 使用仍有界的 5 秒 EOF 观察窗口。`keelshell-core` 与 `keelshell-session` 共用 host 校验规则，拒绝 URI 控制字符、命令行前缀、空白和非法 IPv6。workspace 工具栏、连接列表、会话标签和文件浏览区均补上有界横向滚动或窄宽度 flex 约束，并新增 480×580 文件区与标签专项。当前改造后的定向门禁包括文件区 1 项、会话标签 1 项、workbench 13 项、严格 Clippy 通过。第二批提交 `876a427db9145e2e0a2461e254858a6919ccd1ac` 已绑定完整门禁，应用主测试为 `1436 passed / 0 failed / 2 ignored`。
 
 这些结果最高只达到 S1 工程证据。三平台原生桌面、真实供应商和外部 MCP、Zmodem strict `OO`、签名公证、安装升级回滚和辅助技术仍按[评审改造方案](REMEDIATION_PLAN.md)保持开放。
 
