@@ -49,7 +49,7 @@
 | ID | 状态 | 记录 |
 | --- | --- | --- |
 | P3-01 | CLOSED | 主计划、PROJECT_STATUS 和 ROADMAP 已链接本记录，并已绑定改造提交 `1d21f8ccb72418566e6c6f9ce75bf568ab3e8217` |
-| P2-07 | PASSED_S1 | 两项时序修复已完成，AI/MCP 聚焦测试各重复 20/20 通过，完整当前源码门禁待改造后重跑 |
+| P2-07 | PASSED_S1 | 两项时序修复已完成，AI/MCP 聚焦测试各重复 20/20 通过，改造后完整当前源码门禁已通过，app 主测试 1434 passed / 0 failed / 2 ignored |
 | P2-02 | PASSED_S1 | 工具栏加入有界横向滚动，新增 480×580 宽度测试，workbench 专项 13 passed |
 | P3-02 | PASSED_S1 | core 导出共享 host 校验，session 直接复用并增加边界测试。core/session 改造后聚焦测试 687 passed，4 ignored |
 | P1-01 | BLOCKED_EXTERNAL | 需要 Windows/Linux 实体桌面和完整 macOS 矩阵 |
