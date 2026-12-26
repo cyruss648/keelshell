@@ -9,6 +9,7 @@
 ## 2. 当前基线
 
 - 评审源码基线：`f249aafb5fcb7f7591478c46edc27c8ebb1c351a`
+- 首批改造提交：`1d21f8ccb72418566e6c6f9ce75bf568ab3e8217`，已推送 `origin/main`
 - 分支：`main`
 - 远端关系：本地 `HEAD` 与 `origin/main` 一致
 - 工作树：评审开始时干净
@@ -66,7 +67,7 @@
 
 | ID | 目标 | 当前状态 | 关闭条件 |
 | --- | --- | --- | --- |
-| P3-01 | 文档基线 | VERIFYING | PROJECT_STATUS、HANDOFF、ROADMAP 和本计划均指向当前源码并保留历史边界 |
+| P3-01 | 文档基线 | CLOSED | PROJECT_STATUS、HANDOFF、ROADMAP 和本计划均指向当前源码并保留历史边界 |
 | P3-02 | host 校验一致性 | PASSED_S1 | session API 与 core Connection 使用一致的 host 语法校验和 typed error |
 | P3-03 | 对标矩阵 | OPEN | FinalShell 类能力、KeelShell 当前实现、验收层次和产品范围单页可追踪 |
 | P3-04 | AI 知识跨设备设计 | OPEN | 明确同步模型、权限继承边界和不恢复旧 SSH 授权的产品决策 |
@@ -141,7 +142,7 @@
 | P2-07 | AI/MCP 时序测试稳定性 | 主会话 | PASSED_S1 |
 | P2-02 | 紧凑窗口工具栏和标签布局 | 主会话 | PASSED_S1 |
 | P3-02 | session/core host 校验一致性 | 主会话 | PASSED_S1 |
-| P3-01 | 文档基线和进度记录 | 主会话 | VERIFYING |
+| P3-01 | 文档基线和进度记录 | 主会话 | CLOSED |
 | P1-01 | 三平台真实主路径 | 外部平台 | BLOCKED_EXTERNAL |
 | P1-03 | 真实供应商矩阵 | 外部账户 | BLOCKED_EXTERNAL |
 | P1-05 | 签名、公证和六目标安装 | 发布环境 | BLOCKED_EXTERNAL |

@@ -3,6 +3,7 @@
 ## 当前批次
 
 - 评审/改造基线：`f249aafb5fcb7f7591478c46edc27c8ebb1c351a`
+- 首批改造提交：`1d21f8ccb72418566e6c6f9ce75bf568ab3e8217`，已推送 `origin/main`
 - 分支：`main`
 - 工作树：启动时干净
 - 目标：按全量评审结论维护可持续改造计划，并关闭当前环境可修复问题
@@ -47,7 +48,7 @@
 
 | ID | 状态 | 记录 |
 | --- | --- | --- |
-| P3-01 | VERIFYING | 主计划、PROJECT_STATUS 和 ROADMAP 已链接本记录，待随本批源码提交绑定 |
+| P3-01 | CLOSED | 主计划、PROJECT_STATUS 和 ROADMAP 已链接本记录，并已绑定改造提交 `1d21f8ccb72418566e6c6f9ce75bf568ab3e8217` |
 | P2-07 | PASSED_S1 | 两项时序修复已完成，AI/MCP 聚焦测试各重复 20/20 通过，完整当前源码门禁待改造后重跑 |
 | P2-02 | PASSED_S1 | 工具栏加入有界横向滚动，新增 480×580 宽度测试，workbench 专项 13 passed |
 | P3-02 | PASSED_S1 | core 导出共享 host 校验，session 直接复用并增加边界测试。core/session 改造后聚焦测试 687 passed，4 ignored |
@@ -64,14 +65,14 @@
 3. 继续推进外部环境阻塞项，保持每项的 `BLOCKED_EXTERNAL` 状态，直到取得真实证据。
 
 ### 2026-12-26 / 本地可修复问题首批
-- Source SHA: 改造前 `f249aafb5fcb7f7591478c46edc27c8ebb1c351a`，改造后提交 SHA 待生成
+- Source SHA: 改造前 `f249aafb5fcb7f7591478c46edc27c8ebb1c351a`，改造后提交 SHA `1d21f8ccb72418566e6c6f9ce75bf568ab3e8217`
 - Changed files: AI socket 测试、MCP IPC 测试、`keelshell-core` host 校验、`keelshell-session/src/ssh.rs`、PROJECT_STATUS、ROADMAP、REMEDIATION_PLAN 和本记录
 - Commands and counts: Python 546 passed / 3 skipped，app 主测试 1434 passed / 0 failed / 2 ignored，core/session 聚焦 687 passed / 4 ignored，workbench 13 passed，AI/MCP 聚焦重复 20/20，格式、严格 Clippy 和完整 scripts/check.py 阶段通过
 - Highest evidence layer: S1，host 校验和测试稳定性。尚未提高到原生桌面或真实供应商层次
 - Passed: P2-02、P2-07、P3-02 达到 `PASSED_S1`
 - Failed/skipped/ignored: core/session 4 ignored，真实供应商和真实 CLI 仍 opt-in/ignored
 - Remaining boundary: P1-01、P1-03、P1-04、P1-05 为 BLOCKED_EXTERNAL，P2-01 仍 HOLD。480×580 仅达到 S1，三平台原生紧凑窗口仍未验收
-- Commit/push: 当前批次准备提交，提交 SHA 待生成
+- Commit/push: 已提交并推送 `1d21f8ccb72418566e6c6f9ce75bf568ab3e8217`
 - Rollback/evidence paths: 当前改动保留在共享工作树，冻结前不清理原件
 
 ## 每次更新模板
