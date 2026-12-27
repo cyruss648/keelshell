@@ -15,6 +15,7 @@ use std::{
 use zeroize::Zeroizing;
 
 const FILE: &str = "/approved/中文.txt";
+const MISSING_ROOT: &str = "/approved/missing";
 const BODY: &str = "受控中文\n";
 const WAIT: Duration = Duration::from_secs(7);
 
@@ -102,6 +103,8 @@ enum PeerExit {
 
 struct Peer {
     child: OwnedChild,
+    // In-memory comparison only. Never print configuration bytes or their digest.
+    launch_sha256: Zeroizing<[u8; 32]>,
     requests: SyncSender<Vec<u8>>,
     replies: Receiver<Value>,
     writer: JoinHandle<bool>,
@@ -109,19 +112,27 @@ struct Peer {
     scratch: tempfile::TempDir,
 }
 
-fn spawn_child(h: &Harness, cx: &mut TestAppContext, scratch: &Path) -> OwnedChild {
+fn copied_launch(h: &Harness, cx: &mut TestAppContext) -> Zeroizing<String> {
+    // GPUI test platform only. The capability is never copied to a real clipboard.
+    cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(String::new())));
+    click(h, cx, "mcp-copy-launch");
+    cx.update(|cx| {
+        let text = cx.read_from_clipboard().and_then(|clip| clip.text());
+        cx.write_to_clipboard(ClipboardItem::new_string(String::new()));
+        Zeroizing::new(text.checked_option("mock launch clipboard"))
+    })
+}
+
+fn spawn_child(
+    h: &Harness,
+    cx: &mut TestAppContext,
+    scratch: &Path,
+) -> (OwnedChild, Zeroizing<[u8; 32]>) {
     let path = companion();
     h.fixture
         .workspace
         .update(cx, |view, _| view.mcp_test_set_companion(path.clone()));
-    // GPUI test platform only. The capability is never copied to a real clipboard.
-    cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(String::new())));
-    click(h, cx, "mcp-copy-launch");
-    let raw = cx.update(|cx| {
-        let text = cx.read_from_clipboard().and_then(|clip| clip.text());
-        cx.write_to_clipboard(ClipboardItem::new_string(String::new()));
-        Zeroizing::new(text.checked_option("mock launch clipboard"))
-    });
+    let raw = copied_launch(h, cx);
     let cfg: Launch<'_> = serde_json::from_str(&raw)
         .ok()
         .checked_option("launch shape");
@@ -147,7 +158,8 @@ fn spawn_child(h: &Harness, cx: &mut TestAppContext, scratch: &Path) -> OwnedChi
         "SystemRoot",
         std::env::var_os("SystemRoot").checked_option("system root"),
     );
-    OwnedChild(launch.spawn().ok().checked_option("start owned companion"))
+    let child = OwnedChild(launch.spawn().ok().checked_option("start owned companion"));
+    (child, Zeroizing::new(Sha256::digest(raw.as_bytes()).into()))
 }
 
 fn pump(h: &Harness, cx: &mut gpui_kit::App) {
@@ -159,7 +171,7 @@ fn pump(h: &Harness, cx: &mut gpui_kit::App) {
 impl Peer {
     fn start(h: &Harness, cx: &mut TestAppContext) -> Self {
         let scratch = tempfile::tempdir().checked("isolated cwd");
-        let mut child = spawn_child(h, cx, scratch.path());
+        let (mut child, launch_sha256) = spawn_child(h, cx, scratch.path());
         let mut stdin = child.0.stdin.take().checked_option("owned stdin");
         let mut pipe = BufReader::new(child.0.stdout.take().checked_option("owned stdout"));
         let (requests, frames) = mpsc::sync_channel::<Vec<u8>>(3);
@@ -190,6 +202,7 @@ impl Peer {
         });
         Self {
             child,
+            launch_sha256,
             requests,
             replies,
             writer,
@@ -315,6 +328,7 @@ impl Peer {
     async fn reap(self, h: &Harness, cx: &mut TestAppContext, expected: PeerExit) {
         let Self {
             mut child,
+            launch_sha256: _,
             requests,
             replies,
             reader,
@@ -956,6 +970,305 @@ async fn kill_during_read(
     next
 }
 
+// Start with only session discovery and one reviewed fragment. Resize the
+// file pane before making a selection. The first layout can clear selection.
+fn prepare_selection_grant(h: &Harness, cx: &mut TestAppContext) -> uuid::Uuid {
+    click(h, cx, "mcp-close");
+    cx.update_window(h.fixture.window, |_, window, cx| {
+        h.fixture.workspace.update(cx, |view, cx| {
+            assert!(!view.mcp.show && view.mcp.window_close_idle());
+            view.active = 1;
+            cx.notify();
+        });
+        window.render_frame(cx);
+        h.fixture
+            .workspace
+            .update(cx, |view, cx| view.open_mcp(window, cx));
+        window.render_frame(cx);
+        window.scroll(
+            "mcp-scroll",
+            ScrollDelta::Pixels(point(px(0.), px(10000.))),
+            cx,
+        );
+        window.render_frame(cx);
+    })
+    .checked("open the controlled SFTP session before selecting text");
+    h.panes[1].terminal.update(cx, |terminal, _| {
+        terminal.emulator.feed(b"\x1b[2J\x1b[Hreviewed unshared");
+        terminal.emulator.start_selection(0, 0);
+        terminal.emulator.update_selection(0, 7);
+        assert_eq!(terminal.selected_text(), "reviewed");
+    });
+    click(h, cx, ToolKind::ListSessions.name());
+    click(h, cx, ToolKind::ReadSelection.name());
+    click(h, cx, "mcp-capture-selection");
+    let original = h.fixture.workspace.read_with(cx, |view, _| {
+        let (id, text) = view
+            .mcp_test_draft_fragment()
+            .checked_option("captured selection");
+        assert!(!id.is_nil() && text == "reviewed");
+        assert!(!view.mcp_test_draft_contains(ToolKind::SftpRead));
+        id
+    });
+    click(h, cx, "mcp-grant-session");
+    original
+}
+
+fn edit_selection_change(h: &Harness, cx: &mut TestAppContext, original: uuid::Uuid) -> uuid::Uuid {
+    h.panes[1].terminal.update(cx, |terminal, _| {
+        terminal.emulator.start_selection(0, 9);
+        terminal.emulator.update_selection(0, 16);
+        assert_eq!(terminal.selected_text(), "unshared");
+    });
+    click(h, cx, "mcp-capture-selection");
+    click(h, cx, ToolKind::SftpRead.name());
+    cx.update_window(h.fixture.window, |_, window, cx| {
+        let root = h.fixture.workspace.read(cx).mcp.root.clone();
+        root.update(cx, |input, cx| input.set_value(MISSING_ROOT, window, cx));
+        window.render_frame(cx);
+        let view = h.fixture.workspace.read(cx);
+        let (id, text) = view
+            .mcp_test_draft_fragment()
+            .checked_option("recaptured selection");
+        assert!(id != original && !id.is_nil() && text == "unshared");
+        assert!(view.mcp_test_draft_contains(ToolKind::ReadSelection));
+        assert!(view.mcp_test_draft_contains(ToolKind::SftpRead));
+        id
+    })
+    .checked("edit the new grant without publishing it")
+}
+
+// The old capability must actually serve a request while the new draft is
+// blocked in REALPATH. The production grant timeout cannot satisfy this check.
+async fn read_during_validation(
+    h: &Harness,
+    cx: &mut TestAppContext,
+    peer: &Peer,
+    revision: uuid::Uuid,
+    request: &Value,
+    expected: &Value,
+) {
+    peer.send(
+        json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{
+            "name":ToolKind::ReadSelection.name(),"arguments":request
+        }}),
+    );
+    let mut reply = None;
+    cx.wait_for(h.fixture.window, Duration::from_secs(3), |_, cx| {
+        pump(h, cx);
+        let view = h.fixture.workspace.read(cx);
+        assert!(view.mcp.busy && view.mcp.revision() == revision);
+        assert!(!view.mcp_test_transport_idle() && h.files.active.load(Ordering::Acquire) > 0);
+        if reply.is_none() {
+            reply = peer.replies.try_recv().ok();
+        }
+        reply.is_some() || peer.reader.is_finished()
+    })
+    .await;
+    let reply = reply.checked_option("selection reply during held root validation");
+    assert!(reply["id"] == 5 && reply["jsonrpc"] == "2.0" && reply.get("error").is_none());
+    assert!(exact_tool_envelope(&reply["result"], expected, false));
+}
+
+async fn reject_selection_change(
+    h: &Harness,
+    cx: &mut TestAppContext,
+    peer: &mut Peer,
+    original: uuid::Uuid,
+    request: &Value,
+    expected: &Value,
+) -> uuid::Uuid {
+    let draft = edit_selection_change(h, cx, original);
+    let (previous, accepted) = h.fixture.workspace.read_with(cx, |view, _| {
+        let (revision, result) = view
+            .mcp
+            .last_grant_validation
+            .checked_option("original grant");
+        assert_eq!(result, Ok(()));
+        (view.mcp.revision(), revision)
+    });
+    let hold = h
+        .files
+        .filesystem
+        .hold_canonical_path(MISSING_ROOT)
+        .checked("observe the missing directory's REALPATH");
+    let metadata = h
+        .files
+        .filesystem
+        .hold_metadata_path(MISSING_ROOT)
+        .checked("observe the missing leaf's LSTAT");
+    click(h, cx, "mcp-grant-session");
+    let revision = h.fixture.workspace.read_with(cx, |view, _| {
+        assert!(view.mcp.busy);
+        view.mcp.revision()
+    });
+    assert!(revision != previous && revision != accepted);
+    cx.wait_for(h.fixture.window, WAIT, |_, cx| {
+        pump(h, cx);
+        let view = h.fixture.workspace.read(cx);
+        assert!(view.mcp.busy && view.mcp.revision() == revision);
+        assert_eq!(view.mcp.last_grant_validation, Some((accepted, Ok(()))));
+        hold.entered() == 1
+    })
+    .await;
+    assert!(!hold.expired() && metadata.entered() == 0);
+    Box::pin(read_during_validation(
+        h, cx, peer, revision, request, expected,
+    ))
+    .await;
+    peer.assert_running();
+    assert!(hold.entered() == 1 && !hold.expired() && metadata.entered() == 0);
+    hold.release();
+    cx.wait_for(h.fixture.window, WAIT, |_, cx| {
+        pump(h, cx);
+        let view = h.fixture.workspace.read(cx);
+        assert!(view.mcp.busy && view.mcp.revision() == revision);
+        assert_eq!(view.mcp.last_grant_validation, Some((accepted, Ok(()))));
+        metadata.entered() == 1
+    })
+    .await;
+    assert!(!metadata.expired());
+    metadata.release();
+    // Check the actual admitted result. The UI deliberately uses the same
+    // message for timeouts, transport errors and a missing canonical root.
+    wait_for_sftp_idle(h, cx).await;
+    cx.update_window(h.fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        let status = window.find("mcp-status");
+        let label = status.label().checked_option("rejected grant feedback");
+        assert!(label.contains(i18n::t(
+            cx,
+            "原有授权仍有效",
+            "Existing grants remain active"
+        )));
+        assert!(label.contains(i18n::t(cx, "实际路径", "canonical remote path")));
+        let row = ("mcp-grant-fragment", h.panes[1].terminal.entity_id());
+        assert!(
+            window
+                .find(row)
+                .label()
+                .is_some_and(|text| text.contains(&original.to_string()))
+        );
+        assert!(
+            window
+                .find("mcp-draft-fragment")
+                .label()
+                .is_some_and(|text| text.contains(&draft.to_string()))
+        );
+        let view = h.fixture.workspace.read(cx);
+        assert_eq!(view.mcp.revision(), revision);
+        assert_eq!(
+            view.mcp.last_grant_validation,
+            Some((revision, Err(McpFailure::Forbidden)))
+        );
+        assert_eq!(view.mcp_test_draft_fragment(), Some((draft, "unshared")));
+        assert!(view.mcp_test_enabled() && !view.mcp_test_transport_idle());
+    })
+    .checked("distinguish the original active fragment from the rejected draft");
+    draft
+}
+
+// The production companion opens one authenticated stream for its lifetime.
+// Keep this same child, both stdio pumps and its initialized MCP session live
+// across the rejected regrant. No replacement client or local server.invoke.
+async fn verify_failed_regrant(h: &Harness, cx: &mut TestAppContext) {
+    use ToolKind::*;
+    h.wait_for_disabled_cleanup(cx).await;
+    let prior_validation = h
+        .fixture
+        .workspace
+        .read_with(cx, |view, _| view.mcp.last_grant_validation);
+    let original = prepare_selection_grant(h, cx);
+    wait_for_sftp_idle(h, cx).await;
+    let prior = h
+        .fixture
+        .workspace
+        .read_with(cx, |view, _| {
+            assert_ne!(view.mcp.last_grant_validation, prior_validation);
+            view.mcp_test_client()
+        })
+        .checked("prior desktop capability");
+    let mut peer = Peer::open(h, cx).await;
+    let pid = peer.child.0.id();
+    let session = peer.session(h, cx).await;
+    assert!(
+        session["selection_ids"] == json!([original]) && session.get("granted_roots").is_none()
+    );
+    let target = &session["target"];
+    let request = json!({"target":target,"selection_id":original});
+    let before = peer.tool(h, cx, 4, ReadSelection, request.clone()).await;
+    assert!(
+        before
+            == json!({"kind":"selection","target":target,"selection_id":original,"text":"reviewed"})
+    );
+    peer.assert_running();
+
+    let draft = Box::pin(reject_selection_change(
+        h, cx, &mut peer, original, &request, &before,
+    ))
+    .await;
+    peer.assert_running();
+    assert_eq!(peer.child.0.id(), pid);
+    {
+        let current = copied_launch(h, cx);
+        let digest = Zeroizing::new(<[u8; 32]>::from(Sha256::digest(current.as_bytes())));
+        assert!(
+            *digest == *peer.launch_sha256,
+            "launch configuration changed"
+        );
+    }
+    let sessions = peer.tool(h, cx, 6, ListSessions, json!({})).await;
+    assert!(sessions == json!({"kind":"sessions","sessions":[session]}));
+    let denied = peer
+        .tool(
+            h,
+            cx,
+            7,
+            ReadSelection,
+            json!({"target":target,"selection_id":draft}),
+        )
+        .await;
+    assert!(denied["error"]["code"] == "FORBIDDEN" && denied.get("text").is_none());
+    let after = peer.tool(h, cx, 8, ReadSelection, request).await;
+    assert!(after == before);
+    // The existing file is outside the rejected root. A leak confined to
+    // that root would still reject it, so also probe inside the draft scope.
+    let inside = format!("{MISSING_ROOT}/probe.txt");
+    for (id, path) in [(9, FILE), (10, inside.as_str())] {
+        let untouched = h
+            .files
+            .filesystem
+            .hold_canonical_path(path)
+            .checked("deny file access before the first SFTP REALPATH");
+        let file = peer
+            .tool(
+                h,
+                cx,
+                id,
+                SftpRead,
+                json!({"target":target,"path":path,"max_bytes":128}),
+            )
+            .await;
+        assert!(file["error"]["code"] == "FORBIDDEN" && file.get("text").is_none());
+        wait_for_sftp_idle(h, cx).await;
+        assert_eq!(untouched.entered(), 0);
+        assert!(!untouched.expired());
+        untouched.release();
+    }
+    peer.assert_running();
+    assert_eq!(peer.child.0.id(), pid);
+    no_effects(h);
+
+    click(h, cx, "mcp-disable");
+    assert!(h.fixture.workspace.read_with(cx, |view, _| {
+        !view.mcp_test_enabled() && matches!(view.mcp_test_client(), Err(IpcFailure::Unavailable))
+    }));
+    peer.finish(h, cx, true).await;
+    h.wait_for_disabled_cleanup(cx).await;
+    assert!(h.runtime.block_on(prior.connect()).is_err());
+    no_effects(h);
+}
+
 #[gpui_kit::test]
 #[ignore = "requires verified owned keelshell-mcp binary, isolated test HOME and real loopback only"]
 async fn mcp_companion_process_connects_to_granted_loopback_ssh(cx: &mut TestAppContext) {
@@ -1026,6 +1339,9 @@ async fn mcp_companion_process_connects_to_granted_loopback_ssh(cx: &mut TestApp
     );
     second.finish(&h, cx, true).await;
     no_effects(&h);
+
+    // Keep the extra process scenario out of the outer Windows test future.
+    Box::pin(verify_failed_regrant(&h, cx)).await;
 
     let old = h.panes[1].terminal.entity_id();
     let profile = keelshell_core::Connection::new("controlled route", "127.0.0.1", "fixture");

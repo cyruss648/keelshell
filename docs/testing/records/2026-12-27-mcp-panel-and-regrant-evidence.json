@@ -1,0 +1,40 @@
+{
+  "date": "2026-12-27",
+  "base": "3f88d8a48589ccf433a865a04be9c7fd3c955127",
+  "app_delta_sha256": "b44cc67433066b0eef36f95480e095bb1076b67a6495d50933853f874a4b89a8",
+  "native_english": {
+    "result_sha256": "87879b0b5f11302e0d0cdf103a780079a4cc032f8170687ca4d1f0fb75ead0ea",
+    "passed": true,
+    "language": "en",
+    "connected": true,
+    "groups_clear": true,
+    "auth_removed": true,
+    "clipboard_actions": 0,
+    "local_window_image_reads": "in-memory only; legacy result schema retained no count",
+    "terminal_input": 0
+  },
+  "native_chinese": {
+    "passed": false,
+    "connected": false,
+    "status": "UNVERIFIED_STARTUP_STOP"
+  },
+  "quality": {
+    "first_run": 52126211802,
+    "first_macos_job": 161182249809,
+    "second_macos_job": 161198701148,
+    "second_run_status": "completed",
+    "second_run_conclusion": "success",
+    "second_run_head_sha": "3f88d8a48589ccf433a865a04be9c7fd3c955127",
+    "second_run_jobs": [
+      "native (macos-26)",
+      "native (ubuntu-24.04)",
+      "native (windows-2025)",
+      "windows-arm-cli"
+    ]
+  },
+  "limitations": [
+    "masked password AXValue is not exposed",
+    "native image and OCR checks are private and in-memory",
+    "real user approval and external client EOF remain unverified"
+  ]
+}

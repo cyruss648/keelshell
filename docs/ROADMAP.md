@@ -383,3 +383,9 @@ skipped38／3／3，macOS／Linux真实OpenSSH interop各18项通过。
 
 新需求记入 `docs/product/`，设计决定记入 `docs/adr/`，实际结果与原件记入 `docs/testing/`。
 本页保持精简当前路线，历史批次不再整段追加；交接入口与精确 CI 记录同步维护。
+## 2026-12-27 继续推进
+
+- P1-04ac 面板反馈和 P1-04ad 伴随进程实现已完成，本地 `scripts/check.py` 退出码 0。正式改动提交后的跨平台 CI 仍需重新绑定当前提交。
+- P1-04ae、P1-04af、P1-04ag 已形成独立 R25 候选，尚未替换正式源码。必须先完成 old/new 冷构建、精确测试清单和 301 秒隔离回环，再进入平台验收。
+- macOS 原生英文回环已通过。中文原生流程在连接前停止，不能把英文结果外推到中文。
+- Quality 第二次运行已完成，macOS、Ubuntu、Windows x64 和 Windows ARM64 作业均为 success。该回执绑定到基线提交 `3f88d8a48589ccf433a865a04be9c7fd3c955127`，当前改动仍需本地门禁和后续提交对应的 CI 回执。

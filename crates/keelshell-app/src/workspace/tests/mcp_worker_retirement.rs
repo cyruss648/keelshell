@@ -334,15 +334,15 @@ async fn mcp_last_grant_removal_replaces_enabled_and_copied_status_in_both_langu
                     "Grant enabled"
                 };
                 let copied_notice = if zh {
-                    "已复制"
+                    "此前已申请复制临时凭据"
                 } else {
-                    "credentials copied"
+                    "A copy of temporary credentials was requested"
                 };
                 assert!(
                     window
                         .find("mcp-status")
                         .label()
-                        .is_some_and(|s| s.contains(enabled))
+                        .is_some_and(|s| s.contains(enabled) && !s.contains(copied_notice))
                 );
                 if copied {
                     window.click("mcp-copy-launch", cx);
@@ -472,9 +472,9 @@ async fn mcp_listener_loss_revokes_copied_access_and_keeps_cleanup_visible(
             cx.write_to_clipboard(ClipboardItem::new_string("unchanged".into()));
             window.render_frame(cx);
             let copied = if zh {
-                "已复制"
+                "此前已申请复制临时凭据"
             } else {
-                "credentials copied"
+                "A copy of temporary credentials was requested"
             };
             assert!(
                 window

@@ -414,3 +414,6 @@ KeelShell 只有同时满足以下条件才进入产品完成候选。
 ## 文档维护规则
 
 新需求写入 `docs/product/`，设计决定写入 `docs/adr/`，实际运行和截图写入 `docs/testing/records/`。每个交付批次必须同步更新本页、`docs/HANDOFF.md` 和 `docs/ROADMAP.md`。任何 `HOLD`、`UNKNOWN`、失败或未运行项目都保留原始证据，不能用后续不相同源码的成功记录覆盖。
+## 2026-12-27 P1-04ac 与 P1-04ad
+
+面板反馈状态拆分和伴随进程授权边界已完成本地实现。英文 macOS 隔离回环流程通过，中文流程在启动观察阶段停止，不能计为双语通过。本轮 `scripts/check.py` 已以退出码 0 完成。Quality 第二次运行已完成，macOS、Ubuntu、Windows x64 和 Windows ARM64 作业均成功。该远端回执绑定到本轮开始时的基线提交，不能替代当前未提交工作区的后续 CI。详见本轮验收记录。

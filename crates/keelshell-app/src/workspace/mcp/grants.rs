@@ -12,13 +12,15 @@ impl Workspace {
             .map(|tab| tab.read(cx).selected_text())
             .unwrap_or_default();
         if text.is_empty() || text.len() > 16 * 1024 {
-            self.mcp.status = Message::new(
+            self.mcp.status.feedback(
+                PanelFeedback::Capture,
                 "请选择不超过 16 KiB 的非空终端文本。草案片段未更新，不会共享整屏或历史。",
                 "Select nonempty terminal text up to 16 KiB. The draft fragment is unchanged. The screen and history are not shared.",
             );
         } else {
             self.mcp.draft_selection = Some((uuid::Uuid::new_v4(), text));
-            self.mcp.status = Message::new(
+            self.mcp.status.feedback(
+                PanelFeedback::Capture,
                 "已捕获所选文本。仅在授予“读取明确选区”权限后共享此快照。",
                 "Selection captured. Grant “Read selected fragment” to share this snapshot.",
             );
@@ -129,12 +131,12 @@ impl Workspace {
         let root = target.roots.first().cloned();
         let lifecycle = target.lifecycle.clone();
         self.mcp.status = if self.mcp.host.is_some() {
-            Message::new(
+            self.mcp.status.same_listener(
                 "正在核验授权变更，原有授权仍有效。",
                 "Checking the grant change. Existing grants remain active.",
             )
         } else {
-            Message::new("正在核验授权草案。", "Checking the draft grant.")
+            McpStatus::grant("正在核验授权草案。", "Checking the draft grant.")
         };
         self.mcp.pending_grant = Some(target);
         self.mcp.busy = true;
@@ -170,7 +172,7 @@ impl Workspace {
         // authority. Its capability must never admit a request to the new scope.
         self.mcp.host = None;
         self.mcp.reviewing = None;
-        self.mcp.executable = None;
+        self.mcp.set_companion(None);
         self.mcp.clear_file_preparations();
         let grants = self
             .mcp
@@ -215,7 +217,7 @@ impl Workspace {
                 self.mcp.revision = uuid::Uuid::new_v4();
                 let revision = self.mcp.revision;
                 let sender = self.mcp.result_sender.clone();
-                self.mcp.status = Message::new(
+                self.mcp.status = McpStatus::grant(
                     "正在为当前会话启动 MCP 服务。",
                     "Starting MCP for the current grants.",
                 );

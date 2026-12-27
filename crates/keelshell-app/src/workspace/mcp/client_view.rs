@@ -2,6 +2,19 @@ use super::*;
 use gpui_kit::base::Selectable;
 use keelshell_mcp::{McpClientKind, client_configuration_template};
 
+impl McpState {
+    fn select_client(&mut self, client: McpClientKind) {
+        if self.client_kind != client {
+            self.client_kind = client;
+            // Only the template depends on the selected client. In particular,
+            // switching clients must not dismiss a launch-credential warning.
+            if matches!(self.status.panel, Some((PanelFeedback::Template, _))) {
+                self.status.panel = None;
+            }
+        }
+    }
+}
+
 impl Workspace {
     pub(in crate::workspace) fn mcp_template_listener(
         &self,
@@ -17,14 +30,16 @@ impl Workspace {
             });
             if let Some(template) = template {
                 cx.write_to_clipboard(ClipboardItem::new_string(template));
-                view.mcp.status = Message::new(
-                    "已复制客户端模板，不含临时凭据。由启动器向客户端提供两项环境值后再连接。",
-                    "Client template copied without temporary credentials. Supply both environment values through the client launcher before connecting.",
+                view.mcp.status.feedback(
+                    PanelFeedback::Template,
+                    "已请求复制不含凭据的客户端模板。请通过启动器提供两项环境值。",
+                    "Requested a copy of the client template without credentials. Supply both environment values through the launcher.",
                 );
             } else {
-                view.mcp.status = Message::new(
-                    "未复制模板，剪贴板未改动。请检查程序路径是否为非空 UTF-8 文本，并核对客户端的变量插值规则。",
-                    "Template not copied. Clipboard unchanged. Check for a nonempty UTF-8 path and review the client’s variable expansion rules.",
+                view.mcp.status.feedback(
+                    PanelFeedback::Template,
+                    "未复制模板，剪贴板未改动。请检查 UTF-8 路径和客户端变量插值规则。",
+                    "Template not copied. Clipboard unchanged. Check the UTF-8 path and client variable expansion.",
                 );
             }
             cx.notify();
@@ -43,24 +58,27 @@ impl Workspace {
                 let configuration = match host.launch_environment_for_command(executable) {
                     Ok(configuration) => configuration,
                     Err(error) => {
-                        view.mcp.status = match error {
-                            keelshell_mcp::IpcFailure::InvalidConfiguration => Message::new(
+                        let (zh, en) = match error {
+                            keelshell_mcp::IpcFailure::InvalidConfiguration => (
                                 "未复制启动配置，剪贴板未改动。MCP 程序路径必须是非空 UTF-8 文本。",
                                 "Launch settings not copied. Clipboard unchanged. The MCP program path must be nonempty UTF-8.",
                             ),
-                            _ => Message::new(
+                            _ => (
                                 "未复制启动配置，剪贴板未改动。请检查 MCP 监听状态。",
                                 "Launch settings not copied. Clipboard unchanged. Check the MCP listener.",
                             ),
                         };
+                        view.mcp.status.feedback(PanelFeedback::Launch, zh, en);
                         cx.notify();
                         return;
                     }
                 };
                 cx.write_to_clipboard(ClipboardItem::new_string(configuration));
-                view.mcp.status = Message::new(
-                    "临时凭据已复制；仅交给你信任的智能体，关闭授权立即失效。",
-                    "Temporary credentials copied; share only with trusted agents. Disabling access invalidates them.",
+                view.mcp.status.launch_copy_requested = true;
+                view.mcp.status.feedback(
+                    PanelFeedback::Launch,
+                    "撤销授权可使已复制的凭据失效。",
+                    "Revoke access to invalidate any credentials copied.",
                 );
             }
             cx.notify();
@@ -93,7 +111,7 @@ impl Workspace {
                             .selected(self.mcp.client_kind == McpClientKind::CodexCli)
                             .on_click(cx.listener(move |view, _, _, cx| {
                                 if !view.mcp.panel_current(painted) { return; }
-                                view.mcp.client_kind = McpClientKind::CodexCli;
+                                view.mcp.select_client(McpClientKind::CodexCli);
                                 cx.notify();
                             })),
                     )
@@ -104,7 +122,7 @@ impl Workspace {
                             .selected(self.mcp.client_kind == McpClientKind::ClaudeCode)
                             .on_click(cx.listener(move |view, _, _, cx| {
                                 if !view.mcp.panel_current(painted) { return; }
-                                view.mcp.client_kind = McpClientKind::ClaudeCode;
+                                view.mcp.select_client(McpClientKind::ClaudeCode);
                                 cx.notify();
                             })),
                     )

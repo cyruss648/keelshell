@@ -50,3 +50,6 @@
 | 2026-11-05 | [本地 Ask scratch 诊断](records/2026-11-05-local-ask-scratch-diagnostics.md)：已提交诊断的本机门禁与非作者复核；旧 Linux 根因仍 UNKNOWN。 |
 
 各切片按自己的冻结输入、开发包和回执验收；工程、原生、CI及安装结论不相互代签。
+## P1-04ac、P1-04ad 记录
+
+使用本轮 Markdown 记录及同名 JSON 证据。原生桌面回环记录按 LOCAL、FIXTURE、REAL 分层。单窗内存图像和 Vision 占位提示只证明受限 UI 状态，不证明真实口令、认证成功或系统级隐私隔离。未完成项目保持 UNKNOWN。

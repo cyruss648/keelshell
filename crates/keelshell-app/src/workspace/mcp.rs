@@ -138,6 +138,72 @@ pub(super) enum FileReviewDecision {
     Approve,
 }
 
+#[derive(Clone, Copy)]
+enum PanelFeedback {
+    Capture,
+    Template,
+    Launch,
+}
+
+// A clipboard write has no delivery acknowledgement. Remember the request
+// until the originating listener is retired, even after another write. Never
+// retain the capability or query the system clipboard to infer success.
+#[derive(Clone)]
+pub(super) struct McpStatus {
+    grant: Message,
+    panel: Option<(PanelFeedback, Message)>,
+    launch_copy_requested: bool,
+    companion_missing: bool,
+}
+
+impl McpStatus {
+    fn grant(zh: impl Into<String>, en: impl Into<String>) -> Self {
+        Self {
+            grant: Message::new(zh, en),
+            panel: None,
+            launch_copy_requested: false,
+            companion_missing: false,
+        }
+    }
+
+    fn same_listener(&self, zh: impl Into<String>, en: impl Into<String>) -> Self {
+        Self {
+            launch_copy_requested: self.launch_copy_requested,
+            companion_missing: self.companion_missing,
+            ..Self::grant(zh, en)
+        }
+    }
+
+    fn feedback(&mut self, kind: PanelFeedback, zh: &str, en: &str) {
+        self.panel = Some((kind, Message::new(zh, en)));
+    }
+
+    pub(super) fn render(&self, cx: &App) -> String {
+        let mut text = self.grant.render(cx);
+        if self.companion_missing {
+            text.push(' ');
+            text.push_str(t(
+                cx,
+                "无法复制配置。请检查同目录 MCP 程序、执行权限和 UTF-8 路径。",
+                "Copy unavailable. Check the bundled MCP program, its execute permissions and its UTF-8 path.",
+            ));
+        }
+        if self.launch_copy_requested {
+            text.push(' ');
+            text.push_str(t(
+                cx,
+                "此前已申请复制临时凭据。粘贴前请核对内容，仅交给可信启动器。",
+                "A copy of temporary credentials was requested. Check the contents before pasting into a trusted launcher.",
+            ));
+        }
+        if let Some((_, result)) = &self.panel {
+            text.push(' ');
+            text.push_str(&result.render(cx));
+        }
+        text
+    }
+}
+
 pub(super) struct McpState {
     opening: uuid::Uuid,
     pub(super) show: bool,
@@ -163,6 +229,9 @@ pub(super) struct McpState {
     defer_file_completions: bool,
     #[cfg(test)]
     held_file_completions: Vec<Completion>,
+    // Record only an admitted validation. Stale or duplicate packets never reach this slot.
+    #[cfg(test)]
+    pub(super) last_grant_validation: Option<(uuid::Uuid, Result<(), McpFailure>)>,
     authority: PolicyController,
     backend: Arc<QueueBackend>,
     requests: mpsc::Receiver<QueuedRequest>,
@@ -172,7 +241,7 @@ pub(super) struct McpState {
     ipc_activity: keelshell_mcp::DesktopIpcActivity,
     revision: uuid::Uuid,
     pub(super) busy: bool,
-    pub(super) status: Message,
+    pub(super) status: McpStatus,
     // Listener and temporary capability die with this desktop grant scope.
     // A policy never confers execution authority on the external client.
     host: Option<keelshell_mcp::DesktopIpcHost>,
@@ -257,6 +326,8 @@ impl McpState {
             defer_file_completions: false,
             #[cfg(test)]
             held_file_completions: Vec::new(),
+            #[cfg(test)]
+            last_grant_validation: None,
             authority: PolicyController::default(),
             backend,
             requests,
@@ -266,7 +337,7 @@ impl McpState {
             ipc_activity: keelshell_mcp::DesktopIpcActivity::default(),
             revision: uuid::Uuid::new_v4(),
             busy: false,
-            status: Message::new(
+            status: McpStatus::grant(
                 "默认关闭；授权只在本次应用运行中有效。",
                 "Off by default; grants last only for this application run.",
             ),
@@ -279,11 +350,11 @@ impl McpState {
         // Retire the old transport before invalidating its request leases.
         self.host = None;
         let _ = self.authority.disable();
-        self.status = Message::new(
+        self.status = McpStatus::grant(
             "MCP 已停用，已撤销全部临时授权。",
             "MCP is off. All temporary grants have been revoked.",
         );
-        self.executable = None;
+        self.set_companion(None);
         self.pending_grant = None;
         self.targets.clear();
         self.busy = false;
@@ -314,13 +385,13 @@ impl McpState {
     }
 
     // A rejected draft never changes the listener or the published permissions.
-    fn grant_failure(&self, zh: &str, en: &str) -> Message {
+    fn grant_failure(&self, zh: &str, en: &str) -> McpStatus {
         if self
             .host
             .as_ref()
             .is_some_and(|host| !host.listener_stopped())
         {
-            Message::new(
+            self.status.same_listener(
                 format!(
                     "本次授权变更未生效，原有授权仍有效。持有原配置的客户端仍可使用原授权工具。{zh}"
                 ),
@@ -329,11 +400,18 @@ impl McpState {
                 ),
             )
         } else {
-            Message::new(
+            McpStatus::grant(
                 format!("授权未启用。{zh}"),
                 format!("Grant not enabled. {en}"),
             )
         }
+    }
+
+    // Keep the companion availability hint separate from the grant decision.
+    // Changing the path must not discard a refusal or a credential warning.
+    fn set_companion(&mut self, executable: Option<std::path::PathBuf>) {
+        self.status.companion_missing = self.host.is_some() && executable.is_none();
+        self.executable = executable;
     }
 
     fn can_copy(&self) -> bool {
@@ -381,7 +459,7 @@ impl Workspace {
     }
     #[cfg(test)]
     pub(in crate::workspace) fn mcp_test_set_companion(&mut self, path: std::path::PathBuf) {
-        self.mcp.executable = Some(path);
+        self.mcp.set_companion(Some(path));
     }
     #[cfg(test)]
     pub(in crate::workspace) fn mcp_test_preparing_count(&self) -> usize {
@@ -462,6 +540,7 @@ impl Workspace {
             return;
         }
         self.mcp.opening = uuid::Uuid::new_v4();
+        self.mcp.status.panel = None;
         self.mcp.show = true;
         self.mcp.draft_entity = self.tabs.get(self.active).map(Entity::entity_id);
         let draft = self
@@ -525,7 +604,7 @@ impl Workspace {
         // Invalidate its revision and queued results before accepting any
         // more work. A listener already replaced is no longer observed here.
         self.mcp.stop();
-        self.mcp.status = Message::new(
+        self.mcp.status = McpStatus::grant(
             "MCP 监听意外停止，已撤销全部临时授权。请重新授权。",
             "The MCP listener stopped unexpectedly. All temporary grants were revoked. Grant access again.",
         );
@@ -547,7 +626,7 @@ impl Workspace {
             .any(|target| !self.mcp_target_current(target.entity, cx))
         {
             self.mcp.stop();
-            self.mcp.status = Message::new(
+            self.mcp.status = McpStatus::grant(
                 "会话、路线或信任已变化；全部 MCP 授权已撤销。",
                 "Session, route or trust changed; all MCP grants were revoked.",
             );
@@ -646,6 +725,10 @@ impl Workspace {
                     let Some(target) = self.mcp.pending_grant.take() else {
                         continue;
                     };
+                    #[cfg(test)]
+                    {
+                        self.mcp.last_grant_validation = Some((revision, result));
+                    }
                     self.mcp.busy = false;
                     if result.is_ok()
                         && target.bound_to(self.remote_sessions.get(&target.entity))
@@ -681,22 +764,12 @@ impl Workspace {
                                     .all(|target| self.mcp_target_current(target.entity, cx)) =>
                         {
                             self.mcp.host = Some(host);
-                            self.mcp.executable = executable;
-                            self.mcp.status = if self.mcp.executable.is_some() {
-                                Message::new(
-                                    "授权已启用；复制临时启动配置后可连接外部智能体。",
-                                    "Grant enabled; copy temporary launch settings to connect an external agent.",
-                                )
-                            } else {
-                                Message::new(
-                                    "授权已启用，但无法复制配置。请检查同目录 MCP 程序、执行权限和 UTF-8 路径。",
-                                    "Grant enabled. Copy unavailable. Check the bundled MCP program, its execute permissions and its UTF-8 path.",
-                                )
-                            };
+                            self.mcp.status = McpStatus::grant("授权已启用。", "Grant enabled.");
+                            self.mcp.set_companion(executable);
                         }
                         _ => {
                             self.mcp.stop();
-                            self.mcp.status = Message::new(
+                            self.mcp.status = McpStatus::grant(
                                 "MCP 监听未启动，授权已关闭。请重新授权。",
                                 "Listener did not start. MCP access is off. Grant access again.",
                             );
