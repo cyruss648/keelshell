@@ -160,8 +160,8 @@ impl AssistantPanel {
             unknown_outcome_notice()
         } else {
             Message::new(
-                "模式已切换；请核对目标、配置和完整请求。",
-                "Mode changed; review the target, profile and complete request.",
+                "模式已切换。请核对目标、配置和本轮输入。",
+                "Mode changed. Check the target, profile and input for this round.",
             )
         };
         cx.notify();
@@ -612,10 +612,8 @@ impl AssistantPanel {
             (AgentPhase::Ready, Some(message)) => {
                 let (zh, en) = message.translations();
                 Message::new(
-                    format!("{zh}。请核对步骤记录，再决定是否审核下一回合的完整请求。"),
-                    format!(
-                        "{en}. Check the step before deciding whether to review another request."
-                    ),
+                    format!("{zh}。请核对步骤记录，再决定是否审核下一回合的输入。"),
+                    format!("{en}. Check the step before reviewing the next round’s input."),
                 )
             }
             _ => Message::new(
@@ -662,7 +660,7 @@ impl AssistantPanel {
                         .label(Message::new(format!("{rounds} 回合 / {actions} 操作{}", if self.agent.limits.rounds() == rounds { " ✓" } else { "" }), format!("{rounds} rounds / {actions} actions{}", if self.agent.limits.rounds() == rounds { " ✓" } else { "" })).render(cx))
                         .on_click(cx.listener(move |p, _, _, cx| { if let Ok(v) = AgentLimits::new(rounds, actions, 64 * 1024) { p.agent.limits = v; } cx.notify(); })));
                 }
-                limits.child(div().text_xs().child(t(cx, "远程命令、SFTP常规文件读取及已有文件替换。供应商CLI工具保持关闭，步骤由KeelShell编排。", "Remote commands, SFTP regular-file reads and existing-file replacement. Supplier CLI tools stay disabled; KeelShell coordinates the steps.")))
+                limits.child(div().text_xs().child(t(cx, "KeelShell 逐项处理已批准的远端命令、SFTP 文件读取和已有文件替换。CLI 仅提供文本建议。", "KeelShell handles each approved command, SFTP read or existing file replacement. CLI tools stay disabled.")))
             })).into_any_element()
     }
     pub(super) fn agent_action_footer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -689,11 +687,7 @@ impl AssistantPanel {
                 Button::new("agent-prepare-next")
                     .primary()
                     .disabled(self.busy)
-                    .label(t(
-                        cx,
-                        "审核下一回合完整请求",
-                        "Review the next full request",
-                    ))
+                    .label(t(cx, "审核下一回合输入", "Review next round’s input"))
                     .on_click(cx.listener(|p, _, _, cx| p.prepare(cx))),
             );
         } else {
@@ -915,7 +909,9 @@ fn unknown_outcome_notice() -> Message {
 
 fn phase_message(phase: AgentPhase) -> Message {
     match phase {
-        AgentPhase::Ready => Message::new("等待完整请求审核", "Awaiting full request review"),
+        AgentPhase::Ready => {
+            Message::new("等待本回合输入审核", "Awaiting input review for this round")
+        }
         AgentPhase::ModelRunning => {
             Message::new("等待本回合模型回复", "Awaiting this round's model reply")
         }

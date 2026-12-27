@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use gpui_kit::base::ElementExt;
+use gpui_kit::base::{ElementExt, TestTextExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     assets::IconName,
@@ -39,6 +39,7 @@ mod agent;
 mod command_review_target;
 mod knowledge_context;
 pub(crate) mod knowledge_library;
+mod request_review;
 
 use crate::{
     ai_settings::{
@@ -139,6 +140,19 @@ impl KnowledgeCaptureKind {
         match self {
             Self::Selection => t(cx, "明确选择文本", "Explicit selection"),
             Self::VisibleScreen => t(cx, "可见终端快照", "Visible terminal snapshot"),
+        }
+    }
+
+    fn blank_capture_labels(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Selection => (
+                "已绑定目标，未选中可见文本",
+                "Target bound · No visible text selected",
+            ),
+            Self::VisibleScreen => (
+                "已绑定目标，屏幕无可见文本",
+                "Target bound · No visible text on screen",
+            ),
         }
     }
 
@@ -253,10 +267,10 @@ impl AssistantWorkflowStep {
             Self::Question => t(cx, "编辑问题并选择目标", "Edit the question and target"),
             Self::Preview => t(
                 cx,
-                "检查完整脱敏请求",
-                "Inspect the complete redacted request",
+                "核对脱敏输入和目的地",
+                "Check the redacted input and destination",
             ),
-            Self::Send => t(cx, "仅发送你确认的请求", "Send only what you confirm"),
+            Self::Send => t(cx, "确认后才发送", "Confirm before sending"),
             Self::Review => t(
                 cx,
                 "回复和命令都要人工审核",
@@ -454,6 +468,7 @@ pub struct AssistantPanel {
     prepared: Option<PreparedAssistantRequest>,
     prepared_key: Option<Zeroizing<String>>,
     prepared_review_id: Option<Uuid>,
+    reveal_review: Option<Uuid>,
     request_knowledge: Option<knowledge_context::KnowledgeContextReview>,
     response: String,
     response_streaming: bool,
@@ -573,6 +588,7 @@ impl AssistantPanel {
             prepared: None,
             prepared_key: None,
             prepared_review_id: None,
+            reveal_review: None,
             request_knowledge: None,
             response: String::new(),
             response_streaming: false,
@@ -747,10 +763,25 @@ impl AssistantPanel {
         self.prepared_review_id = None;
         self.request_knowledge = None;
         self.preview = false;
-        self.status = Message::new(
-            format!("已从 {} 选择 {} 字节", self.host, self.context.len()),
-            format!("Selected {} bytes from {}", self.context.len(), self.host),
-        );
+        let bytes = self.context.len();
+        self.status = match self.bound_context_capture() {
+            None => Message::new("捕获信息不完整", "Capture is incomplete"),
+            Some(capture) if self.context.trim().is_empty() => {
+                let (zh, en) = capture.kind.blank_capture_labels();
+                Message::new(
+                    format!("{zh} · {}", self.host),
+                    format!("{en} · {}", self.host),
+                )
+            }
+            Some(_) => Message::new(
+                format!("已从 {} 选择 {bytes} 字节", self.host),
+                format!(
+                    "Selected {bytes} {} from {}",
+                    byte_unit_en(bytes),
+                    self.host
+                ),
+            ),
+        };
         cx.notify();
     }
     /// Revoke context and reviewed output belonging to a retired SSH session.
@@ -1170,6 +1201,7 @@ impl AssistantPanel {
         self.request_knowledge = None;
         self.preview = false;
         self.preview_scroll.set_offset(point(px(0.), px(0.)));
+        self.reveal_review = None;
         self.response.clear();
         self.response_streaming = false;
         self.response_filter = None;
@@ -1217,6 +1249,9 @@ impl AssistantPanel {
         if self.busy || !self.admit_configuration(cx) {
             return;
         }
+        // The previous answer can remain readable, but completed CLI progress
+        // must not describe the directory check or review that replaces it.
+        self.local_progress = None;
         // Any new attempt replaces the old review, including a failed attempt.
         if self.local_cancel_notice.take().is_some() {
             self._job = None;
@@ -1403,9 +1438,6 @@ impl AssistantPanel {
                     self.prepared = None;
                     self.prepared_key = None;
                     self.preview = false;
-                    // This task validates a directory only. A previous Ask's
-                    // completed progress must not advertise a running CLI.
-                    self.local_progress = None;
                     self.status = Message::new(
                         "后台校验所选工作目录；完成后请审核完整目录与 SSH 片段。",
                         "Validating the selected working directory in the background; then review the full directory and SSH selection.",
@@ -1489,21 +1521,14 @@ impl AssistantPanel {
                     cx.notify();
                     return;
                 }
-                self.status = Message::new(
-                    format!(
-                        "已脱敏 {} 处，已省略 {} 字节。请核对下方完整请求。",
-                        report.total_redactions(),
-                        report.truncated_bytes
-                    ),
-                    format!(
-                        "{} redactions; {} bytes omitted. Inspect the exact request below.",
-                        report.total_redactions(),
-                        report.truncated_bytes
-                    ),
-                );
+                self.status = request.ready_message();
                 self.prepared = Some(request);
                 self.prepared_key = resolved_key;
                 self.prepared_review_id = Some(Uuid::new_v4());
+                self.reveal_review = self.prepared_review_id;
+                // Even an unchanged question creates a fresh review. Locale
+                // changes and ordinary repaints keep the current reading position.
+                self.preview_scroll.set_offset(point(px(0.), px(0.)));
                 self.preview = true;
             }
             Err(error) => self.status = error,
@@ -1533,7 +1558,15 @@ impl AssistantPanel {
         self.prepared_review_id = None;
         let (revision, cancellation) = self.begin_request_operation();
         let response_target = (self.host.clone(), self.session_id.clone());
-        self.status = Message::new("正在等待模型服务回复…", "Waiting for provider…");
+        self.status = match &request {
+            PreparedAssistantRequest::Api(_) => {
+                Message::new("正在等待模型服务回复…", "Waiting for provider…")
+            }
+            PreparedAssistantRequest::Local(_) => Message::new(
+                "正在准备已确认的 CLI 输入…",
+                "Preparing approved CLI input…",
+            ),
+        };
         self.invalidate_response_reviews();
         self.response.clear();
         self.response_streaming = true;
@@ -2288,11 +2321,14 @@ impl AssistantPanel {
             && binding.reviewed_at == reviewed_at
     }
 
-    fn context_capture_ready(&self) -> bool {
-        !self.context.trim().is_empty()
-            && !self.host.trim().is_empty()
-            && !self.session_id.trim().is_empty()
-            && self.knowledge_capture.is_some()
+    // An explicit remote capture may be blank. Showing its target in the
+    // workflow grants no authority and does not make blank knowledge savable.
+    fn bound_context_capture(&self) -> Option<&KnowledgeCapture> {
+        self.knowledge_capture.as_ref().filter(|capture| {
+            !self.host.trim().is_empty()
+                && !self.session_id.trim().is_empty()
+                && capture.session_id == self.session_id
+        })
     }
 
     fn question_ready(&self, cx: &App) -> bool {
@@ -2304,10 +2340,12 @@ impl AssistantPanel {
         step: AssistantWorkflowStep,
         cx: &App,
     ) -> AssistantWorkflowStepState {
-        let captured = self.context_capture_ready();
+        let captured = self.bound_context_capture().is_some();
         let question = self.question_ready(cx);
         let exact_review = self.preview && self.prepared.is_some();
-        let response = !self.busy && !self.response_streaming && !self.response.is_empty();
+        let checking_directory = self.checking_working_directory();
+        let response =
+            !exact_review && !self.busy && !self.response_streaming && !self.response.is_empty();
         let knowledge = self.knowledge_preview.is_some();
         let knowledge_saved = self
             .knowledge_preview
@@ -2332,7 +2370,9 @@ impl AssistantPanel {
                 }
             }
             AssistantWorkflowStep::Preview => {
-                if exact_review || self.busy || response {
+                if checking_directory {
+                    AssistantWorkflowStepState::Active
+                } else if exact_review || self.busy || response {
                     AssistantWorkflowStepState::Complete
                 } else if captured && question {
                     AssistantWorkflowStepState::Active
@@ -2343,7 +2383,7 @@ impl AssistantPanel {
             AssistantWorkflowStep::Send => {
                 if response {
                     AssistantWorkflowStepState::Complete
-                } else if exact_review || self.busy {
+                } else if exact_review || (self.busy && !checking_directory) {
                     AssistantWorkflowStepState::Active
                 } else {
                     AssistantWorkflowStepState::Locked
@@ -2369,8 +2409,8 @@ impl AssistantPanel {
     }
 
     fn current_workflow_step(&self) -> AssistantWorkflowStep {
-        if self.knowledge_preview.is_some() {
-            AssistantWorkflowStep::Knowledge
+        if self.checking_working_directory() {
+            AssistantWorkflowStep::Preview
         } else if (self.preview && self.prepared.is_some())
             || self.busy
             || self
@@ -2379,9 +2419,11 @@ impl AssistantPanel {
                 .is_some_and(|progress| progress.outcome.is_none())
         {
             AssistantWorkflowStep::Send
+        } else if self.knowledge_preview.is_some() {
+            AssistantWorkflowStep::Knowledge
         } else if !self.response.is_empty() {
             AssistantWorkflowStep::Review
-        } else if self.context_capture_ready() {
+        } else if self.bound_context_capture().is_some() {
             AssistantWorkflowStep::Question
         } else {
             AssistantWorkflowStep::Capture
@@ -2401,8 +2443,8 @@ impl AssistantPanel {
         } else {
             t(
                 cx,
-                "显式捕获 · 完整预览 · 人工确认发送",
-                "Explicit capture · complete preview · human-confirmed send",
+                "显式捕获 · 预览输入 · 人工确认发送",
+                "Explicit capture · review inputs · human-confirmed send",
             )
         };
         div()
@@ -2579,23 +2621,32 @@ impl AssistantPanel {
 
     fn context_summary_view(&self, cx: &mut Context<Self>) -> AnyElement {
         let visual = crate::design::palette(cx);
-        let ready = self.context_capture_ready();
-        let capture = self.knowledge_capture.as_ref();
-        let state_label = if ready {
-            t(cx, "已明确捕获", "Explicitly captured")
-        } else if self.context.trim().is_empty() {
-            t(cx, "等待明确捕获", "Waiting for explicit capture")
-        } else {
-            t(cx, "捕获信息不完整", "Capture is incomplete")
+        let capture = self.bound_context_capture();
+        let ready = capture.is_some();
+        let blank = self.context.trim().is_empty();
+        let state_label = match (capture, blank) {
+            (Some(capture), true) => {
+                let (zh, en) = capture.kind.blank_capture_labels();
+                t(cx, zh, en)
+            }
+            (Some(_), false) => t(cx, "已明确捕获", "Explicitly captured"),
+            (None, true) => t(cx, "等待明确捕获", "Waiting for explicit capture"),
+            (None, false) => t(cx, "捕获信息不完整", "Capture is incomplete"),
         };
-        let aria_label = if let Some(capture) = capture.filter(|_| ready) {
+        let details = capture.map(|capture| {
+            let bytes = self.context.len();
             format!(
-                "{} · {} · {} · {} bytes · revision {}",
-                state_label,
-                self.host,
-                self.session_id,
-                self.context.len(),
+                "{} · {bytes} {} · {} {}",
+                capture.kind.label(cx),
+                t(cx, "字节", byte_unit_en(bytes)),
+                t(cx, "版本", "revision"),
                 capture.revision
+            )
+        });
+        let aria_label = if let Some(details) = &details {
+            format!(
+                "{state_label} · {} · {} · {details}",
+                self.host, self.session_id
             )
         } else {
             format!(
@@ -2625,6 +2676,7 @@ impl AssistantPanel {
                     .flex()
                     .items_center()
                     .justify_between()
+                    .flex_wrap()
                     .gap_2()
                     .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(t(
                         cx,
@@ -2637,10 +2689,10 @@ impl AssistantPanel {
                             .test_support()
                             .text_xs()
                             .text_color(rgb(if ready { visual.success } else { visual.muted }))
-                            .child(state_label),
+                            .child(summary_text(state_label)),
                     ),
             );
-        if let Some(capture) = capture.filter(|_| ready) {
+        if let Some(details) = details {
             card = card
                 .child(
                     div()
@@ -2654,12 +2706,7 @@ impl AssistantPanel {
                         .gap_2()
                         .text_xs()
                         .text_color(rgb(visual.muted))
-                        .child(format!(
-                            "{} · {} bytes · rev {}",
-                            capture.kind.label(cx),
-                            self.context.len(),
-                            capture.revision
-                        )),
+                        .child(summary_text(details)),
                 );
         } else {
             card = card.child(
@@ -2753,75 +2800,6 @@ impl AssistantPanel {
             .into_any_element()
     }
 
-    fn request_review_summary(
-        &self,
-        request: &PreparedAssistantRequest,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let visual = crate::design::palette(cx);
-        let report = request.redaction_report();
-        let label = format!(
-            "{} · {} redactions · {} bytes omitted",
-            t(cx, "人工审核请求", "Human-reviewed request"),
-            report.total_redactions(),
-            report.truncated_bytes
-        );
-        div()
-            .id("assistant-request-review-summary")
-            .test_support()
-            .aria_label(label)
-            .p_2()
-            .rounded(px(crate::design::components(cx).control_radius))
-            .bg(rgb(visual.selected))
-            .border_1()
-            .border_color(rgb(visual.accent))
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(t(cx, "完整请求预览", "Exact request preview")),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(visual.warning))
-                            .child(t(cx, "等待确认", "Awaiting confirmation")),
-                    ),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(visual.muted))
-                    .child(t(
-                        cx,
-                        "当前只展示将要发送的完整脱敏载荷；发送动作固定在底部，确认后才会离开审核阶段。",
-                        "This is the complete redacted payload that would be sent; the action stays at the bottom until you confirm.",
-                    )),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(visual.muted))
-                    .child(format!(
-                        "{}: {} · {}: {}",
-                        t(cx, "脱敏", "Redactions"),
-                        report.total_redactions(),
-                        t(cx, "省略", "Omitted"),
-                        report.truncated_bytes
-                    )),
-            )
-            .into_any_element()
-    }
-
     fn response_review_header(&self, cx: &mut Context<Self>) -> AnyElement {
         let visual = crate::design::palette(cx);
         let (title, detail, tone) = if self.response_streaming {
@@ -2895,8 +2873,8 @@ impl AssistantPanel {
             .test_support()
             .aria_label(t(
                 cx,
-                "Agent 操作审核：每一个操作都必须单独批准，模型不能自行执行",
-                "Agent action review: every action requires separate approval; the model cannot execute by itself",
+                "Agent 操作需逐项批准，模型不能自行执行。",
+                "Approve each Agent action separately. The model cannot act on its own.",
             ))
             .p_2()
             .rounded(px(crate::design::components(cx).control_radius))
@@ -2909,11 +2887,17 @@ impl AssistantPanel {
             .text_xs()
             .text_color(rgb(visual.danger))
             .child(IconName::Lock)
-            .child(t(
-                cx,
-                "Agent 操作需要逐项审核与批准；模型输出不会绕过命令或文件审核。",
-                "Agent actions require item-by-item review and approval; model output cannot bypass command or file review.",
-            ))
+            .child(
+                Label::new(t(
+                    cx,
+                    "命令与文件操作须逐项审核批准。",
+                    "Review and approve each command or file action.",
+                ))
+                .id("assistant-agent-safety-message")
+                .min_w_0()
+                .flex_1()
+                .text_xs(),
+            )
             .into_any_element()
     }
 
@@ -3419,6 +3403,12 @@ impl Render for AssistantPanel {
                     .disabled(self.busy || self.profile.is_none() || self.agent_prepare_disabled())
                     .label(if self.busy {
                         t(cx, "正在请求…", "Request in progress…")
+                    } else if self
+                        .profile
+                        .as_ref()
+                        .is_some_and(|p| matches!(p.backend, AiBackend::LocalAgent { .. }))
+                    {
+                        t(cx, "预览 CLI 输入", "Preview CLI input")
                     } else {
                         t(cx, "预览请求", "Preview request")
                     })
@@ -3431,8 +3421,13 @@ impl Render for AssistantPanel {
             let destination =
                 Message::detail("发送至", "Destination", request.destination()).render(cx);
             let options = request.request_options_summary(self.profile.as_ref(), cx);
+            let reveal = self
+                .reveal_review
+                .take()
+                .filter(|id| Some(*id) == self.prepared_review_id)
+                .map(|_| self.content_scroll.clone());
             content = content
-                .child(self.request_review_summary(request, cx))
+                .child(request.review_summary(reveal, cx))
                 .child(
                     Label::new(destination)
                         .id("assistant-request-destination")
@@ -3474,22 +3469,13 @@ impl Render for AssistantPanel {
                                 .pr_5()
                                 .pb_5()
                                 .font_family(crate::design::typography(cx).code_font_family)
-                                .child(
-                                    Label::new(request.preview_json().to_owned())
-                                        .text_xs()
-                                        .whitespace_nowrap()
-                                        .flex_shrink_0(),
-                                ),
+                                .children(request.review_sections(cx)),
                         )
                         .child(
                             div()
                                 .id("assistant-request-preview-scrollbar")
                                 .test_support()
-                                .aria_label(t(
-                                    cx,
-                                    "完整请求预览滚动条",
-                                    "Complete request preview scrollbars",
-                                ))
+                                .aria_label(request.scrollbar_label(cx))
                                 .absolute()
                                 .inset_0()
                                 .child(
@@ -3815,27 +3801,31 @@ impl Render for AssistantPanel {
         };
         // Confirmation remains outside the scrollable review. A long payload
         // must never move the explicit send action beyond the viewport.
-        let confirmation = (self.preview && self.prepared.is_some()).then(|| {
-            let review_id = self.prepared_review_id;
-            div()
-                .id("assistant-confirmation-footer")
-                .test_support()
-                .flex_shrink_0()
-                .p_3()
-                .border_t_1()
-                .border_color(rgb(visual.border))
-                .child(
-                    Button::new("send-approved-request")
-                        .primary()
-                        .disabled(self.busy)
-                        .label(t(cx, "确认发送此请求", "Send this exact request"))
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            if let Some(review_id) = review_id {
-                                view.send_reviewed(review_id, cx);
-                            }
-                        })),
-                )
-        });
+        let confirmation = self
+            .prepared
+            .as_ref()
+            .filter(|_| self.preview)
+            .map(|request| {
+                let review_id = self.prepared_review_id;
+                div()
+                    .id("assistant-confirmation-footer")
+                    .test_support()
+                    .flex_shrink_0()
+                    .p_3()
+                    .border_t_1()
+                    .border_color(rgb(visual.border))
+                    .child(
+                        Button::new("send-approved-request")
+                            .primary()
+                            .disabled(self.busy)
+                            .label(request.confirmation_label(cx))
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                if let Some(review_id) = review_id {
+                                    view.send_reviewed(review_id, cx);
+                                }
+                            })),
+                    )
+            });
         if self.response_reveal_pending && !self.response.is_empty() && !self.agent.mode {
             self.response_reveal_pending = false;
             self.response_anchor.scroll_to(window, cx);
@@ -3868,6 +3858,9 @@ impl Render for AssistantPanel {
                             .min_h_0()
                             .min_w_0()
                             .overflow_y_scroll()
+                            // A horizontal return to the start of a long line in
+                            // the nested review must not move the entire panel up.
+                            .restrict_scroll_to_axis()
                             .track_scroll(&self.content_scroll)
                             .child(content.pr(px(18.))),
                     )
@@ -3910,6 +3903,33 @@ fn knowledge_error_message(error: KnowledgeError) -> Message {
         "本地知识预览失败，未生成产物",
         "Local knowledge preview failed; no artifact was generated",
         error,
+    )
+}
+
+// Record the actual string painted inside the card, independently of its AX label.
+fn summary_text(text: impl Into<SharedString>) -> impl IntoElement {
+    let text: SharedString = text.into();
+    text.clone().test_text(text)
+}
+
+fn byte_unit_en(bytes: usize) -> &'static str {
+    if bytes == 1 { "byte" } else { "bytes" }
+}
+
+fn redaction_summary(report: RedactionReport) -> Message {
+    let count = report.total_redactions();
+    let bytes = report.truncated_bytes;
+    let redactions = if count == 1 {
+        "redaction"
+    } else {
+        "redactions"
+    };
+    Message::new(
+        format!("已脱敏 {count} 处，已省略 {bytes} 字节"),
+        format!(
+            "{count} {redactions}, {bytes} {} omitted",
+            byte_unit_en(bytes)
+        ),
     )
 }
 

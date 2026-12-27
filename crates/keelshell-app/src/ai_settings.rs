@@ -1624,8 +1624,8 @@ pub(crate) fn local_agent_error(error: LocalAgentError) -> Message {
             "Safe directory anchoring could not be confirmed on this platform; the invocation was refused.",
         ),
         LocalAgentError::DirectoryReviewRequired => (
-            "所选工作目录需先后台校验，再审阅完整请求。",
-            "The selected working directory needs background validation and a full request review.",
+            "后台校验所选工作目录后，请审核 CLI 输入和启动配置。",
+            "After the directory check, review the CLI input and launch settings.",
         ),
         LocalAgentError::DirectoryValidationTimedOut => (
             "工作目录后台校验超时；本次授权作废。",

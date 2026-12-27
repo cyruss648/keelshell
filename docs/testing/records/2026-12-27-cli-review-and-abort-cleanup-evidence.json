@@ -1,0 +1,3044 @@
+{
+  "ai_manifest": {
+    "changed": [
+      "crates/keelshell-ai/src/local_agent.rs",
+      "crates/keelshell-ai/src/local_agent/process.rs",
+      "crates/keelshell-ai/src/task_tracker.rs",
+      "crates/keelshell-ai/tests/local_agent_process.rs"
+    ],
+    "count": 49,
+    "sha256": "f29276df786c2566d7fc62efa018402b3f11de1ef1564ef6f9013283afacc8eb"
+  },
+  "changed_input_sha256": {
+    ".github/workflows/ci.yml": "01bd8a9896d46e2e020256c50da82e2f4efd1ae9351fe2d9f42efeea73e147c7",
+    "crates/keelshell-ai/src/local_agent.rs": "a424167585ffb297bc6729f79ef3cd1c0f25e2b23be666c52ca0ef9b607b2d6e",
+    "crates/keelshell-ai/src/local_agent/process.rs": "1f8570d58d0182e3ed7d04587306ba7c782b46c4f0aec612e7822e2b8eda362d",
+    "crates/keelshell-ai/src/task_tracker.rs": "2d2b09b015be6f921279bb72be6c756907c72e219da7951e266decf249763d50",
+    "crates/keelshell-ai/tests/local_agent_process.rs": "5a42457c949cca37a92db9b02f33f40a23a07ba6b7ab7567686abc47dbbe90f2",
+    "crates/keelshell-app/src/ai_settings.rs": "7c71ec3e5adc2793154fa8e95040b520ae5acf30b2770a39f271618259149e2a",
+    "crates/keelshell-app/src/ai_settings/view.rs": "fcc516cf0954003315f86fa051cd89ac23f19bf119e0bf82ebfd7cd354c807c4",
+    "crates/keelshell-app/src/ai_settings/working_directory.rs": "72f82f80a3b3f4b9499c3da6b0f1f063f3ec428fad88a2f20270710fd15f4ecd",
+    "crates/keelshell-app/src/assistant.rs": "89c026604615ccd5c4129dbd7b158ec8803d951cd25e25da27733d974387bb17",
+    "crates/keelshell-app/src/assistant/agent.rs": "92b3b5081ed70784a8da357802774762629ae7398616b7f4ecd32bd4689de576",
+    "crates/keelshell-app/src/assistant/knowledge_library.rs": "26faa423e314305bfb85d3478e3128395d513c6ec4287a306ed38fd01f4246ff",
+    "crates/keelshell-app/src/assistant/request_review.rs": "24bd563dce99286bca392b19c8d4d0d757b1566c6f96aaf7830deee4b4e8c053",
+    "crates/keelshell-app/src/assistant_tests.rs": "fc63af84a2f569975d06a3a304436860ba4f64fae2ba86eb0940d971dacf8245"
+  },
+  "external_provider_executed": true,
+  "installed_auth_denial": {
+    "linux_arm64": {
+      "clients": {
+        "ClaudeCode": {
+          "additional_connection": false,
+          "cancellation_requested": false,
+          "classification": "InferenceFailed",
+          "explicit_auth": true,
+          "health_probes": 0,
+          "no_remaining_processes": true,
+          "outer_root_removed": true,
+          "posts": 1,
+          "protocol_completed": false,
+          "protocol_started": true,
+          "receipt_sha256": "1c5fa86c621cdb1dae3a0d9294e935bf6ffdc1182af57649ca99ba7f154c8157",
+          "result_and_close_confirmed": true,
+          "reviewed_input": true,
+          "scratch_empty": true,
+          "status_401_written": true,
+          "synthetic_login_unchanged": true,
+          "temporary_empty": true,
+          "text_absent": true,
+          "version_confirmed": true
+        },
+        "Codex": {
+          "additional_connection": false,
+          "cancellation_requested": false,
+          "classification": "InferenceFailed",
+          "explicit_auth": true,
+          "health_probes": 0,
+          "no_remaining_processes": true,
+          "outer_root_removed": true,
+          "posts": 1,
+          "protocol_completed": false,
+          "protocol_started": true,
+          "receipt_sha256": "12ffe61c478aaae56e8a43bd2425004b725ca2b4d060778b56495e20a551d58a",
+          "result_and_close_confirmed": true,
+          "reviewed_input": true,
+          "scratch_empty": true,
+          "status_401_written": true,
+          "synthetic_login_unchanged": true,
+          "temporary_empty": true,
+          "text_absent": true,
+          "version_confirmed": true
+        }
+      },
+      "earlier_attempt": {
+        "clients_tested": 0,
+        "container_removed": true,
+        "passed": false,
+        "phase": "artifact_layout_check"
+      },
+      "ignored": 10,
+      "inventory": 14,
+      "network": "none",
+      "private_input_sha256": "b615de4e3ac9e605932a283b9aefb4f554647eb7d61be8ad577a5a76fb01d726",
+      "status_sha256": "281ffc9ca467fed70d6ae6fadae7e92a28bb5b808109de83251ec6f473c5990b",
+      "test_program_sha256": "9887b0d40c35a4ccc122317d196e521daca8cddbe7f3e89e7a6640a045b47133"
+    },
+    "macos_arm64": {
+      "build_sha256": "825e43838d0c8de9d8a2f2ab92dd5c80a853ba7872686a2a18901809d48ef864",
+      "initial_attempt": {
+        "clients": [
+          "codex",
+          "claude"
+        ],
+        "http_response_unverified": true,
+        "phase": "test_pair",
+        "sha256": "48204553805cb4302207165e68059cd3ad63c31da17512d4c9032f9e720dd9bf",
+        "state": "blocked"
+      },
+      "observed_build": {
+        "overlay_sha256": "54316342864fbbbaed1bfd522a95708353969524481c8d9e133571d04f30e0eb",
+        "plan_sha256": "6cf07aee3938120640e40034b7ab566611b6441c7a6326bf33abf31f35324ee0",
+        "program_sha256": "1f3deea23c5a663182f16987e51b66c6ca4df8d8067d0cfa65db49eeb6fee07b",
+        "restricted_trials": {
+          "claude": {
+            "cancelled": false,
+            "diagnostics": [
+              [
+                "ResultBeforeClose",
+                "ProcessFailed"
+              ],
+              [
+                "CloseResult",
+                "Ok"
+              ]
+            ],
+            "http_response_unverified": true,
+            "observed_processes_cleared": true,
+            "recorded_requests": 0,
+            "result": "ProcessFailed",
+            "scratch_empty": true,
+            "sha256": "ee31f5dc9f71edddac1a8cdeffb4886af4aca0f7c31ea09406f2bb0e115d1426",
+            "stages": [
+              "WorkspaceReady",
+              "CheckingCli",
+              "CliAdmitted",
+              "ProcessStarted",
+              "InputDelivered",
+              "Finalizing"
+            ],
+            "state": "blocked",
+            "text_observed": false,
+            "written_401": 0
+          },
+          "codex": {
+            "cancelled": false,
+            "diagnostics": [
+              [
+                "ResultBeforeClose",
+                "ProcessFailed"
+              ],
+              [
+                "CloseResult",
+                "Ok"
+              ]
+            ],
+            "http_response_unverified": true,
+            "observed_processes_cleared": true,
+            "recorded_requests": 0,
+            "result": "ProcessFailed",
+            "scratch_empty": true,
+            "sha256": "6833c28f0c0f17991eebba80cb50e3c29ef65a2ac526e08a29b18ad50a602d55",
+            "stages": [
+              "WorkspaceReady",
+              "CheckingCli",
+              "CliAdmitted",
+              "ProcessStarted",
+              "InputDelivered",
+              "Finalizing"
+            ],
+            "state": "blocked",
+            "text_observed": false,
+            "written_401": 0
+          }
+        },
+        "sha256": "af3fee0120959b8a1a7cfcc2fbfbef41eab5ac2c423b41b94e974e603eb48d7e",
+        "standard": {
+          "additional_sandbox": false,
+          "clients": {
+            "ClaudeCode": {
+              "additional_connection": false,
+              "cancellation_requested": false,
+              "classification": "InferenceFailed",
+              "explicit_auth": true,
+              "health_probes": 0,
+              "observed_processes_cleared": true,
+              "outer_root_removed": true,
+              "posts": 1,
+              "protocol_completed": false,
+              "protocol_started": true,
+              "result_and_close_confirmed": true,
+              "reviewed_input": true,
+              "scratch_empty": true,
+              "sha256": "77f76256245582908a4c78285848bd146389001a998512dfb453ffd19bbbe183",
+              "stages": [
+                "WorkspaceReady",
+                "CheckingCli",
+                "CliAdmitted",
+                "ProcessStarted",
+                "InputDelivered",
+                "ProtocolStarted",
+                "Finalizing"
+              ],
+              "status_401_written": true,
+              "synthetic_login_unchanged": true,
+              "temporary_empty": true,
+              "text_absent": true,
+              "version_confirmed": true
+            },
+            "Codex": {
+              "additional_connection": false,
+              "cancellation_requested": false,
+              "classification": "InferenceFailed",
+              "explicit_auth": true,
+              "health_probes": 0,
+              "observed_processes_cleared": true,
+              "outer_root_removed": true,
+              "posts": 1,
+              "protocol_completed": false,
+              "protocol_started": true,
+              "result_and_close_confirmed": true,
+              "reviewed_input": true,
+              "scratch_empty": true,
+              "sha256": "d2cc4eff0b59f400f4e1f63fa6d0a126b3d90070605218825d6b4ed06c1395a2",
+              "stages": [
+                "WorkspaceReady",
+                "CheckingCli",
+                "CliAdmitted",
+                "ProcessStarted",
+                "InputDelivered",
+                "ProtocolStarted",
+                "Finalizing"
+              ],
+              "status_401_written": true,
+              "synthetic_login_unchanged": true,
+              "temporary_empty": true,
+              "text_absent": true,
+              "version_confirmed": true
+            }
+          },
+          "plan_sha256": "2437f056601031f4777618f16ce523e4be969e9f98771c0e2dc19a13fbe236f0"
+        }
+      },
+      "program_sha256": "ac297d48e419649573a49b55712c9046ebc0b2902aaa16597d1990aca1859620",
+      "restricted_diagnostic": {
+        "clients": {
+          "claude": {
+            "assertions": [
+              "child_not_successful",
+              "zero_inference_items"
+            ],
+            "http_response_unverified": true,
+            "observed_client": true,
+            "observed_processes_cleared": true,
+            "recorded_inference_items": 0,
+            "sha256": "d8230a27ef3387d3a45ac97d251c5aa78b3045beb378e4db3861e098e1f86f2e",
+            "test_exit": 101
+          },
+          "codex": {
+            "assertions": [
+              "child_not_successful",
+              "zero_inference_items"
+            ],
+            "http_response_unverified": true,
+            "observed_client": true,
+            "observed_processes_cleared": true,
+            "recorded_inference_items": 0,
+            "sha256": "c9a0cf89d25ec5ee7ca7d195a4f8ef800ada03205b2ef2ec830b467bdcc9e8bb",
+            "test_exit": 101
+          }
+        },
+        "state": "blocked"
+      }
+    },
+    "scope": "private_test_overlay_synthetic_auth_no_personal_login"
+  },
+  "installed_clients": {
+    "authentication_rejections": 2,
+    "cancelled_and_disconnected": 8,
+    "early_cancellation_tests": 4,
+    "early_cancelled_and_disconnected": 4,
+    "early_disconnection_limit_us": 5000000,
+    "external_model": false,
+    "gui": false,
+    "installed_tests": 16,
+    "level": "S2",
+    "platforms": {
+      "darwin": {
+        "authentication_tests": 1,
+        "early_cancellation": {
+          "ClaudeCode-isolated-before-headers": {
+            "authentication_verified": true,
+            "cancel_before_response_headers": true,
+            "cancelled_and_disconnected": true,
+            "cleanup_verified": true,
+            "disconnect_elapsed_us": 2494,
+            "error": "Cancelled",
+            "inference_requests": 1,
+            "protocol_completed": false,
+            "protocol_started": true,
+            "receipt_sha256": "33ea929586b8354b291d8e9a6627f2c4ed09650cc581098562e95b98fa8187b9",
+            "request_complete": true,
+            "response_bytes_sent": 0,
+            "retry_observed": false,
+            "reviewed_input_valid": true,
+            "stages": 7,
+            "text_bytes": 0,
+            "text_events": 0,
+            "version": "2.1.358"
+          },
+          "Codex-isolated-before-headers": {
+            "authentication_verified": true,
+            "cancel_before_response_headers": true,
+            "cancelled_and_disconnected": true,
+            "cleanup_verified": true,
+            "disconnect_elapsed_us": 2253,
+            "error": "Cancelled",
+            "inference_requests": 1,
+            "protocol_completed": false,
+            "protocol_started": true,
+            "receipt_sha256": "34bb00088a571c0c15242cc7958e7000c217bc8149027b313e9736950c17ccda",
+            "request_complete": true,
+            "response_bytes_sent": 0,
+            "retry_observed": false,
+            "reviewed_input_valid": true,
+            "stages": 7,
+            "text_bytes": 0,
+            "text_events": 0,
+            "version": "0.180.0"
+          }
+        },
+        "executables_sha256": {
+          "claude": "82c0947e258f28cc8531d6d37fb367f06f2731c9bc06368a54038250c34b8d89",
+          "codex": "80203a1d83c9e8ec14ae4089f33adc3cd0d9df1007498cb129f14b2fe811316c",
+          "local_agent_cli": "cb732d58d6c65b164da692f9c0f1478ce1592dcef449160a16e0a708c897ecde",
+          "local_agent_directory_process": "2bc7773b9dbcb9c907c05c8dc2558349b38d8df48087ade4db374fefe6a82feb"
+        },
+        "installed": {
+          "ClaudeCode-isolated": {
+            "authentication_verified": true,
+            "cancelled_and_disconnected": false,
+            "cleanup_verified": true,
+            "receipt_sha256": "520f4450bca34d168c2d700636da307903269b1c5375eef24b70403cae409632",
+            "reviewed_input_valid": true,
+            "stages": 8,
+            "text_bytes": 48,
+            "text_events": 2,
+            "version": "2.1.358"
+          },
+          "ClaudeCode-isolated-cancel": {
+            "authentication_verified": true,
+            "cancelled_and_disconnected": true,
+            "cleanup_verified": true,
+            "receipt_sha256": "195977bce4e82ebb023849ff6435cc04f2ffc2cfccd41a061bec751938197081",
+            "reviewed_input_valid": true,
+            "stages": 7,
+            "text_bytes": 25,
+            "text_events": 2,
+            "version": "2.1.358"
+          },
+          "ClaudeCode-selected": {
+            "authentication_verified": true,
+            "cancelled_and_disconnected": false,
+            "cleanup_verified": true,
+            "receipt_sha256": "bdb82cb60015e46a83dc27760a526ea97d520fa604b37d814fb1300eee6e119c",
+            "reviewed_input_valid": true,
+            "stages": 8,
+            "text_bytes": 48,
+            "text_events": 2,
+            "version": "2.1.358"
+          },
+          "ClaudeCode-selected-cancel": {
+            "authentication_verified": true,
+            "cancelled_and_disconnected": true,
+            "cleanup_verified": true,
+            "receipt_sha256": "3a93e0f5b1b335fcb8feabbbcd45f93b0452cc70982ea919e934d8abebc8aa79",
+            "reviewed_input_valid": true,
+            "stages": 7,
+            "text_bytes": 25,
+            "text_events": 2,
+            "version": "2.1.358"
+          },
+          "Codex-isolated": {
+            "authentication_verified": true,
+            "cancelled_and_disconnected": false,
+            "cleanup_verified": true,
+            "receipt_sha256": "b00609f3c8813d80ad151f1e2ac4bb8a5491faff97481a294bcc44c93959e8fc",
+            "reviewed_input_valid": true,
+            "stages": 8,
+            "text_bytes": 48,
+            "text_events": 1,
+            "version": "0.180.0"
+          },
+          "Codex-isolated-cancel": {
+            "authentication_verified": true,
+            "cancelled_and_disconnected": true,
+            "cleanup_verified": true,
+            "receipt_sha256": "c87b18e3b204fd57539b6755a75ebc2966116767603f2741cc313cc78ab1f5d8",
+            "reviewed_input_valid": true,
+            "stages": 7,
+            "text_bytes": 25,
+            "text_events": 1,
+            "version": "0.180.0"
+          },
+          "Codex-selected": {
+            "authentication_verified": true,
+            "cancelled_and_disconnected": false,
+            "cleanup_verified": true,
+            "receipt_sha256": "50fb8afe8429fd2ebf51a63f3db71198687045208596bea06ea47ae1b39d790d",
+            "reviewed_input_valid": true,
+            "stages": 8,
+            "text_bytes": 48,
+            "text_events": 1,
+            "version": "0.180.0"
+          },
+          "Codex-selected-cancel": {
+            "authentication_verified": true,
+            "cancelled_and_disconnected": true,
+            "cleanup_verified": true,
+            "receipt_sha256": "15d0838c0e2f8dcda75b5d199e09afd085eb050402790c49f4cc64f0fb8d9f81",
+            "reviewed_input_valid": true,
+            "stages": 7,
+            "text_bytes": 25,
+            "text_events": 1,
+            "version": "0.180.0"
+          }
+        },
+        "installed_report_sha256": "fd7ecbc485a3dbd3bb5da7c9272182ab982ee8df5553dc3dd49ca79e74692e25",
+        "machine": "arm64",
+        "reviewed_input_tests": 3
+      },
+      "linux": {
+        "authentication_tests": 1,
+        "early_cancellation": {
+          "ClaudeCode-isolated-before-headers": {
+            "authentication_verified": true,
+            "cancel_before_response_headers": true,
+            "cancelled_and_disconnected": true,
+            "cleanup_verified": true,
+            "disconnect_elapsed_us": 5679,
+            "error": "Cancelled",
+            "inference_requests": 1,
+            "protocol_completed": false,
+            "protocol_started": true,
+            "receipt_sha256": "023d8c9dcb5c073e6dd98e10f996972bcc4f907897a31a8ed42d51df0e6c2f3e",
+            "request_complete": true,
+            "response_bytes_sent": 0,
+            "retry_observed": false,
+            "reviewed_input_valid": true,
+            "stages": 7,
+            "text_bytes": 0,
+            "text_events": 0,
+            "version": "2.1.358"
+          },
+          "Codex-isolated-before-headers": {
+            "authentication_verified": true,
+            "cancel_before_response_headers": true,
+            "cancelled_and_disconnected": true,
+            "cleanup_verified": true,
+            "disconnect_elapsed_us": 4349,
+            "error": "Cancelled",
+            "inference_requests": 1,
+            "protocol_completed": false,
+            "protocol_started": true,
+            "receipt_sha256": "c15f6edcf103eadd6e196659d6176d480a989403922ed4147c609f085c37f971",
+            "request_complete": true,
+            "response_bytes_sent": 0,
+            "retry_observed": false,
+            "reviewed_input_valid": true,
+            "stages": 7,
+            "text_bytes": 0,
+            "text_events": 0,
+            "version": "0.180.0"
+          }
+        },
+        "executables_sha256": {
+          "claude": "8e28298e689f84b8fbe66f09ecf9acade601a50383a2bf4631bb33dd1c21c401",
+          "codex": "d18547f82cd1c96d6610efd397cf313a64da3803bc2ee037fe20002ff65d624e",
+          "local_agent_cli": "9bbf5bd5fc16d313dbc7b0e8bba4cfd56c32d38aa98fd590151e55ddf0642485",
+          "local_agent_directory_process": "cc9df724d490be33a2d23c7be5467aafe67539841975807d1b4aaa06da141859"
+        },
+        "installed": {
+          "ClaudeCode-isolated": {
+            "authentication_verified": true,
+            "cancelled_and_disconnected": false,
+            "cleanup_verified": true,
+            "receipt_sha256": "520f4450bca34d168c2d700636da307903269b1c5375eef24b70403cae409632",
+            "reviewed_input_valid": true,
+            "stages": 8,
+            "text_bytes": 48,
+            "text_events": 2,
+            "version": "2.1.358"
+          },
+          "ClaudeCode-isolated-cancel": {
+            "authentication_verified": true,
+            "cancelled_and_disconnected": true,
+            "cleanup_verified": true,
+            "receipt_sha256": "195977bce4e82ebb023849ff6435cc04f2ffc2cfccd41a061bec751938197081",
+            "reviewed_input_valid": true,
+            "stages": 7,
+            "text_bytes": 25,
+            "text_events": 2,
+            "version": "2.1.358"
+          },
+          "ClaudeCode-selected": {
+            "authentication_verified": true,
+            "cancelled_and_disconnected": false,
+            "cleanup_verified": true,
+            "receipt_sha256": "bdb82cb60015e46a83dc27760a526ea97d520fa604b37d814fb1300eee6e119c",
+            "reviewed_input_valid": true,
+            "stages": 8,
+            "text_bytes": 48,
+            "text_events": 2,
+            "version": "2.1.358"
+          },
+          "ClaudeCode-selected-cancel": {
+            "authentication_verified": true,
+            "cancelled_and_disconnected": true,
+            "cleanup_verified": true,
+            "receipt_sha256": "3a93e0f5b1b335fcb8feabbbcd45f93b0452cc70982ea919e934d8abebc8aa79",
+            "reviewed_input_valid": true,
+            "stages": 7,
+            "text_bytes": 25,
+            "text_events": 2,
+            "version": "2.1.358"
+          },
+          "Codex-isolated": {
+            "authentication_verified": true,
+            "cancelled_and_disconnected": false,
+            "cleanup_verified": true,
+            "receipt_sha256": "b00609f3c8813d80ad151f1e2ac4bb8a5491faff97481a294bcc44c93959e8fc",
+            "reviewed_input_valid": true,
+            "stages": 8,
+            "text_bytes": 48,
+            "text_events": 1,
+            "version": "0.180.0"
+          },
+          "Codex-isolated-cancel": {
+            "authentication_verified": true,
+            "cancelled_and_disconnected": true,
+            "cleanup_verified": true,
+            "receipt_sha256": "c87b18e3b204fd57539b6755a75ebc2966116767603f2741cc313cc78ab1f5d8",
+            "reviewed_input_valid": true,
+            "stages": 7,
+            "text_bytes": 25,
+            "text_events": 1,
+            "version": "0.180.0"
+          },
+          "Codex-selected": {
+            "authentication_verified": true,
+            "cancelled_and_disconnected": false,
+            "cleanup_verified": true,
+            "receipt_sha256": "50fb8afe8429fd2ebf51a63f3db71198687045208596bea06ea47ae1b39d790d",
+            "reviewed_input_valid": true,
+            "stages": 8,
+            "text_bytes": 48,
+            "text_events": 1,
+            "version": "0.180.0"
+          },
+          "Codex-selected-cancel": {
+            "authentication_verified": true,
+            "cancelled_and_disconnected": true,
+            "cleanup_verified": true,
+            "receipt_sha256": "15d0838c0e2f8dcda75b5d199e09afd085eb050402790c49f4cc64f0fb8d9f81",
+            "reviewed_input_valid": true,
+            "stages": 7,
+            "text_bytes": 25,
+            "text_events": 1,
+            "version": "0.180.0"
+          }
+        },
+        "installed_report_sha256": "dd5136b9777679f8dbcff47c624939d4b37880e5103019d798a54a34cd3f5254",
+        "machine": "aarch64",
+        "reviewed_input_tests": 3
+      }
+    },
+    "report_sha256": "ac4cc7532a0f3c552d1ea2730319b083cc0a9ca55e4513da7d562a7c6d755a77",
+    "reviewed_input_tests": 6,
+    "reviewed_input_validated": 20,
+    "user_login": false
+  },
+  "local_macos_arm64": {
+    "assistant_passed": 143,
+    "openssh_separate": {
+      "forwarding_openssh": {
+        "binary_sha256": "076df1f1c6595a129dcd3a64474ff5f542a65738ce12f961e23e521661623232",
+        "cleanup_verified": true,
+        "passed": 6,
+        "receipt_sha256": "c41fd429084eed75e375ba0db2819ff3a5af708dcd1673f6b1ab9952cde8032a",
+        "test_names_verified": true
+      },
+      "openssh_interop": {
+        "binary_sha256": "2b272cc13d5f8a2e4b24318027ff9b0e0d1df105fa2a262ed7fdc6b8a609d5c5",
+        "cleanup_verified": true,
+        "passed": 18,
+        "receipt_sha256": "bcc6ba4cf855a502ae5db2da7391320583f4cd16b4d0694f254fd95580466a71",
+        "test_names_verified": true
+      }
+    },
+    "owned_settings_checks": {
+      "executables_sha256": {
+        "keelshell-app": "f60c225ad42170ed8e06cf72294d2ead31deeb49d7f38b1125b5603ed55ff4cc",
+        "local_agent_process": "c84c75d1ceb061ba1c9bdfa6fea4787e6351cf98e19075861daa92fc05c1d5c7"
+      },
+      "platform": "darwin",
+      "report_sha256": "c7b51aef417d661aeca27af996ef3a29af98af26c64c08d244db3745a197a0ba",
+      "runs": 3,
+      "scope": "gpui_owned_probe_fixtures",
+      "status": "passed",
+      "tests": [
+        "ai_settings::local_environment::independent_tests::independent_cli_probe_must_reject_observed_secret_metadata_before_any_job",
+        "ai_settings::local_environment::probe_admission_tests::probe_admission_legal_dual_cli_runs_only_owned_native_capability_probes",
+        "ai_settings::local_environment::reviewer_v2_tests::reviewer_v2_empty_model_and_hidden_incomplete_draft_allow_owned_capability_probe"
+      ],
+      "vendor_cli": false
+    },
+    "package_tests": 57,
+    "process_controllers": {
+      "catalog_rejections": 2,
+      "configured_descendants_released": 12,
+      "controller_suites_passed": 2,
+      "modes": {
+        "default": {
+          "abort": {
+            "claude_code": {
+              "connected_retries": 1,
+              "final_socket": "refused"
+            },
+            "codex": {
+              "connected_retries": 0,
+              "final_socket": "refused"
+            }
+          },
+          "raw_events": 662
+        },
+        "small_stack": {
+          "abort": {
+            "claude_code": {
+              "connected_retries": 0,
+              "final_socket": "refused"
+            },
+            "codex": {
+              "connected_retries": 0,
+              "final_socket": "refused"
+            }
+          },
+          "raw_events": 660
+        }
+      },
+      "normalized_events_per_mode": 660,
+      "observer_checked": true,
+      "readiness_checks_passed": 10
+    },
+    "production_helper": {
+      "binary_sha256": "a1d1a3e272efd257a74429619b292ed4b1e9ef24d8eaacc14179bb254c07158c",
+      "controller_sha256": "d1460849c1ab39537a32ac3598a648f17479bf4f339195d550daf2aa3397d1fd",
+      "passed": 12,
+      "receipt_sha256": "d70e93d6cefa9c6589fc50a26ffe9e33d11a75a0c4d69f2b399c4f4dd807a3ec",
+      "tests": [
+        "release",
+        "release-replacement",
+        "wrong-frame",
+        "empty-frame",
+        "short-frame",
+        "extra-byte",
+        "missing-digest",
+        "malformed-digest",
+        "same-path-replacement",
+        "same-json-new-bytes",
+        "trailing-arg",
+        "timeout"
+      ],
+      "timeout_checked": true,
+      "timeout_elapsed_ms": 31143
+    },
+    "run_companion": {
+      "app_is_test_program": true,
+      "executables_sha256": {
+        "keelshell-app": "f60c225ad42170ed8e06cf72294d2ead31deeb49d7f38b1125b5603ed55ff4cc",
+        "keelshell-mcp": "ec894fbb3fa75489e4709ee1a3de36cc59ae784f6e48cf587629f8e3ce4f97ee"
+      },
+      "platform": "darwin",
+      "receipt_sha256": "9ac638f29a0defbcc8761c7cba7f5912f96d34cc50749f402fe2896b379e48c4",
+      "runs_after_workspace": 3,
+      "scope": "gpui_companion_owned_loopback",
+      "status": "passed",
+      "test": "workspace::tests::mcp::companion_process::mcp_companion_process_connects_to_granted_loopback_ssh"
+    },
+    "stage": {
+      "binary_sha256": "a1d1a3e272efd257a74429619b292ed4b1e9ef24d8eaacc14179bb254c07158c",
+      "installed": false,
+      "manifest_sha256": "2c3a69c54c3f7579ec949ce2ee8c2e412e56d80ad8b35829324bf83b17a2e295",
+      "mcp_binary_sha256": "043a3723c849bdfe2292a93be548c05f101fae3f40c205b1729f19c419699406",
+      "signed_by_packaging_script": false,
+      "target": "aarch64-apple-darwin"
+    },
+    "staged_companion": {
+      "app_is_test_program": true,
+      "executables_sha256": {
+        "keelshell-app": "a06f6a81fa22e2f16d66505560e0b0980c09501fa58bda7c812efe2d793685f1",
+        "keelshell-mcp": "043a3723c849bdfe2292a93be548c05f101fae3f40c205b1729f19c419699406"
+      },
+      "platform": "darwin",
+      "receipt_sha256": "6c2e24f77ae5f28eddcbe7168fae18f222a27d44599dcb0c41182c744de42ee0",
+      "runs_after_workspace": 3,
+      "scope": "workspace_test_app_staged_companion",
+      "status": "passed",
+      "test": "workspace::tests::mcp::companion_process::mcp_companion_process_connects_to_granted_loopback_ssh"
+    },
+    "window_selected_passed": 41,
+    "workspace": {
+      "application": {
+        "binary_sha256": "a06f6a81fa22e2f16d66505560e0b0980c09501fa58bda7c812efe2d793685f1",
+        "ignored": 3,
+        "inventory": 1612,
+        "inventory_sha256": "e512c07e4b290efa3419576a20d63a5c11e134bc00270a5e0ed59b16bdc0b073",
+        "passed": 1609
+      },
+      "controllers_separate": 3,
+      "failed": 0,
+      "ignored": 89,
+      "local_check_log": "0212f1c4df48bebe7c70dc8a16a6bfa5836955264bddb4551ed0c4941d7e6a80",
+      "passed": 3807,
+      "scripts": {
+        "registered": 578,
+        "skipped": 3
+      },
+      "suites": 107
+    },
+    "workspace_sha256": "c6dc31f23e07b702403797f8222acb0e0f366f8f9c30a519b6446554d52e3eb2"
+  },
+  "macos_native_process_gate": {
+    "agent": [
+      {
+        "admissions": [
+          {
+            "after_cleanup_ms": 0,
+            "prearm_connections": 0,
+            "seq": 1,
+            "ssh_channels": 12
+          },
+          {
+            "after_cleanup_ms": 20286,
+            "prearm_connections": 0,
+            "seq": 2,
+            "ssh_channels": 28
+          }
+        ],
+        "auth_removed": true,
+        "cli_groups_clear": true,
+        "control": "stop",
+        "counts": {
+          "data_bytes": 0,
+          "forward": 0,
+          "monitor_exec": 34,
+          "non_monitor_exec": 0
+        },
+        "exchanges": [
+          {
+            "app_and_ssh_live": true,
+            "cleanup_ms": 46,
+            "cli_group_gone": true,
+            "cli_identified": true,
+            "disconnected_before_completion": true,
+            "held_ms": 13900,
+            "message_sent": true,
+            "request": {
+              "agent": true,
+              "agent_prompt_bound": true,
+              "auth": true,
+              "blank_selection": true,
+              "empty_history": true,
+              "fixed_codex_instruction": true,
+              "isolated": true,
+              "local_envelope": true,
+              "loopback_endpoint": true,
+              "metadata_checked": true,
+              "model": true,
+              "no_tools": true,
+              "one_agent_prompt": true,
+              "question": true,
+              "reviewed_input_valid": true,
+              "stream": true,
+              "target": true,
+              "user_role": true
+            },
+            "response_completed_sent": false,
+            "scratch_empty": true,
+            "scratch_observed": true,
+            "seq": 1
+          },
+          {
+            "app_and_ssh_live": true,
+            "cleanup_ms": 91,
+            "cli_group_gone": true,
+            "cli_identified": true,
+            "disconnected_before_completion": false,
+            "held_ms": 1506,
+            "message_sent": true,
+            "request": {
+              "agent": true,
+              "agent_prompt_bound": true,
+              "auth": true,
+              "blank_selection": true,
+              "empty_history": true,
+              "fixed_codex_instruction": true,
+              "isolated": true,
+              "local_envelope": true,
+              "loopback_endpoint": true,
+              "metadata_checked": true,
+              "model": true,
+              "no_tools": true,
+              "one_agent_prompt": true,
+              "question": true,
+              "reviewed_input_valid": true,
+              "stream": true,
+              "target": true,
+              "user_role": true
+            },
+            "response_completed_sent": true,
+            "scratch_empty": true,
+            "scratch_observed": true,
+            "seq": 2
+          }
+        ],
+        "final_temp_empty": true,
+        "language": "en",
+        "observed_cli_groups": 2,
+        "receipt_sha256": "92916e6044a6d7db90c5869a58aadc0d2c11a2fe220115e8f3506fd7e315fdee",
+        "stable_review_evidence": true,
+        "synthetic_absent_from_state": true,
+        "verified": true
+      },
+      {
+        "admissions": [
+          {
+            "after_cleanup_ms": 0,
+            "prearm_connections": 0,
+            "seq": 1,
+            "ssh_channels": 14
+          },
+          {
+            "after_cleanup_ms": 16772,
+            "prearm_connections": 0,
+            "seq": 2,
+            "ssh_channels": 28
+          }
+        ],
+        "auth_removed": true,
+        "cli_groups_clear": true,
+        "control": "edit",
+        "counts": {
+          "data_bytes": 0,
+          "forward": 0,
+          "monitor_exec": 34,
+          "non_monitor_exec": 0
+        },
+        "exchanges": [
+          {
+            "app_and_ssh_live": true,
+            "cleanup_ms": 46,
+            "cli_group_gone": true,
+            "cli_identified": true,
+            "disconnected_before_completion": true,
+            "held_ms": 13752,
+            "message_sent": true,
+            "request": {
+              "agent": true,
+              "agent_prompt_bound": true,
+              "auth": true,
+              "blank_selection": true,
+              "empty_history": true,
+              "fixed_codex_instruction": true,
+              "isolated": true,
+              "local_envelope": true,
+              "loopback_endpoint": true,
+              "metadata_checked": true,
+              "model": true,
+              "no_tools": true,
+              "one_agent_prompt": true,
+              "question": true,
+              "reviewed_input_valid": true,
+              "stream": true,
+              "target": true,
+              "user_role": true
+            },
+            "response_completed_sent": false,
+            "scratch_empty": true,
+            "scratch_observed": true,
+            "seq": 1
+          },
+          {
+            "app_and_ssh_live": true,
+            "cleanup_ms": 46,
+            "cli_group_gone": true,
+            "cli_identified": true,
+            "disconnected_before_completion": false,
+            "held_ms": 1535,
+            "message_sent": true,
+            "request": {
+              "agent": true,
+              "agent_prompt_bound": true,
+              "auth": true,
+              "blank_selection": true,
+              "empty_history": true,
+              "fixed_codex_instruction": true,
+              "isolated": true,
+              "local_envelope": true,
+              "loopback_endpoint": true,
+              "metadata_checked": true,
+              "model": true,
+              "no_tools": true,
+              "one_agent_prompt": true,
+              "question": true,
+              "reviewed_input_valid": true,
+              "stream": true,
+              "target": true,
+              "user_role": true
+            },
+            "response_completed_sent": true,
+            "scratch_empty": true,
+            "scratch_observed": true,
+            "seq": 2
+          }
+        ],
+        "final_temp_empty": true,
+        "language": "zh-CN",
+        "observed_cli_groups": 2,
+        "receipt_sha256": "cd5f391c87eac4c2a2aa269c820187c87ef5c2e43c09e8e5160949a30120dbde",
+        "stable_review_evidence": true,
+        "synthetic_absent_from_state": true,
+        "verified": true
+      }
+    ],
+    "app_sha256": "a1d1a3e272efd257a74429619b292ed4b1e9ef24d8eaacc14179bb254c07158c",
+    "ask": [
+      {
+        "agent": "codex",
+        "arm_to_disconnect_ms": 3551,
+        "before_headers_bytes": 0,
+        "client_sha256": {
+          "claude": "82c0947e258f28cc8531d6d37fb367f06f2731c9bc06368a54038250c34b8d89",
+          "codex": "80203a1d83c9e8ec14ae4089f33adc3cd0d9df1007498cb129f14b2fe811316c"
+        },
+        "first_retired_before_retry": true,
+        "groups_clear": true,
+        "language": "en",
+        "observed_client_count": 4,
+        "observed_clients_clear": true,
+        "prearm_connections": 0,
+        "receipt_sha256": "036ad53dba16f233b194a9d4450ef1e6efdff0567f22592584e97dbdfa549e46",
+        "request_count": 2,
+        "retry_stream_held_ms": 5021,
+        "reviewed_input": {
+          "codex_instruction_count": 1,
+          "stdin_bytes_including_lf": 550,
+          "trailing_lf": 1
+        },
+        "scratch_removed": true,
+        "state_checked": true,
+        "stderr_empty": true,
+        "synthetic_auth_absent": true,
+        "verified": true
+      },
+      {
+        "agent": "codex",
+        "arm_to_disconnect_ms": 3522,
+        "before_headers_bytes": 0,
+        "client_sha256": {
+          "claude": "82c0947e258f28cc8531d6d37fb367f06f2731c9bc06368a54038250c34b8d89",
+          "codex": "80203a1d83c9e8ec14ae4089f33adc3cd0d9df1007498cb129f14b2fe811316c"
+        },
+        "first_retired_before_retry": true,
+        "groups_clear": true,
+        "language": "zh-CN",
+        "observed_client_count": 6,
+        "observed_clients_clear": true,
+        "prearm_connections": 0,
+        "receipt_sha256": "ab345e7da6ce31d3abe8ede78642d9fb0ed512ba547b11fadce47f3b326e16c2",
+        "request_count": 2,
+        "retry_stream_held_ms": 5005,
+        "reviewed_input": {
+          "codex_instruction_count": 1,
+          "stdin_bytes_including_lf": 543,
+          "trailing_lf": 1
+        },
+        "scratch_removed": true,
+        "state_checked": true,
+        "stderr_empty": true,
+        "synthetic_auth_absent": true,
+        "verified": true
+      },
+      {
+        "agent": "claude",
+        "arm_to_disconnect_ms": 3583,
+        "before_headers_bytes": 0,
+        "client_sha256": {
+          "claude": "82c0947e258f28cc8531d6d37fb367f06f2731c9bc06368a54038250c34b8d89",
+          "codex": "80203a1d83c9e8ec14ae4089f33adc3cd0d9df1007498cb129f14b2fe811316c"
+        },
+        "first_retired_before_retry": true,
+        "groups_clear": true,
+        "language": "en",
+        "observed_client_count": 4,
+        "observed_clients_clear": true,
+        "prearm_connections": 0,
+        "receipt_sha256": "61b7860ed46c5781addc02a96f8f52a47998cb0a578189f46f4a8755ffbaacab",
+        "request_count": 2,
+        "retry_stream_held_ms": 5017,
+        "reviewed_input": {
+          "codex_instruction_count": 0,
+          "stdin_bytes_including_lf": 550,
+          "trailing_lf": 1
+        },
+        "scratch_removed": true,
+        "state_checked": true,
+        "stderr_empty": true,
+        "synthetic_auth_absent": true,
+        "verified": true
+      },
+      {
+        "agent": "claude",
+        "arm_to_disconnect_ms": 3194,
+        "before_headers_bytes": 0,
+        "client_sha256": {
+          "claude": "82c0947e258f28cc8531d6d37fb367f06f2731c9bc06368a54038250c34b8d89",
+          "codex": "80203a1d83c9e8ec14ae4089f33adc3cd0d9df1007498cb129f14b2fe811316c"
+        },
+        "first_retired_before_retry": true,
+        "groups_clear": true,
+        "language": "zh-CN",
+        "observed_client_count": 5,
+        "observed_clients_clear": true,
+        "prearm_connections": 0,
+        "receipt_sha256": "9e3771089d7317d1270bb7fabe201975675cf0841dcc18a956e9619bb24e8ffa",
+        "request_count": 2,
+        "retry_stream_held_ms": 5006,
+        "reviewed_input": {
+          "codex_instruction_count": 0,
+          "stdin_bytes_including_lf": 543,
+          "trailing_lf": 1
+        },
+        "scratch_removed": true,
+        "state_checked": true,
+        "stderr_empty": true,
+        "synthetic_auth_absent": true,
+        "verified": true
+      }
+    ],
+    "development_package_sha256": "2c3a69c54c3f7579ec949ce2ee8c2e412e56d80ad8b35829324bf83b17a2e295",
+    "failed_attempts": [
+      {
+        "agent": "codex",
+        "failure": "TIMEOUT",
+        "forced": true,
+        "groups_clear": false,
+        "language": "en",
+        "mode": "ask",
+        "observed_client_count": 0,
+        "passed": false,
+        "phase": "app_started",
+        "receipt_sha256": "113ded8722b87ce818caa55748a0c334e8ecef4e2a84a859cdfc13ccfd63f104",
+        "scratch_removed": false
+      },
+      {
+        "app_stderr_bytes": 0,
+        "auth_removed": true,
+        "cli_groups_clear": false,
+        "failure": "OWNER",
+        "final_temp_empty": true,
+        "forced": true,
+        "groups_clear": true,
+        "language": "en",
+        "mode": "agent",
+        "observed_cli_groups": 0,
+        "passed": false,
+        "phase": "ssh_connected",
+        "receipt_sha256": "a246fbe5af319e0cbc3939d93215d83ac6fb84e6a3ef37c4081d64e3b2a403e6",
+        "requested_control": "stop"
+      },
+      {
+        "app_stderr_bytes": 114,
+        "auth_removed": true,
+        "cli_groups_clear": true,
+        "failure": "PROCESS_OUTPUT",
+        "final_temp_empty": true,
+        "forced": false,
+        "groups_clear": true,
+        "language": "en",
+        "mode": "agent",
+        "observed_cli_groups": 2,
+        "passed": false,
+        "phase": "checking_private_state",
+        "receipt_sha256": "4809931257471ed53af432c4f74aa84a38c3628490a6deb13746a490786435ef",
+        "requested_control": "stop"
+      },
+      {
+        "app_stderr_bytes": 0,
+        "auth_removed": true,
+        "cli_groups_clear": false,
+        "failure": "PEER_EFFECTS",
+        "final_temp_empty": true,
+        "forced": true,
+        "groups_clear": true,
+        "language": "zh-CN",
+        "mode": "agent",
+        "observed_cli_groups": 1,
+        "passed": false,
+        "phase": "retry_armed",
+        "receipt_sha256": "b80cb3e1ad749df6689de4f0fafad475626461e1afc9b77ae23a65249d6bbd55",
+        "requested_control": "edit"
+      }
+    ],
+    "platform": "macos-arm64",
+    "process_scope_only": true,
+    "scope": "owned_loopback_with_installed_clients",
+    "system_egress_verified": false,
+    "window_observations_recorded_separately": true
+  },
+  "mcp_controlled_review": {
+    "build": {
+      "app": "e1c84ba6521ed83828850d6c383dade0387211add783acbf3d3d7ab9f47ddea1",
+      "checks": "4c5d9d9dba05cf909cfb4807d3216b4a86e25ffc72ae2c890e8020230cc8dab1",
+      "companion": "f0ba98de037309d560a400eb909f22d92db9b9ef21a37a2ae8ed9c5be01b897c",
+      "delta": "91fa2569714c571e656e8fcbd3a6a9cbf6d2cc53305b073550a638124e2112bf",
+      "summary": "d40a81083f1a1f9f36faad6df6b350745923c3f5558b114530997d14ef9cb549"
+    },
+    "clients_per_scenario": 2,
+    "codex_direct_relay_exit_observed": false,
+    "codex_synthetic_metadata_warning": true,
+    "containers_removed": 12,
+    "exit_evidence_sha256": "1051d39d1ddf7082ddfb208238722c688e496a1bb065f659ab569a868ae70219",
+    "failures": 0,
+    "gui_acceptance": false,
+    "identity_only_preflights": 4,
+    "live_account": false,
+    "model_service": "owned_synthetic_loopback",
+    "non_cli_smoke_handshakes": 8,
+    "private_gpui_test_context": true,
+    "real_shell_execution": false,
+    "receipt_count": 24,
+    "rounds_with_groups_cleared": 24,
+    "rpc": 168,
+    "scenarios": {
+      "after-command": {
+        "calls": 4,
+        "clients": {
+          "claude": 3,
+          "codex": 3
+        },
+        "history_post_numbers": [
+          4,
+          5
+        ],
+        "posts": 5,
+        "rpc": 6
+      },
+      "after-file": {
+        "calls": 6,
+        "clients": {
+          "claude": 3,
+          "codex": 3
+        },
+        "history_post_numbers": [
+          5,
+          7
+        ],
+        "posts": 7,
+        "rpc": 8
+      },
+      "after-reject-command": {
+        "calls": 5,
+        "clients": {
+          "claude": 3,
+          "codex": 3
+        },
+        "history_post_numbers": [
+          5,
+          6
+        ],
+        "posts": 6,
+        "rpc": 7
+      },
+      "after-reject-file": {
+        "calls": 5,
+        "clients": {
+          "claude": 3,
+          "codex": 3
+        },
+        "history_post_numbers": [
+          5,
+          6
+        ],
+        "posts": 6,
+        "rpc": 7
+      }
+    },
+    "scratch_retained": 0,
+    "sha256": "10eff1022136685ed4ebcbb5b5d8443af22315d56264def41f858c64d143c6eb",
+    "synthetic_posts": 144,
+    "test_source_sha256": "d82b9bc50b1e7e83b1bf451561459abc7789b177675b8a975d4e68e86f4858db",
+    "tool_calls": 120
+  },
+  "mcp_default_denial": {
+    "linux_arm64": {
+      "clients": [
+        {
+          "architecture": "aarch64",
+          "calls": 1,
+          "catalog_sha256": "142dee7997d89996a2c55d0a1e147312cd276fdc7053cc49337f2776b03d62b1",
+          "clean": true,
+          "cli_exit": 0,
+          "code": "DISABLED",
+          "correlated": true,
+          "posts": 2,
+          "relay_input_eof": false,
+          "relay_worker_exit": 0,
+          "stage": "codex",
+          "synthetic": true,
+          "tool": "keelshell_list_sessions",
+          "transport": "stdio_interposer",
+          "version": "codex-cli 0.180.0"
+        },
+        {
+          "architecture": "aarch64",
+          "calls": 1,
+          "catalog_sha256": "142dee7997d89996a2c55d0a1e147312cd276fdc7053cc49337f2776b03d62b1",
+          "clean": true,
+          "cli_exit": 0,
+          "code": "DISABLED",
+          "correlated": true,
+          "posts": 2,
+          "relay_input_eof": false,
+          "relay_worker_exit": 0,
+          "stage": "claude",
+          "synthetic": true,
+          "tool": "keelshell_list_sessions",
+          "transport": "stdio_interposer",
+          "version": "2.1.358 (Claude Code)"
+        },
+        {
+          "architecture": "aarch64",
+          "calls": 1,
+          "catalog_sha256": "142dee7997d89996a2c55d0a1e147312cd276fdc7053cc49337f2776b03d62b1",
+          "clean": true,
+          "cli_exit": 0,
+          "code": "DISABLED",
+          "correlated": true,
+          "posts": 2,
+          "relay_input_eof": false,
+          "relay_worker_exit": 0,
+          "stage": "codex",
+          "synthetic": true,
+          "tool": "keelshell_list_sessions",
+          "transport": "stdio_interposer",
+          "version": "codex-cli 0.180.0"
+        },
+        {
+          "architecture": "aarch64",
+          "calls": 1,
+          "catalog_sha256": "142dee7997d89996a2c55d0a1e147312cd276fdc7053cc49337f2776b03d62b1",
+          "clean": true,
+          "cli_exit": 0,
+          "code": "DISABLED",
+          "correlated": true,
+          "posts": 2,
+          "relay_input_eof": false,
+          "relay_worker_exit": 0,
+          "stage": "claude",
+          "synthetic": true,
+          "tool": "keelshell_list_sessions",
+          "transport": "stdio_interposer",
+          "version": "2.1.358 (Claude Code)"
+        },
+        {
+          "architecture": "aarch64",
+          "calls": 1,
+          "catalog_sha256": "142dee7997d89996a2c55d0a1e147312cd276fdc7053cc49337f2776b03d62b1",
+          "clean": true,
+          "cli_exit": 0,
+          "code": "DISABLED",
+          "correlated": true,
+          "posts": 2,
+          "relay_input_eof": false,
+          "relay_worker_exit": 0,
+          "stage": "codex",
+          "synthetic": true,
+          "tool": "keelshell_list_sessions",
+          "transport": "stdio_interposer",
+          "version": "codex-cli 0.180.0"
+        },
+        {
+          "architecture": "aarch64",
+          "calls": 1,
+          "catalog_sha256": "142dee7997d89996a2c55d0a1e147312cd276fdc7053cc49337f2776b03d62b1",
+          "clean": true,
+          "cli_exit": 0,
+          "code": "DISABLED",
+          "correlated": true,
+          "posts": 2,
+          "relay_input_eof": false,
+          "relay_worker_exit": 0,
+          "stage": "claude",
+          "synthetic": true,
+          "tool": "keelshell_list_sessions",
+          "transport": "stdio_interposer",
+          "version": "2.1.358 (Claude Code)"
+        }
+      ],
+      "containers_retired": 8,
+      "desktop": false,
+      "external_model": false,
+      "grants": false,
+      "login": false,
+      "observed_client_eof": false,
+      "processes": 8,
+      "rounds_each": 3,
+      "sha256": "908776b459b5e9e075ccd09543944ac832be10f52cb4e85af0e6c62377fad6c7",
+      "tests": 109
+    },
+    "macos_arm64": {
+      "claude": {
+        "catalog": {
+          "cli_catalog": 8,
+          "client_exit": 0,
+          "desktop_grant": false,
+          "disabled_returned_to_messages": false,
+          "posts": 1,
+          "relay_exit_raw": 0,
+          "sha256": "9effb8004f80e43986cc8bb966d5a07e1653c10ebb2e1a3e043082c9470dc7fb",
+          "status": "PASS",
+          "stdout_tool_count": 0,
+          "synthetic_auth_only": true
+        },
+        "once": {
+          "cli_catalog": 8,
+          "client_exit": 0,
+          "desktop_grant": false,
+          "disabled_returned_to_messages": true,
+          "posts": 2,
+          "relay_exit_raw": 0,
+          "sha256": "8a681a659487706ec45325a8e7db8dc68c3d66d45dbe0c64b349aa72f6fb3308",
+          "status": "PASS",
+          "stdout_tool_count": 1,
+          "synthetic_auth_only": true
+        }
+      },
+      "codex": {
+        "accepted_peers": 0,
+        "cli_exit": 1,
+        "cli_stderr_marker": "eperm_text",
+        "cli_version_exit": 0,
+        "error_code": null,
+        "hello_observed": false,
+        "listeners_closed": true,
+        "managed_preferences_failure": false,
+        "posts": 0,
+        "process_group_empty": true,
+        "receipt_sha256": "75bfe2552bf63624012fe275fc11671397d69b99d57ada980aeabbe3aaf645b0",
+        "scratch_removed": false,
+        "status": "BLOCKED",
+        "workers_joined": true
+      }
+    }
+  },
+  "mcp_direct_interrupted": {
+    "app_sha256": "a4d195f2cf6f052fe8232e8b9e6a84f2c7cb2a68489a1191a4a8ddd7121c096f",
+    "authenticated_eof_records": 0,
+    "build": {
+      "build_sha256": "faf2d27a51f355d57832f1902b3d9472657325461f70767b3e27e0352b4184f6",
+      "controls_sha256": "63bcbacb05f9d5f7dab4fe2bf844caa7d1ea1f14397b08a8c54bd23c9c62dbd8",
+      "ignored": 15,
+      "inputs": {
+        "ignored.txt": "cc7f874e0d0fa1ea164c6a1b72018527f746fa332ba71c3cf47efa3420f61ca8",
+        "list.txt": "e59ee1dddb922a6110beb22524b5a37b261e564580b1466f33463d4959467294",
+        "src.sha256": "f21229f7ace092e1db5e3b6d3ea7c10370145162d6b61af77be785632b2f49fb"
+      },
+      "inventory": 1624,
+      "ipc_controls": [
+        "ipc::eof_probe_tests::authenticated_shutdown_is_server_input_eof",
+        "ipc::eof_probe_tests::unframed_peer_drop_is_truncation",
+        "ipc::eof_probe_tests::desktop_shutdown_is_not_input_eof",
+        "ipc::eof_probe_tests::matching_notification_precedes_input_eof",
+        "ipc::eof_probe_tests::unmatched_and_late_notifications_are_rejected",
+        "ipc::eof_probe_tests::isolated_connections_cannot_share_pending_ids"
+      ],
+      "plan_sha256": "9aea1ee4e717c68c1dc6d9a72f0f2a36016392aff62ea4187e613e85e445caab",
+      "source_count": 820
+    },
+    "cli_stdio_intercepted": false,
+    "client_initiated_close": null,
+    "client_sha256": "82c0947e258f28cc8531d6d37fb367f06f2731c9bc06368a54038250c34b8d89",
+    "client_version": "2.1.358",
+    "companion_sha256": "f0ba98de037309d560a400eb909f22d92db9b9ef21a37a2ae8ed9c5be01b897c",
+    "full_protocol_shutdown": null,
+    "input_end_unobserved": 0,
+    "input_truncations": 3,
+    "inventory": "e59ee1dddb922a6110beb22524b5a37b261e564580b1466f33463d4959467294",
+    "manual_desktop": false,
+    "matching_notifications": 0,
+    "model_service": "owned_synthetic_loopback",
+    "observations": [
+      {
+        "case": "a1",
+        "client_exit": 0,
+        "client_intent": null,
+        "client_result": "error",
+        "client_unexited_at_companion_check": true,
+        "companion_exit": "SIGINT",
+        "controller_exit": 0,
+        "driver_sha256": "e1b46c0e4e74f352568bbd515136f13db0e76b8e9c9f7120542e6d6565b28047",
+        "full_protocol_shutdown": null,
+        "held_to_observed_exit_ms": 3,
+        "host_exit": 0,
+        "host_sha256": "8037dcf933306123040ce482da427dd7061e9f2c4b023a6e566614a656fba077",
+        "matched_notification": false,
+        "outer_sha256": "6f5f5c56f70270ae5a472b4eb9165955ceb45bae609af63e8628f2353f21d1bd",
+        "realpath_to_channel_check_ms": 22,
+        "realpath_to_worker_check_ms": 17,
+        "registered_requests": 4,
+        "service_input": "truncated",
+        "supervisor_exit": 0
+      },
+      {
+        "case": "a2",
+        "client_exit": 0,
+        "client_intent": null,
+        "client_result": "error",
+        "client_unexited_at_companion_check": true,
+        "companion_exit": "SIGINT",
+        "controller_exit": 0,
+        "driver_sha256": "4f24de7dad82e138c91de8e8cc65dd086953c48fbd6e05241c815d5694dad7b3",
+        "full_protocol_shutdown": null,
+        "held_to_observed_exit_ms": 8,
+        "host_exit": 0,
+        "host_sha256": "2412e4d55d3c9a92d5420ecf29af49be78f329460bb4834f6c899a58de7e3a12",
+        "matched_notification": false,
+        "outer_sha256": "c3216c5c8b07904929c6f268be9d10d07911c6d390c50d49071263ee961da053",
+        "realpath_to_channel_check_ms": 26,
+        "realpath_to_worker_check_ms": 22,
+        "registered_requests": 4,
+        "service_input": "truncated",
+        "supervisor_exit": 0
+      },
+      {
+        "case": "a3",
+        "client_exit": 0,
+        "client_intent": null,
+        "client_result": "error",
+        "client_unexited_at_companion_check": true,
+        "companion_exit": "SIGINT",
+        "controller_exit": 0,
+        "driver_sha256": "489aa38c9ae2660ddf7ec83c4f003481e7bc337ec5642648544973caf96230a1",
+        "full_protocol_shutdown": null,
+        "held_to_observed_exit_ms": 5,
+        "host_exit": 0,
+        "host_sha256": "04d349afb3252cecdb0d7a67c470629c628da3f5309ab431b6113ca1108244a1",
+        "matched_notification": false,
+        "outer_sha256": "a2af9362ec00943d20b0ce615ba648a368a54751d100f52ff1d0a5b009692e6c",
+        "realpath_to_channel_check_ms": 28,
+        "realpath_to_worker_check_ms": 22,
+        "registered_requests": 4,
+        "service_input": "truncated",
+        "supervisor_exit": 0
+      }
+    ],
+    "other_input_read_errors": 0,
+    "personal_login_provisioned": false,
+    "plan_sha256": "e3bede48f4e9009770543a68339192fc5edd8d56653ef9983f1d734f635004c9",
+    "resources_retired": true,
+    "rounds": 3,
+    "same_pid_exec": true,
+    "scope": "gpui_desktop_receive_side_only",
+    "signals_to_client_per_round": 1,
+    "source": "f21229f7ace092e1db5e3b6d3ea7c10370145162d6b61af77be785632b2f49fb",
+    "verified_sha256": "1b01cbc01d5a969bf9ddd803b6a3c9b325b9150bf48b07d61c01e91f5d326877"
+  },
+  "mcp_direct_normal_reply": {
+    "authenticated_eof_observed": 0,
+    "build": {
+      "build_sha256": "d3b68a632e89b02389b668a3c5fa086f31cdc8f6cd2e7547c76759f0724639af",
+      "controls_sha256": "567edc327f95e1537927215ec3311f8aceaf7d52adc8a00b0e6501547da55da0",
+      "ignored": 1,
+      "inputs": {
+        "ignored.txt": "4b1e81e087a471194eacccf1397701d095225be72715cc3f48f49c5bcc9bde80",
+        "list.txt": "9cf338e91e0b59677bb050c1d1f0c44d82750270f6b2ae68145a759d631be24c",
+        "src.sha256": "fa88d79d289cb8d46040ddb11ebaaf7be7ac4f53326e558a60d5c29f6f9b91c1"
+      },
+      "inventory": 37,
+      "ipc_controls": [
+        "ipc::eof_probe_tests::authenticated_shutdown_is_server_input_eof",
+        "ipc::eof_probe_tests::unframed_peer_drop_is_truncation",
+        "ipc::eof_probe_tests::desktop_shutdown_is_not_input_eof",
+        "ipc::eof_probe_tests::matching_notification_precedes_input_eof",
+        "ipc::eof_probe_tests::unmatched_and_late_notifications_are_rejected",
+        "ipc::eof_probe_tests::isolated_connections_cannot_share_pending_ids"
+      ],
+      "plan_sha256": "000c41088ae7945c32bbd91b459c645f42e7263298e9e2d5dcedd5c7e413ebcf",
+      "source_count": 28
+    },
+    "client_sha256": "82c0947e258f28cc8531d6d37fb367f06f2731c9bc06368a54038250c34b8d89",
+    "client_version": "2.1.358",
+    "companion_sha256": "f0ba98de037309d560a400eb909f22d92db9b9ef21a37a2ae8ed9c5be01b897c",
+    "live_plan_sha256": "6679ca8d4919c79ea81ab032e52eff90c2f1ec9867d13d43aed59a812ce7f47b",
+    "observations": [
+      {
+        "clean": true,
+        "client_exit": 0,
+        "companion_exit": -2,
+        "companion_exit_kind": "sigint",
+        "companion_exited_while_cli_live": true,
+        "disabled": true,
+        "grants": 0,
+        "host_exit": 0,
+        "input": "truncated",
+        "intent_proven": false,
+        "matching_notifications": 0,
+        "order": "input_observed_before_cli_exit",
+        "posts": 2,
+        "report_sha256": "0945937c340dd42815c5db1925d6bbf85c378bce431250af7c4a10459c0fd619",
+        "result": "UNPROVEN",
+        "sealed_sha256": "8d0364ba47b4168f1f0641581bfbee226358d32335a53526e40fa2492cc6bc60",
+        "transport": {
+          "accepted": 1,
+          "authenticated": 1,
+          "authenticated_eofs": 0,
+          "cancellations": 0,
+          "host_stops": 0,
+          "invalid": 0,
+          "matching_cancellations": 0,
+          "read_failures": 0,
+          "record_failures": 0,
+          "released": 1,
+          "requests": 3,
+          "session_lists": 1,
+          "sftp_reads": 0,
+          "tool_calls": 1,
+          "truncations": 1
+        }
+      },
+      {
+        "clean": true,
+        "client_exit": 0,
+        "companion_exit": -2,
+        "companion_exit_kind": "sigint",
+        "companion_exited_while_cli_live": true,
+        "disabled": true,
+        "grants": 0,
+        "host_exit": 0,
+        "input": "truncated",
+        "intent_proven": false,
+        "matching_notifications": 0,
+        "order": "input_observed_before_cli_exit",
+        "posts": 2,
+        "report_sha256": "7027d0c5eeab85484fb6933066a4f1dedf4c0bd43c67d3032024176aabfe1b46",
+        "result": "UNPROVEN",
+        "sealed_sha256": "dc846b634e1ae65b0a02e7d5640d5cb79d6c0713f8ce246bb4d7d741c6deeb12",
+        "transport": {
+          "accepted": 1,
+          "authenticated": 1,
+          "authenticated_eofs": 0,
+          "cancellations": 0,
+          "host_stops": 0,
+          "invalid": 0,
+          "matching_cancellations": 0,
+          "read_failures": 0,
+          "record_failures": 0,
+          "released": 1,
+          "requests": 3,
+          "session_lists": 1,
+          "sftp_reads": 0,
+          "tool_calls": 1,
+          "truncations": 1
+        }
+      },
+      {
+        "clean": true,
+        "client_exit": 0,
+        "companion_exit": -2,
+        "companion_exit_kind": "sigint",
+        "companion_exited_while_cli_live": true,
+        "disabled": true,
+        "grants": 0,
+        "host_exit": 0,
+        "input": "truncated",
+        "intent_proven": false,
+        "matching_notifications": 0,
+        "order": "input_observed_before_cli_exit",
+        "posts": 2,
+        "report_sha256": "c770bafa12a499d52637ab43f7c83cfdfe6310e06ad0b26c722c30ac9d6babf6",
+        "result": "UNPROVEN",
+        "sealed_sha256": "f67b19aecef543a5159dbd03b6f345c70fc9336613659828c70936d55112b8ce",
+        "transport": {
+          "accepted": 1,
+          "authenticated": 1,
+          "authenticated_eofs": 0,
+          "cancellations": 0,
+          "host_stops": 0,
+          "invalid": 0,
+          "matching_cancellations": 0,
+          "read_failures": 0,
+          "record_failures": 0,
+          "released": 1,
+          "requests": 3,
+          "session_lists": 1,
+          "sftp_reads": 0,
+          "tool_calls": 1,
+          "truncations": 1
+        }
+      }
+    ],
+    "verified_shutdowns": 0
+  },
+  "mcp_interruptions": {
+    "audit_sha256": "dcb128b021eef685272966b1da159711b8a470a3c3709bf5b2439e6f2c8011c4",
+    "claude": [
+      {
+        "cli_exit": 0,
+        "cli_result": "error",
+        "client_initiated_eof": null,
+        "companion_exit": "SIGINT",
+        "controller_exit": 0,
+        "drained_ms": 11,
+        "held_to_observed_exit_ms": 1,
+        "observed_notification": null,
+        "relay_socket_eof": null,
+        "sha256": "4c8d41e3b2d3c79616fbd557d5a7129776ad7f84aea80ddf3f922e97042b6ee6",
+        "stdin_eof_at_snapshot": null,
+        "stopped_ms": 8,
+        "supervisor_exit": null
+      },
+      {
+        "cli_exit": 0,
+        "cli_result": "error",
+        "client_initiated_eof": null,
+        "companion_exit": "SIGINT",
+        "controller_exit": 0,
+        "drained_ms": 10,
+        "held_to_observed_exit_ms": 2,
+        "observed_notification": null,
+        "relay_socket_eof": null,
+        "sha256": "e800851e266341fb2d481a8f7326dcaaa8bf9b6e15ccc66239af674337079045",
+        "stdin_eof_at_snapshot": null,
+        "stopped_ms": 8,
+        "supervisor_exit": null
+      },
+      {
+        "cli_exit": 0,
+        "cli_result": "error",
+        "client_initiated_eof": null,
+        "companion_exit": "SIGINT",
+        "controller_exit": 0,
+        "drained_ms": 10,
+        "held_to_observed_exit_ms": 1,
+        "observed_notification": null,
+        "relay_socket_eof": null,
+        "sha256": "944735b84bfb0da6c1f1e1a71687e416b5962cb0dfbd22164af4e783a4ae9804",
+        "stdin_eof_at_snapshot": null,
+        "stopped_ms": 8,
+        "supervisor_exit": null
+      }
+    ],
+    "claude_notification_probe": {
+      "rows": [
+        {
+          "cli_exit": 0,
+          "cli_result": "error",
+          "drained_ms": 62,
+          "message_bytes": 485,
+          "notice_acked": true,
+          "observed_ms": 13,
+          "relay_exit_raw": 0,
+          "relay_socket_eof": true,
+          "relay_stdin_eof": false,
+          "stdin_status": "not_observed",
+          "stopped_ms": 59,
+          "stopped_with_input_open": true
+        },
+        {
+          "cli_exit": 0,
+          "cli_result": "error",
+          "drained_ms": 68,
+          "message_bytes": 485,
+          "notice_acked": true,
+          "observed_ms": 11,
+          "relay_exit_raw": 0,
+          "relay_socket_eof": true,
+          "relay_stdin_eof": false,
+          "stdin_status": "not_observed",
+          "stopped_ms": 65,
+          "stopped_with_input_open": true
+        },
+        {
+          "cli_exit": 0,
+          "cli_result": "error",
+          "drained_ms": 63,
+          "message_bytes": 485,
+          "notice_acked": true,
+          "observed_ms": 12,
+          "relay_exit_raw": 0,
+          "relay_socket_eof": true,
+          "relay_stdin_eof": false,
+          "stdin_status": "not_observed",
+          "stopped_ms": 60,
+          "stopped_with_input_open": true
+        }
+      ],
+      "sha256": "f9adba877021e847570541a8ae4a4e9e833a50884726f2f9037d2e5663c19128"
+    },
+    "client_initiated_eof": null,
+    "codex": [
+      {
+        "cli_exit": 1,
+        "client_initiated_eof": null,
+        "controller_exit": 0,
+        "dispatch_to_observation_ms": 9,
+        "drained_ms": 25,
+        "observed_notification": true,
+        "relay_exit_status": null,
+        "relay_socket_eof": true,
+        "sha256": "7baf32e4f2bd3549043831c4eba63cda4f758d2ec0644ea6b21c5cc6f66d212b",
+        "stdin_eof_at_snapshot": false,
+        "stopped_ms": 23,
+        "stopped_with_companion_input_open": true,
+        "supervisor_exit": null
+      },
+      {
+        "cli_exit": 1,
+        "client_initiated_eof": null,
+        "controller_exit": 0,
+        "dispatch_to_observation_ms": 9,
+        "drained_ms": 24,
+        "observed_notification": true,
+        "relay_exit_status": null,
+        "relay_socket_eof": true,
+        "sha256": "15a8aff026d34a88bf1bf64f92fbf9cb6cd4e2125f7e66af11809426c63d3a7e",
+        "stdin_eof_at_snapshot": false,
+        "stopped_ms": 22,
+        "stopped_with_companion_input_open": true,
+        "supervisor_exit": null
+      },
+      {
+        "cli_exit": 1,
+        "client_initiated_eof": null,
+        "controller_exit": 0,
+        "dispatch_to_observation_ms": 12,
+        "drained_ms": 29,
+        "observed_notification": true,
+        "relay_exit_status": null,
+        "relay_socket_eof": true,
+        "sha256": "2603645230697de2502c3cc47922e8f34ce40bd731949146cf033aaaafbb4ce2",
+        "stdin_eof_at_snapshot": false,
+        "stopped_ms": 27,
+        "stopped_with_companion_input_open": true,
+        "supervisor_exit": null
+      }
+    ]
+  },
+  "native_desktop_executed": true,
+  "native_desktop_scope": "macos_arm64_staged_app_only",
+  "parent": "4baded5cc8e610c7267eed147c798455589af011",
+  "parent_ci": {
+    "base": "af5ba844487c10817dd28844d1c5ee156d1d0f44",
+    "head": "4baded5cc8e610c7267eed147c798455589af011",
+    "jobs_sha256": "ec025b9aae13a93ffcb034fc972fc6c853bfa294254ff8ad38925f5655f82d1a",
+    "passed": false,
+    "runs": {
+      "Quality": {
+        "attempt": 1,
+        "conclusion": "failure",
+        "jobs": {
+          "native (macos-26)": {
+            "conclusion": "success",
+            "job": 161059813994,
+            "log_sha256": "f4381c3b6c51ebce3774266ad62762342d64bb5fd1efee44df53c3b7b92622a8",
+            "parsed_sha256": "74a818d8c878ae8518aaf8a9e3065cde889fa018ce557a7f1b204fb031daefa6",
+            "workspace": {
+              "ignored": 89,
+              "passed": 3791,
+              "suites": 107
+            }
+          },
+          "native (ubuntu-24.04)": {
+            "conclusion": "success",
+            "job": 161059813895,
+            "log_sha256": "ffed0438a5bfb28d05d55906e3589789f0db4b2cb66530836f5940d5d305de09",
+            "parsed_sha256": "30ce9644e26d4faa1406ed82c49c771eb3eb216e1322e700d3b6af38ccdf806d",
+            "workspace": {
+              "ignored": 90,
+              "passed": 3781,
+              "suites": 107
+            }
+          },
+          "native (windows-2025)": {
+            "conclusion": "failure",
+            "controller": {
+              "events": 262,
+              "kind": "codex",
+              "mode": "default",
+              "observed_scratch_entries": 1,
+              "required": 0,
+              "tail": [
+                {
+                  "case_index": null,
+                  "elapsed_us": 31009149,
+                  "kind": "codex",
+                  "mode": "default",
+                  "os_error": null,
+                  "phase": "abort_requested",
+                  "sequence": 255,
+                  "socket": null,
+                  "stage": "abort"
+                },
+                {
+                  "case_index": null,
+                  "elapsed_us": 31013604,
+                  "kind": "codex",
+                  "mode": "default",
+                  "os_error": null,
+                  "phase": "await_returned",
+                  "sequence": 256,
+                  "socket": null,
+                  "stage": "abort"
+                },
+                {
+                  "case_index": null,
+                  "elapsed_us": 31013691,
+                  "kind": "codex",
+                  "mode": "default",
+                  "os_error": null,
+                  "phase": "connect_begin",
+                  "sequence": 257,
+                  "socket": null,
+                  "stage": "abort"
+                },
+                {
+                  "case_index": null,
+                  "elapsed_us": 31014148,
+                  "kind": "codex",
+                  "mode": "default",
+                  "os_error": null,
+                  "phase": "connect_returned",
+                  "sequence": 258,
+                  "socket": "connected",
+                  "stage": "abort"
+                },
+                {
+                  "case_index": null,
+                  "elapsed_us": 31039555,
+                  "kind": "codex",
+                  "mode": "default",
+                  "os_error": null,
+                  "phase": "connect_begin",
+                  "sequence": 259,
+                  "socket": null,
+                  "stage": "abort"
+                },
+                {
+                  "case_index": null,
+                  "elapsed_us": 33062997,
+                  "kind": "codex",
+                  "mode": "default",
+                  "os_error": 10061,
+                  "phase": "connect_returned",
+                  "sequence": 260,
+                  "socket": "refused",
+                  "stage": "abort"
+                },
+                {
+                  "case_index": null,
+                  "elapsed_us": 33063177,
+                  "kind": "codex",
+                  "mode": "default",
+                  "os_error": null,
+                  "phase": "begin",
+                  "sequence": 261,
+                  "socket": null,
+                  "stage": "scratch_check"
+                }
+              ]
+            },
+            "early_cancellation_tests": 2,
+            "failed_step": "Rust quality gate",
+            "installed_step": "success",
+            "job": 161059813789,
+            "log_sha256": "33e863bc9ede81563c3cea6b1075da999f822f56440aa05082cc63f611d8830b",
+            "parsed_sha256": "a8c883a7d3df16c52a2adf0d73220ff0307283af3fde1b28d67c7ae35327f081",
+            "windows_cli": {
+              "ai_source_sha256": "80a9ce34b48979dd95cc1ecf67cb6258494dedecf9c82ea49e0a3be4efc3f634",
+              "architecture": "x64",
+              "authentication_tests": 1,
+              "cancelled_and_disconnected": 4,
+              "passed": 8,
+              "report_sha256": "a7356bbbb2c9c1d21d54c30327520213a13ad5c438d0dcfb1524b54872e15c64",
+              "reviewed_input_tests": 3,
+              "reviewed_input_validated": 10,
+              "signed_packages": 2,
+              "success": 4
+            }
+          },
+          "windows-arm-cli": {
+            "conclusion": "success",
+            "early_cancellation_tests": 2,
+            "installed_step": "success",
+            "job": 161059813384,
+            "log_sha256": "5c04078ecba8d17f5741832fef7ae2d5927d86a249e28c7e3e3ac8f6bd8ff6f5",
+            "parsed_sha256": "e7f89fbb2d6d69dc249f5b9499e94ef6acc6af023a0f1b47e6688675bbd25bff",
+            "windows_cli": {
+              "ai_source_sha256": "80a9ce34b48979dd95cc1ecf67cb6258494dedecf9c82ea49e0a3be4efc3f634",
+              "architecture": "arm64",
+              "authentication_tests": 1,
+              "cancelled_and_disconnected": 4,
+              "passed": 8,
+              "report_sha256": "1c0aa885b8bdd7eca385fa7108f64c83ab7ef85bed08a599e8126c6da8b01ed8",
+              "reviewed_input_tests": 3,
+              "reviewed_input_validated": 10,
+              "signed_packages": 2,
+              "success": 4
+            }
+          }
+        },
+        "url": "https://github.com/cyruss648/keelshell/actions/runs/52087985054"
+      },
+      "Windows OpenSSH monitor integration": {
+        "attempt": 1,
+        "conclusion": "success",
+        "jobs": {
+          "Actual Windows OpenSSH and original remote processes": {
+            "conclusion": "success",
+            "job": 161059813847,
+            "log_sha256": "0457e4b4d959d89a7cd01eca7a8856ded2be7f30a2d712a77eab23c438b5a41c",
+            "parsed_sha256": "d638fb4164a507321ab9730a289e42d8cd973dad9e10de78522d90011d7335d0"
+          }
+        },
+        "url": "https://github.com/cyruss648/keelshell/actions/runs/52087985119"
+      },
+      "Windows monitor integration": {
+        "attempt": 1,
+        "conclusion": "success",
+        "jobs": {
+          "Actual collectors and independent Windows APIs": {
+            "conclusion": "success",
+            "job": 161059813291,
+            "log_sha256": "0074197489c96af6ba1880517befb8c36b3c8a21f9b6943d30a0613d19621f7e",
+            "parsed_sha256": "9c5edf97c78af967aa341f9f33d05c4b84b29f0fab8ea607b2ee1052346b83a9"
+          },
+          "Isolated OpenSSH prerequisites (HOLD until terminal proof)": {
+            "conclusion": "skipped",
+            "job": 161059815667
+          }
+        },
+        "url": "https://github.com/cyruss648/keelshell/actions/runs/52087985064"
+      }
+    },
+    "tree": "693268134fa7d0de29f04ab215a250a04565feca"
+  },
+  "real_gateway": {
+    "complete_repeat": {
+      "acceptance_passed": true,
+      "api_observations": 24,
+      "batches": 16,
+      "cli_observations": 8,
+      "completed_sha256": "135d2e4335d5ca3395e7aa249599159841247eba9c5ec34a7dfa294af69a92ce",
+      "exact_length_deviations": [
+        {
+          "bytes": 1226,
+          "client": "ClaudeCode",
+          "marker_bytes": 24,
+          "platform": "linux"
+        }
+      ],
+      "rows": [
+        {
+          "answer_bytes": 22,
+          "case": "success",
+          "elapsed_ms": 2214,
+          "mode": "non_stream",
+          "models": 21,
+          "platform": "macos",
+          "protocol": "ChatCompletions",
+          "suite": "chat_completions"
+        },
+        {
+          "answer_bytes": 27,
+          "case": "success",
+          "elapsed_ms": 1896,
+          "mode": "non_stream",
+          "models": 21,
+          "platform": "macos",
+          "protocol": "Responses",
+          "suite": "responses"
+        },
+        {
+          "answer_bytes": 26,
+          "case": "success",
+          "elapsed_ms": 1713,
+          "mode": "non_stream",
+          "models": 21,
+          "platform": "macos",
+          "protocol": "AnthropicMessages",
+          "suite": "anthropic_messages"
+        },
+        {
+          "answer_bytes": 29,
+          "case": "success",
+          "completed": true,
+          "content_type": "text/event-stream",
+          "mode": "stream",
+          "platform": "macos",
+          "protocol": "ChatCompletions",
+          "suite": "streaming_chat_completions"
+        },
+        {
+          "answer_bytes": 34,
+          "case": "success",
+          "completed": true,
+          "content_type": "text/event-stream",
+          "mode": "stream",
+          "platform": "macos",
+          "protocol": "Responses",
+          "suite": "streaming_responses"
+        },
+        {
+          "answer_bytes": 33,
+          "case": "success",
+          "completed": true,
+          "content_type": "text/event-stream",
+          "mode": "stream",
+          "platform": "macos",
+          "protocol": "AnthropicMessages",
+          "suite": "streaming_anthropic_messages"
+        },
+        {
+          "case": "rejection",
+          "category": "Authentication",
+          "delta_observed": null,
+          "error": "HttpStatus(401)",
+          "http_status": 401,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "ChatCompletions",
+          "scenario": "REJECTION",
+          "suite": "negative_rejection"
+        },
+        {
+          "case": "rejection",
+          "category": "Authentication",
+          "delta_observed": null,
+          "error": "HttpStatus(401)",
+          "http_status": 401,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "Responses",
+          "scenario": "REJECTION",
+          "suite": "negative_rejection"
+        },
+        {
+          "case": "rejection",
+          "category": "Authentication",
+          "delta_observed": null,
+          "error": "HttpStatus(401)",
+          "http_status": 401,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "AnthropicMessages",
+          "scenario": "REJECTION",
+          "suite": "negative_rejection"
+        },
+        {
+          "case": "rate_limited",
+          "category": "RateLimited",
+          "delta_observed": null,
+          "error": "HttpStatus(429)",
+          "http_status": 429,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "ChatCompletions",
+          "scenario": "RATE_LIMITED",
+          "suite": "negative_rate_limited"
+        },
+        {
+          "case": "rate_limited",
+          "category": "RateLimited",
+          "delta_observed": null,
+          "error": "HttpStatus(429)",
+          "http_status": 429,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "Responses",
+          "scenario": "RATE_LIMITED",
+          "suite": "negative_rate_limited"
+        },
+        {
+          "case": "rate_limited",
+          "category": "RateLimited",
+          "delta_observed": null,
+          "error": "HttpStatus(429)",
+          "http_status": 429,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "AnthropicMessages",
+          "scenario": "RATE_LIMITED",
+          "suite": "negative_rate_limited"
+        },
+        {
+          "case": "timeout",
+          "category": "Timeout",
+          "delta_observed": null,
+          "error": "Timeout",
+          "http_status": null,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "ChatCompletions",
+          "scenario": "TIMEOUT",
+          "suite": "negative_timeout"
+        },
+        {
+          "case": "timeout",
+          "category": "Timeout",
+          "delta_observed": null,
+          "error": "Timeout",
+          "http_status": null,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "Responses",
+          "scenario": "TIMEOUT",
+          "suite": "negative_timeout"
+        },
+        {
+          "case": "timeout",
+          "category": "Timeout",
+          "delta_observed": null,
+          "error": "Timeout",
+          "http_status": null,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "AnthropicMessages",
+          "scenario": "TIMEOUT",
+          "suite": "negative_timeout"
+        },
+        {
+          "case": "cancelled",
+          "category": "Cancelled",
+          "delta_observed": true,
+          "error": "Cancelled",
+          "http_status": null,
+          "mode": "stream",
+          "platform": "macos",
+          "protocol": "ChatCompletions",
+          "scenario": "CANCELLED_AFTER_STREAM_START",
+          "suite": "negative_cancelled"
+        },
+        {
+          "case": "cancelled",
+          "category": "Cancelled",
+          "delta_observed": true,
+          "error": "Cancelled",
+          "http_status": null,
+          "mode": "stream",
+          "platform": "macos",
+          "protocol": "Responses",
+          "scenario": "CANCELLED_AFTER_STREAM_START",
+          "suite": "negative_cancelled"
+        },
+        {
+          "case": "cancelled",
+          "category": "Cancelled",
+          "delta_observed": true,
+          "error": "Cancelled",
+          "http_status": null,
+          "mode": "stream",
+          "platform": "macos",
+          "protocol": "AnthropicMessages",
+          "scenario": "CANCELLED_AFTER_STREAM_START",
+          "suite": "negative_cancelled"
+        },
+        {
+          "case": "empty_response",
+          "category": "InvalidResponse",
+          "delta_observed": null,
+          "error": "EmptyReply",
+          "http_status": null,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "ChatCompletions",
+          "scenario": "EMPTY_RESPONSE",
+          "suite": "negative_empty_response"
+        },
+        {
+          "case": "empty_response",
+          "category": "InvalidResponse",
+          "delta_observed": null,
+          "error": "EmptyReply",
+          "http_status": null,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "Responses",
+          "scenario": "EMPTY_RESPONSE",
+          "suite": "negative_empty_response"
+        },
+        {
+          "case": "empty_response",
+          "category": "InvalidResponse",
+          "delta_observed": null,
+          "error": "EmptyReply",
+          "http_status": null,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "AnthropicMessages",
+          "scenario": "EMPTY_RESPONSE",
+          "suite": "negative_empty_response"
+        },
+        {
+          "case": "model_error",
+          "category": "UnsupportedEndpoint",
+          "delta_observed": null,
+          "error": "HttpStatus(404)",
+          "http_status": 404,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "ChatCompletions",
+          "scenario": "MODEL_ERROR",
+          "suite": "negative_model_error"
+        },
+        {
+          "case": "model_error",
+          "category": "UnsupportedEndpoint",
+          "delta_observed": null,
+          "error": "HttpStatus(404)",
+          "http_status": 404,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "Responses",
+          "scenario": "MODEL_ERROR",
+          "suite": "negative_model_error"
+        },
+        {
+          "case": "model_error",
+          "category": "UnsupportedEndpoint",
+          "delta_observed": null,
+          "error": "HttpStatus(404)",
+          "http_status": 404,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "AnthropicMessages",
+          "scenario": "MODEL_ERROR",
+          "suite": "negative_model_error"
+        },
+        {
+          "after_first_ms": 7,
+          "bytes": 23,
+          "cancelled": false,
+          "case": "success",
+          "close_ok": true,
+          "deltas": 1,
+          "elapsed_ms": 2129,
+          "exact_event_reconstruction": true,
+          "kind": "Codex",
+          "platform": "macos",
+          "pre_terminal": true,
+          "result": "Ok",
+          "scratch_removed": true,
+          "stages": [
+            "WorkspaceReady",
+            "CheckingCli",
+            "CliAdmitted",
+            "ProcessStarted",
+            "InputDelivered",
+            "ProtocolStarted",
+            "ProtocolCompleted",
+            "Finalizing"
+          ],
+          "suite": "native_codex",
+          "validated_frames": 5,
+          "version": "0.180.0"
+        },
+        {
+          "after_first_ms": 4,
+          "bytes": 23,
+          "cancelled": true,
+          "case": "cancelled",
+          "close_ok": true,
+          "deltas": 1,
+          "elapsed_ms": 2508,
+          "exact_event_reconstruction": null,
+          "kind": "Codex",
+          "platform": "macos",
+          "pre_terminal": true,
+          "result": "Cancelled",
+          "scratch_removed": true,
+          "stages": [
+            "WorkspaceReady",
+            "CheckingCli",
+            "CliAdmitted",
+            "ProcessStarted",
+            "InputDelivered",
+            "ProtocolStarted",
+            "Finalizing"
+          ],
+          "suite": "native_codex",
+          "validated_frames": null,
+          "version": "0.180.0"
+        },
+        {
+          "after_first_ms": 276,
+          "bytes": 24,
+          "cancelled": false,
+          "case": "success",
+          "close_ok": true,
+          "deltas": 10,
+          "elapsed_ms": 3147,
+          "exact_event_reconstruction": true,
+          "kind": "ClaudeCode",
+          "platform": "macos",
+          "pre_terminal": true,
+          "result": "Ok",
+          "scratch_removed": true,
+          "stages": [
+            "WorkspaceReady",
+            "CheckingCli",
+            "CliAdmitted",
+            "ProcessStarted",
+            "InputDelivered",
+            "ProtocolStarted",
+            "ProtocolCompleted",
+            "Finalizing"
+          ],
+          "suite": "native_claude",
+          "validated_frames": 31,
+          "version": "2.1.358"
+        },
+        {
+          "after_first_ms": 4,
+          "bytes": 2,
+          "cancelled": true,
+          "case": "cancelled",
+          "close_ok": true,
+          "deltas": 1,
+          "elapsed_ms": 8072,
+          "exact_event_reconstruction": null,
+          "kind": "ClaudeCode",
+          "platform": "macos",
+          "pre_terminal": true,
+          "result": "Cancelled",
+          "scratch_removed": true,
+          "stages": [
+            "WorkspaceReady",
+            "CheckingCli",
+            "CliAdmitted",
+            "ProcessStarted",
+            "InputDelivered",
+            "ProtocolStarted",
+            "Finalizing"
+          ],
+          "suite": "native_claude",
+          "validated_frames": null,
+          "version": "2.1.358"
+        },
+        {
+          "after_first_ms": 15,
+          "bytes": 23,
+          "cancelled": false,
+          "case": "success",
+          "close_ok": true,
+          "deltas": 1,
+          "elapsed_ms": 3344,
+          "exact_event_reconstruction": true,
+          "kind": "Codex",
+          "platform": "linux",
+          "pre_terminal": true,
+          "result": "Ok",
+          "scratch_removed": true,
+          "stages": [
+            "WorkspaceReady",
+            "CheckingCli",
+            "CliAdmitted",
+            "ProcessStarted",
+            "InputDelivered",
+            "ProtocolStarted",
+            "ProtocolCompleted",
+            "Finalizing"
+          ],
+          "suite": "native_codex",
+          "validated_frames": 5,
+          "version": "0.180.0"
+        },
+        {
+          "after_first_ms": 8,
+          "bytes": 23,
+          "cancelled": true,
+          "case": "cancelled",
+          "close_ok": true,
+          "deltas": 1,
+          "elapsed_ms": 2347,
+          "exact_event_reconstruction": null,
+          "kind": "Codex",
+          "platform": "linux",
+          "pre_terminal": true,
+          "result": "Cancelled",
+          "scratch_removed": true,
+          "stages": [
+            "WorkspaceReady",
+            "CheckingCli",
+            "CliAdmitted",
+            "ProcessStarted",
+            "InputDelivered",
+            "ProtocolStarted",
+            "Finalizing"
+          ],
+          "suite": "native_codex",
+          "validated_frames": null,
+          "version": "0.180.0"
+        },
+        {
+          "after_first_ms": 3521,
+          "bytes": 1226,
+          "cancelled": false,
+          "case": "success",
+          "close_ok": true,
+          "deltas": 286,
+          "elapsed_ms": 7695,
+          "exact_event_reconstruction": true,
+          "kind": "ClaudeCode",
+          "platform": "linux",
+          "pre_terminal": true,
+          "result": "Ok",
+          "scratch_removed": true,
+          "stages": [
+            "WorkspaceReady",
+            "CheckingCli",
+            "CliAdmitted",
+            "ProcessStarted",
+            "InputDelivered",
+            "ProtocolStarted",
+            "ProtocolCompleted",
+            "Finalizing"
+          ],
+          "suite": "native_claude",
+          "validated_frames": 315,
+          "version": "2.1.358"
+        },
+        {
+          "after_first_ms": 6,
+          "bytes": 3,
+          "cancelled": true,
+          "case": "cancelled",
+          "close_ok": true,
+          "deltas": 1,
+          "elapsed_ms": 4153,
+          "exact_event_reconstruction": null,
+          "kind": "ClaudeCode",
+          "platform": "linux",
+          "pre_terminal": true,
+          "result": "Cancelled",
+          "scratch_removed": true,
+          "stages": [
+            "WorkspaceReady",
+            "CheckingCli",
+            "CliAdmitted",
+            "ProcessStarted",
+            "InputDelivered",
+            "ProtocolStarted",
+            "Finalizing"
+          ],
+          "suite": "native_claude",
+          "validated_frames": null,
+          "version": "2.1.358"
+        }
+      ],
+      "summary_sha256": "b30dba485ecd9bae0f617ec3e6c64c2c572389465f002cc8f526845c4dd4f183"
+    },
+    "first_attempt": {
+      "api_observations": 24,
+      "cli_observations": 6,
+      "exact_length_deviations": [
+        {
+          "bytes": 400,
+          "client": "Codex",
+          "marker_bytes": 23,
+          "platform": "linux"
+        }
+      ],
+      "partial_sha256": "252368e3d9ac4774aba0d20b2086972ac504bd304be3fb6ea0a00d31f207a473",
+      "passed": false,
+      "rows": [
+        {
+          "answer_bytes": 22,
+          "case": "success",
+          "elapsed_ms": 1712,
+          "mode": "non_stream",
+          "models": 21,
+          "platform": "macos",
+          "protocol": "ChatCompletions",
+          "suite": "chat_completions"
+        },
+        {
+          "answer_bytes": 27,
+          "case": "success",
+          "elapsed_ms": 1426,
+          "mode": "non_stream",
+          "models": 21,
+          "platform": "macos",
+          "protocol": "Responses",
+          "suite": "responses"
+        },
+        {
+          "answer_bytes": 26,
+          "case": "success",
+          "elapsed_ms": 1282,
+          "mode": "non_stream",
+          "models": 21,
+          "platform": "macos",
+          "protocol": "AnthropicMessages",
+          "suite": "anthropic_messages"
+        },
+        {
+          "answer_bytes": 29,
+          "case": "success",
+          "completed": true,
+          "content_type": "text/event-stream",
+          "mode": "stream",
+          "platform": "macos",
+          "protocol": "ChatCompletions",
+          "suite": "streaming_chat_completions"
+        },
+        {
+          "answer_bytes": 34,
+          "case": "success",
+          "completed": true,
+          "content_type": "text/event-stream",
+          "mode": "stream",
+          "platform": "macos",
+          "protocol": "Responses",
+          "suite": "streaming_responses"
+        },
+        {
+          "answer_bytes": 33,
+          "case": "success",
+          "completed": true,
+          "content_type": "text/event-stream",
+          "mode": "stream",
+          "platform": "macos",
+          "protocol": "AnthropicMessages",
+          "suite": "streaming_anthropic_messages"
+        },
+        {
+          "case": "rejection",
+          "category": "Authentication",
+          "delta_observed": null,
+          "error": "HttpStatus(401)",
+          "http_status": 401,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "ChatCompletions",
+          "scenario": "REJECTION",
+          "suite": "negative_rejection"
+        },
+        {
+          "case": "rejection",
+          "category": "Authentication",
+          "delta_observed": null,
+          "error": "HttpStatus(401)",
+          "http_status": 401,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "Responses",
+          "scenario": "REJECTION",
+          "suite": "negative_rejection"
+        },
+        {
+          "case": "rejection",
+          "category": "Authentication",
+          "delta_observed": null,
+          "error": "HttpStatus(401)",
+          "http_status": 401,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "AnthropicMessages",
+          "scenario": "REJECTION",
+          "suite": "negative_rejection"
+        },
+        {
+          "case": "rate_limited",
+          "category": "RateLimited",
+          "delta_observed": null,
+          "error": "HttpStatus(429)",
+          "http_status": 429,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "ChatCompletions",
+          "scenario": "RATE_LIMITED",
+          "suite": "negative_rate_limited"
+        },
+        {
+          "case": "rate_limited",
+          "category": "RateLimited",
+          "delta_observed": null,
+          "error": "HttpStatus(429)",
+          "http_status": 429,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "Responses",
+          "scenario": "RATE_LIMITED",
+          "suite": "negative_rate_limited"
+        },
+        {
+          "case": "rate_limited",
+          "category": "RateLimited",
+          "delta_observed": null,
+          "error": "HttpStatus(429)",
+          "http_status": 429,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "AnthropicMessages",
+          "scenario": "RATE_LIMITED",
+          "suite": "negative_rate_limited"
+        },
+        {
+          "case": "timeout",
+          "category": "Timeout",
+          "delta_observed": null,
+          "error": "Timeout",
+          "http_status": null,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "ChatCompletions",
+          "scenario": "TIMEOUT",
+          "suite": "negative_timeout"
+        },
+        {
+          "case": "timeout",
+          "category": "Timeout",
+          "delta_observed": null,
+          "error": "Timeout",
+          "http_status": null,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "Responses",
+          "scenario": "TIMEOUT",
+          "suite": "negative_timeout"
+        },
+        {
+          "case": "timeout",
+          "category": "Timeout",
+          "delta_observed": null,
+          "error": "Timeout",
+          "http_status": null,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "AnthropicMessages",
+          "scenario": "TIMEOUT",
+          "suite": "negative_timeout"
+        },
+        {
+          "case": "cancelled",
+          "category": "Cancelled",
+          "delta_observed": true,
+          "error": "Cancelled",
+          "http_status": null,
+          "mode": "stream",
+          "platform": "macos",
+          "protocol": "ChatCompletions",
+          "scenario": "CANCELLED_AFTER_STREAM_START",
+          "suite": "negative_cancelled"
+        },
+        {
+          "case": "cancelled",
+          "category": "Cancelled",
+          "delta_observed": true,
+          "error": "Cancelled",
+          "http_status": null,
+          "mode": "stream",
+          "platform": "macos",
+          "protocol": "Responses",
+          "scenario": "CANCELLED_AFTER_STREAM_START",
+          "suite": "negative_cancelled"
+        },
+        {
+          "case": "cancelled",
+          "category": "Cancelled",
+          "delta_observed": true,
+          "error": "Cancelled",
+          "http_status": null,
+          "mode": "stream",
+          "platform": "macos",
+          "protocol": "AnthropicMessages",
+          "scenario": "CANCELLED_AFTER_STREAM_START",
+          "suite": "negative_cancelled"
+        },
+        {
+          "case": "empty_response",
+          "category": "InvalidResponse",
+          "delta_observed": null,
+          "error": "EmptyReply",
+          "http_status": null,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "ChatCompletions",
+          "scenario": "EMPTY_RESPONSE",
+          "suite": "negative_empty_response"
+        },
+        {
+          "case": "empty_response",
+          "category": "InvalidResponse",
+          "delta_observed": null,
+          "error": "EmptyReply",
+          "http_status": null,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "Responses",
+          "scenario": "EMPTY_RESPONSE",
+          "suite": "negative_empty_response"
+        },
+        {
+          "case": "empty_response",
+          "category": "InvalidResponse",
+          "delta_observed": null,
+          "error": "EmptyReply",
+          "http_status": null,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "AnthropicMessages",
+          "scenario": "EMPTY_RESPONSE",
+          "suite": "negative_empty_response"
+        },
+        {
+          "case": "model_error",
+          "category": "UnsupportedEndpoint",
+          "delta_observed": null,
+          "error": "HttpStatus(404)",
+          "http_status": 404,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "ChatCompletions",
+          "scenario": "MODEL_ERROR",
+          "suite": "negative_model_error"
+        },
+        {
+          "case": "model_error",
+          "category": "UnsupportedEndpoint",
+          "delta_observed": null,
+          "error": "HttpStatus(404)",
+          "http_status": 404,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "Responses",
+          "scenario": "MODEL_ERROR",
+          "suite": "negative_model_error"
+        },
+        {
+          "case": "model_error",
+          "category": "UnsupportedEndpoint",
+          "delta_observed": null,
+          "error": "HttpStatus(404)",
+          "http_status": 404,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "AnthropicMessages",
+          "scenario": "MODEL_ERROR",
+          "suite": "negative_model_error"
+        },
+        {
+          "after_first_ms": 6,
+          "bytes": 23,
+          "cancelled": false,
+          "case": "success",
+          "close_ok": true,
+          "deltas": 1,
+          "elapsed_ms": 1879,
+          "exact_event_reconstruction": true,
+          "kind": "Codex",
+          "platform": "macos",
+          "pre_terminal": true,
+          "result": "Ok",
+          "scratch_removed": true,
+          "stages": [
+            "WorkspaceReady",
+            "CheckingCli",
+            "CliAdmitted",
+            "ProcessStarted",
+            "InputDelivered",
+            "ProtocolStarted",
+            "ProtocolCompleted",
+            "Finalizing"
+          ],
+          "suite": "native_codex",
+          "validated_frames": 5,
+          "version": "0.180.0"
+        },
+        {
+          "after_first_ms": 5,
+          "bytes": 23,
+          "cancelled": true,
+          "case": "cancelled",
+          "close_ok": true,
+          "deltas": 1,
+          "elapsed_ms": 1665,
+          "exact_event_reconstruction": null,
+          "kind": "Codex",
+          "platform": "macos",
+          "pre_terminal": true,
+          "result": "Cancelled",
+          "scratch_removed": true,
+          "stages": [
+            "WorkspaceReady",
+            "CheckingCli",
+            "CliAdmitted",
+            "ProcessStarted",
+            "InputDelivered",
+            "ProtocolStarted",
+            "Finalizing"
+          ],
+          "suite": "native_codex",
+          "validated_frames": null,
+          "version": "0.180.0"
+        },
+        {
+          "after_first_ms": 213,
+          "bytes": 24,
+          "cancelled": false,
+          "case": "success",
+          "close_ok": true,
+          "deltas": 10,
+          "elapsed_ms": 3599,
+          "exact_event_reconstruction": true,
+          "kind": "ClaudeCode",
+          "platform": "macos",
+          "pre_terminal": true,
+          "result": "Ok",
+          "scratch_removed": true,
+          "stages": [
+            "WorkspaceReady",
+            "CheckingCli",
+            "CliAdmitted",
+            "ProcessStarted",
+            "InputDelivered",
+            "ProtocolStarted",
+            "ProtocolCompleted",
+            "Finalizing"
+          ],
+          "suite": "native_claude",
+          "validated_frames": 33,
+          "version": "2.1.358"
+        },
+        {
+          "after_first_ms": 8,
+          "bytes": 1,
+          "cancelled": true,
+          "case": "cancelled",
+          "close_ok": true,
+          "deltas": 1,
+          "elapsed_ms": 3279,
+          "exact_event_reconstruction": null,
+          "kind": "ClaudeCode",
+          "platform": "macos",
+          "pre_terminal": true,
+          "result": "Cancelled",
+          "scratch_removed": true,
+          "stages": [
+            "WorkspaceReady",
+            "CheckingCli",
+            "CliAdmitted",
+            "ProcessStarted",
+            "InputDelivered",
+            "ProtocolStarted",
+            "Finalizing"
+          ],
+          "suite": "native_claude",
+          "validated_frames": null,
+          "version": "2.1.358"
+        },
+        {
+          "after_first_ms": 23,
+          "bytes": 400,
+          "cancelled": false,
+          "case": "success",
+          "close_ok": true,
+          "deltas": 1,
+          "elapsed_ms": 6640,
+          "exact_event_reconstruction": true,
+          "kind": "Codex",
+          "platform": "linux",
+          "pre_terminal": true,
+          "result": "Ok",
+          "scratch_removed": true,
+          "stages": [
+            "WorkspaceReady",
+            "CheckingCli",
+            "CliAdmitted",
+            "ProcessStarted",
+            "InputDelivered",
+            "ProtocolStarted",
+            "ProtocolCompleted",
+            "Finalizing"
+          ],
+          "suite": "native_codex",
+          "validated_frames": 5,
+          "version": "0.180.0"
+        },
+        {
+          "after_first_ms": 4,
+          "bytes": 23,
+          "cancelled": true,
+          "case": "cancelled",
+          "close_ok": true,
+          "deltas": 1,
+          "elapsed_ms": 20778,
+          "exact_event_reconstruction": null,
+          "kind": "Codex",
+          "platform": "linux",
+          "pre_terminal": true,
+          "result": "Cancelled",
+          "scratch_removed": true,
+          "stages": [
+            "WorkspaceReady",
+            "CheckingCli",
+            "CliAdmitted",
+            "ProcessStarted",
+            "InputDelivered",
+            "ProtocolStarted",
+            "Finalizing"
+          ],
+          "suite": "native_codex",
+          "validated_frames": null,
+          "version": "0.180.0"
+        }
+      ],
+      "unverified": {
+        "batch": "linux-native_claude",
+        "cleanup_observed": null,
+        "diagnostics": {
+          "api_events": 0,
+          "cases_seen": 2,
+          "errors": [
+            "Cancelled"
+          ],
+          "local_events": 2,
+          "rust_failed": 1,
+          "rust_passed": 0,
+          "validated_frames": 0
+        },
+        "returncode": 101
+      }
+    },
+    "scope": "live_gateway_synthetic_prompts",
+    "separate_diagnostic": {
+      "acceptance_passed": true,
+      "api_observations": 0,
+      "batches": 1,
+      "cli_observations": 2,
+      "completed_sha256": "2a9422bfb3a8053d0e544a506c63f3b2c680f87b54959fac110111a027ce8df2",
+      "exact_length_deviations": [
+        {
+          "bytes": 1181,
+          "client": "ClaudeCode",
+          "marker_bytes": 24,
+          "platform": "linux"
+        }
+      ],
+      "rows": [
+        {
+          "after_first_ms": 4129,
+          "bytes": 1181,
+          "cancelled": false,
+          "case": "success",
+          "close_ok": true,
+          "deltas": 105,
+          "elapsed_ms": 7911,
+          "exact_event_reconstruction": true,
+          "kind": "ClaudeCode",
+          "platform": "linux",
+          "pre_terminal": true,
+          "result": "Ok",
+          "scratch_removed": true,
+          "stages": [
+            "WorkspaceReady",
+            "CheckingCli",
+            "CliAdmitted",
+            "ProcessStarted",
+            "InputDelivered",
+            "ProtocolStarted",
+            "ProtocolCompleted",
+            "Finalizing"
+          ],
+          "suite": "native_claude",
+          "validated_frames": 134,
+          "version": "2.1.358"
+        },
+        {
+          "after_first_ms": 13,
+          "bytes": 1,
+          "cancelled": true,
+          "case": "cancelled",
+          "close_ok": true,
+          "deltas": 1,
+          "elapsed_ms": 3829,
+          "exact_event_reconstruction": null,
+          "kind": "ClaudeCode",
+          "platform": "linux",
+          "pre_terminal": true,
+          "result": "Cancelled",
+          "scratch_removed": true,
+          "stages": [
+            "WorkspaceReady",
+            "CheckingCli",
+            "CliAdmitted",
+            "ProcessStarted",
+            "InputDelivered",
+            "ProtocolStarted",
+            "Finalizing"
+          ],
+          "suite": "native_claude",
+          "validated_frames": null,
+          "version": "2.1.358"
+        }
+      ],
+      "summary_sha256": "d39ae6262b812a6813d656ec0a44ba77f3938fb598ee796acc6fa4fe910bb5f9"
+    }
+  },
+  "registry": [
+    {
+      "completed_at_utc": "2026-12-27T09:27:00Z",
+      "counts": {
+        "local_packages": 6,
+        "registry_packages": 39,
+        "requirements": 127,
+        "workspace_members": 6
+      },
+      "report_sha256": "74736dd153926145e55b02507e3f02cbc176002c2df1e4af5135c569688f0188",
+      "source_kind": "crates.io official sparse index",
+      "status": "passed"
+    },
+    {
+      "completed_at_utc": "2026-12-27T09:51:25Z",
+      "counts": {
+        "local_packages": 6,
+        "registry_packages": 39,
+        "requirements": 127,
+        "workspace_members": 6
+      },
+      "report_sha256": "a8997dbbdb12c62dc34965c4f56dedfec758cc9377476808ac99d602b117364f",
+      "source_kind": "crates.io official sparse index",
+      "status": "passed"
+    }
+  ],
+  "schema": "keelshell-p1-04-20",
+  "source_manifest": {
+    "count": 766,
+    "sha256": "20dec230d0cd39d882aeb6fb1bfda591481870550ba6781bd06fc313f97cdb1a"
+  },
+  "test_source_snapshot": {
+    "count": 708,
+    "sha256": "c7bd29a8373c90c16dc7c0b120907e68ece71ef0cef0eb7e21d6722ae1201e89"
+  }
+}

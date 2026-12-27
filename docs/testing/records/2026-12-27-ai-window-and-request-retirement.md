@@ -280,3 +280,35 @@ python3 -B scripts/check_local_agent_cli.py --codex "$CODEX_BIN" --claude "$CLAU
 普通门禁不包含真实网关、外部客户端的授权及每个原生窗口观察。网关使用独立授权、合成问题和临时输入。
 Windows 两架构依赖本次提交上各自的安装作业。尚未确认外部 Codex 在本机的发现流程、
 客户端主动收尾、用户实际审批和业务读回。Linux 与 Windows 的原生图形桌面和签名发行另行验收。
+
+## 提交后的跨平台验收
+
+`4baded5cc8e610c7267eed147c798455589af011` 的父提交为 `af5ba844487c10817dd28844d1c5ee156d1d0f44`，
+树为 `693268134fa7d0de29f04ab215a250a04565feca`。核对 main 推送的首次运行，
+[Quality 52087985054](https://github.com/cyruss648/keelshell/actions/runs/52087985054) **失败**。
+没有将成功的子步骤或后续候选计入本次整体结论。
+
+| 作业 | 实测范围 |
+| --- | --- |
+| [macOS](https://github.com/cyruss648/keelshell/actions/runs/52087985054/job/161059813994) | 107 个 Rust 分区，3,791 通过、89 忽略。探测、伴随、OpenSSH 互操作和转发通过 |
+| [Ubuntu](https://github.com/cyruss648/keelshell/actions/runs/52087985054/job/161059813895) | 107 个 Rust 分区，3,781 通过、90 忽略。同上四项通过 |
+| [Windows ARM64](https://github.com/cyruss648/keelshell/actions/runs/52087985054/job/161059813384) | 专项通过。AI 库 141 项，默认和小栈控制器各 660 条，窗口 30 项。工作区全量未运行 |
+| [Windows x64](https://github.com/cyruss648/keelshell/actions/runs/52087985054/job/161059813789) | Rust 门禁失败。前五个 libtest 分区 174 通过、8 忽略。桌面探测、MCP 伴随与安装交接跳过。后续独立实装步骤通过 |
+
+[Windows 采集](https://github.com/cyruss648/keelshell/actions/runs/52087985064)
+和 [OpenSSH 监控](https://github.com/cyruss648/keelshell/actions/runs/52087985119)两项独立工作流通过。
+两种 Windows 架构的实装步骤各自通过 4 项成功、4 项流式取消和 2 项响应头前取消，
+另各有 1 项认证拒绝和 3 项审核输入测试。普通合成回执允许跨架构同值。两端实装结果不抵消 x64 失败。
+
+### x64 失败现场
+
+[原测试](https://github.com/cyruss648/keelshell/blob/4baded5cc8e610c7267eed147c798455589af011/crates/keelshell-ai/tests/local_agent_process.rs#L1258-L1286)
+采用当前测试程序扮演 Codex。默认控制器共留下 262 个连续事件。编号 255 发起强制中止，
+256 在 4,455 微秒后确认任务已取消，258 连接成功，260 被拒绝。261 开始检查临时目录，
+[第 424 行](https://github.com/cyruss648/keelshell/blob/4baded5cc8e610c7267eed147c798455589af011/crates/keelshell-ai/tests/local_agent_process.rs#L422-L434)
+实际数到一个条目，要求零。此处没有删除错误号或残留文件名。连接耗时不能用作子进程存活时长。
+证据不足以认定永久泄漏或定位具体文件锁。该作业日志 SHA-256 为
+`33e863bc9ede81563c3cea6b1075da999f822f56440aa05082cc63f611d8830b`。
+
+[下一轮](2026-12-27-cli-review-and-abort-cleanup.md)增加原窗口任务保留、等待进程退出和显式目录关闭的证据。
+两项文件系统断言保持原样。

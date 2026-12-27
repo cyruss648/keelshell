@@ -2043,9 +2043,37 @@ async fn selected_directory_review_runs_in_background_and_preserves_scrollable_p
         assert!(scroll.offset().x < px(0.));
         assert!(scroll.offset().y < px(0.));
         assert!(window.find("assistant-request-preview-scrollbar").visible());
+        let settings = window.find("assistant-cli-settings");
+        let launch: serde_json::Value = serde_json::from_str(settings.value().unwrap()).unwrap();
+        assert_eq!(launch["workspace"]["selected_path"].as_str(), path.to_str());
+        assert_eq!(
+            launch["workspace"]["canonical_path"].as_str(),
+            path.canonicalize().unwrap().to_str()
+        );
+        assert!(launch.get("stdin").is_none());
         for language in [Language::En, Language::ZhCn] {
             set_language(language, cx);
             panel.update(cx, |panel, cx| panel.refresh_locale(window, cx));
+            window.render_frame(cx);
+            let path_note = if language == Language::En {
+                "the selected path"
+            } else {
+                "所选目录路径"
+            };
+            assert!(
+                window
+                    .find("assistant-review-scope")
+                    .value()
+                    .unwrap()
+                    .contains(path_note)
+            );
+            assert!(
+                window
+                    .find("assistant-request-review-summary")
+                    .label()
+                    .unwrap()
+                    .contains(path_note)
+            );
             assert_eq!(
                 panel
                     .read(cx)
@@ -2096,6 +2124,21 @@ async fn changing_selected_directory_cancels_pending_prepare_without_replacing_n
         );
         panel.prepare(cx);
         assert_eq!(panel.ai_tasks.revision(), 1);
+        assert!(panel.checking_working_directory());
+        assert_eq!(
+            panel.current_workflow_step(),
+            AssistantWorkflowStep::Preview
+        );
+        assert_eq!(
+            panel.workflow_step_state(AssistantWorkflowStep::Preview, cx),
+            super::AssistantWorkflowStepState::Active
+        );
+        for step in [AssistantWorkflowStep::Send, AssistantWorkflowStep::Review] {
+            assert_eq!(
+                panel.workflow_step_state(step, cx),
+                super::AssistantWorkflowStepState::Locked
+            );
+        }
         let cancellation = panel
             .cancellation
             .as_ref()
@@ -2248,7 +2291,21 @@ fn native_local_profile_choice_revokes_http_review_and_selects_cli(cx: &mut Test
     });
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
+        window.render_frame(cx);
+        // Opening a review reveals its scope. Scroll back to the profile
+        // selector without dismissing the pending API request.
+        window.scroll(
+            "assistant-scroll",
+            gpui_kit::ScrollDelta::Lines(point(0., 1000.)),
+            cx,
+        );
+        window.render_frame(cx);
+        assert!(matches!(
+            panel.read(cx).prepared,
+            Some(PreparedAssistantRequest::Api(_))
+        ));
         window.click("assistant-profile", cx);
+        window.render_frame(cx);
         window.click(("assistant-profile-choice", 2_usize), cx);
     })
     .unwrap_or_else(|error| panic!("select local profile: {error}"));
@@ -2265,6 +2322,276 @@ fn native_local_profile_choice_revokes_http_review_and_selects_cli(cx: &mut Test
         ));
         assert!(!panel.busy);
     });
+}
+
+#[gpui_kit::test]
+fn assistant_api_review_exposes_only_the_exact_http_body(cx: &mut TestAppContext) {
+    let (handle, panel) = mount_with_size(cx, 720., 1400.);
+    cx.update_window(handle, |_, window, cx| {
+        let id = panel
+            .update(cx, |p, cx| p.prepare_ask_for_test(cx))
+            .unwrap();
+        for language in [Language::ZhCn, Language::En] {
+            set_language(language, cx);
+            panel.update(cx, |p, cx| p.refresh_locale(window, cx));
+            window.render_frame(cx);
+            panel.read(cx).content_scroll.scroll_to_bottom();
+            window.render_frame(cx);
+            let p = panel.read(cx);
+            let Some(PreparedAssistantRequest::Api(request)) = &p.prepared else {
+                panic!("API review")
+            };
+            assert_eq!(p.prepared_review_id, Some(id));
+            assert_eq!(
+                window.find("assistant-api-body").value(),
+                Some(request.preview_json())
+            );
+            for key in [
+                "assistant-cli-stdin",
+                "assistant-cli-instructions",
+                "assistant-cli-settings",
+            ] {
+                assert!(window.try_find(key).is_none());
+            }
+            assert!(window.find("assistant-request-options").value().is_some());
+            assert!(!p.busy && p._job.is_none());
+        }
+    })
+    .expect("API body review");
+}
+
+#[gpui_kit::test]
+fn assistant_codex_review_shows_the_fixed_instruction_and_exact_input(cx: &mut TestAppContext) {
+    assert_cli_input_review(cx, keelshell_core::AiLocalAgent::Codex);
+}
+
+#[gpui_kit::test]
+fn assistant_claude_review_shows_the_exact_input_without_codex_policy(cx: &mut TestAppContext) {
+    assert_cli_input_review(cx, keelshell_core::AiLocalAgent::ClaudeCode);
+}
+
+fn assert_cli_input_review(cx: &mut TestAppContext, kind: keelshell_core::AiLocalAgent) {
+    let (handle, panel) = mount_with_size(cx, 400., 1200.);
+    cx.update_window(handle, |_, window, cx| {
+        for agent in [false, true] {
+            let id = panel.update(cx, |p, cx| {
+                p.set_profile(
+                    Some(local_profile(kind)),
+                    Some(Zeroizing::new("fixture-key".into())),
+                    cx,
+                );
+                p.set_context(
+                    "选择文字\nfixture-key".into(),
+                    "fixture-host".into(),
+                    "fixture-session".into(),
+                    cx,
+                );
+                p.agent.mode = agent;
+                p.prepare_ask_for_test(cx).expect("local review")
+            });
+            for (language, title, expected, button) in [
+                (
+                    Language::ZhCn,
+                    "CLI 输入审核",
+                    "CLI 生成 HTTP 请求",
+                    "确认通过 CLI 发送",
+                ),
+                (
+                    Language::En,
+                    "CLI input review",
+                    "The CLI builds the HTTP request",
+                    "Send via CLI",
+                ),
+            ] {
+                set_language(language, cx);
+                panel.update(cx, |p, cx| p.refresh_locale(window, cx));
+                window.render_frame(cx);
+                panel.read(cx).content_scroll.scroll_to_bottom();
+                window.render_frame(cx);
+                let p = panel.read(cx);
+                assert_eq!(p.prepared_review_id, Some(id));
+                let Some(PreparedAssistantRequest::Local(request)) = &p.prepared else {
+                    panic!("local review")
+                };
+                assert!(p.status.render(cx).contains("CLI"));
+                let summary = window.find("assistant-request-review-summary");
+                assert!(summary.label().unwrap().starts_with(title));
+                assert!(summary.label().unwrap().contains(expected));
+                let scope = window.find("assistant-review-scope");
+                assert!(scope.value().unwrap().contains(expected));
+                assert!(scope.bounds().is_contained_within(&summary.bounds()));
+                if agent {
+                    let warning = window.find("assistant-agent-safety");
+                    let message = window.find("assistant-agent-safety-message");
+                    assert!(message.bounds().is_contained_within(&warning.bounds()));
+                    assert!(
+                        message
+                            .value()
+                            .unwrap()
+                            .contains(if language == Language::En {
+                                "approve"
+                            } else {
+                                "批准"
+                            })
+                    );
+                }
+                let send = window.find("send-approved-request");
+                assert!(send.visible());
+                assert_eq!(send.label(), Some(button));
+                let scroll_label = window.find("assistant-request-preview-scrollbar");
+                assert!(scroll_label.label().unwrap().contains("CLI"));
+                let stdin = format!("{}\n", request.preview_stdin());
+                assert!(!stdin.contains("fixture-key"));
+                assert!(stdin.contains("选择文字"));
+                assert!(stdin.len() > stdin.chars().count());
+                let heading = window.find("assistant-cli-stdin-heading");
+                let label = heading.value().expect("input size");
+                assert!(label.contains(&stdin.len().to_string()) && label.contains("LF"));
+                assert!(label.contains(if language == Language::En {
+                    "bytes"
+                } else {
+                    "字节"
+                }));
+                assert_eq!(
+                    window.find("assistant-cli-stdin").value(),
+                    Some(stdin.as_str())
+                );
+                let settings = window.find("assistant-cli-settings");
+                assert_eq!(settings.value(), Some(request.launch_review_json()));
+                assert!(!settings.value().unwrap().contains("fixture-key"));
+                assert!(!settings.value().unwrap().contains("选择文字"));
+                let instruction = window.try_find("assistant-cli-instructions");
+                assert_eq!(
+                    instruction.as_ref().and_then(|i| i.value()),
+                    request.codex_text_instructions()
+                );
+                assert_eq!(
+                    instruction.is_some(),
+                    kind == keelshell_core::AiLocalAgent::Codex
+                );
+                assert!(window.try_find("assistant-api-body").is_none());
+                assert!(window.try_find("assistant-request-options").is_none());
+                assert!(!p.busy && p._job.is_none() && p.ai_tasks.pending() == 0);
+            }
+        }
+    })
+    .expect("CLI input review in both modes");
+}
+
+#[gpui_kit::test]
+fn assistant_old_confirmation_does_not_consume_a_new_cli_or_api_review(cx: &mut TestAppContext) {
+    let (_, panel) = mount(cx);
+    panel.update(cx, |p, cx| {
+        for agent in [
+            None,
+            Some(keelshell_core::AiLocalAgent::Codex),
+            Some(keelshell_core::AiLocalAgent::ClaudeCode),
+        ] {
+            if let Some(kind) = agent {
+                p.set_profile(
+                    Some(local_profile(kind)),
+                    Some(Zeroizing::new("fixture-key".into())),
+                    cx,
+                );
+            }
+            // A prior answer may remain readable. Its terminal progress and
+            // completion marks must never be attributed to either new review.
+            if agent.is_some() {
+                p.local_progress = Some(super::LocalRequestProgress::new(
+                    p.request_revision,
+                    (p.host.clone(), p.session_id.clone()),
+                ));
+            }
+            p.receive_review_response_for_test("previous confirmed reply".into(), cx);
+            assert_eq!(p.current_workflow_step(), AssistantWorkflowStep::Review);
+            assert_eq!(
+                p.workflow_step_state(AssistantWorkflowStep::Send, cx),
+                super::AssistantWorkflowStepState::Complete
+            );
+            let first = p.prepare_ask_for_test(cx).unwrap();
+            let second = p.prepare_ask_for_test(cx).unwrap();
+            assert_ne!(first, second);
+            let previous_runtime = p.confirm_ask_parked_for_test(first, cx);
+            assert_eq!(p.prepared_review_id, Some(second));
+            assert!(p.preview && p.prepared.is_some());
+            assert!(!p.busy && p._job.is_none() && p.ai_tasks.pending() == 0);
+            assert_eq!(p.response, "previous confirmed reply");
+            assert!(p.local_progress.is_none());
+            assert_eq!(p.current_workflow_step(), AssistantWorkflowStep::Send);
+            assert_eq!(
+                p.workflow_step_state(AssistantWorkflowStep::Send, cx),
+                super::AssistantWorkflowStepState::Active
+            );
+            assert_eq!(
+                p.workflow_step_state(AssistantWorkflowStep::Review, cx),
+                super::AssistantWorkflowStepState::Locked
+            );
+            drop(previous_runtime);
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn assistant_repeated_review_resets_both_axes_only_for_a_new_review(cx: &mut TestAppContext) {
+    let (handle, panel) = mount_with_size(cx, 360., 580.);
+    cx.update_window(handle, |_, window, cx| {
+        set_language(Language::ZhCn, cx);
+        let (original, payload) = panel.update(cx, |panel, cx| {
+            panel.set_profile(
+                Some(local_profile(keelshell_core::AiLocalAgent::Codex)),
+                Some(Zeroizing::new("fixture-key".into())),
+                cx,
+            );
+            panel.set_context(
+                "reviewed text ".repeat(120),
+                "host".into(),
+                "session".into(),
+                cx,
+            );
+            let id = panel.prepare_ask_for_test(cx).expect("initial review");
+            (
+                id,
+                panel.prepared.as_ref().unwrap().preview_json().to_owned(),
+            )
+        });
+        window.render_frame(cx);
+        window.render_frame(cx);
+        let outer = panel.read(cx).content_scroll.clone();
+        let viewport = window.find("assistant-scroll").bounds();
+        let summary = window.find("assistant-request-review-summary");
+        assert!(
+            summary.visible() && summary.bounds().is_contained_within(&viewport),
+            "new review should reveal the summary {:?} in {viewport:?}",
+            summary.bounds()
+        );
+        outer.set_offset(point(px(0.), px(-20.)));
+        let scroll = panel.read(cx).preview_scroll.clone();
+        assert!(scroll.max_offset().x > px(10.) && scroll.max_offset().y > px(10.));
+        let position = point(px(-10.), px(-10.));
+        scroll.set_offset(position);
+        for language in [Language::En, Language::ZhCn] {
+            set_language(language, cx);
+            panel.update(cx, |panel, cx| panel.refresh_locale(window, cx));
+            window.render_frame(cx);
+            assert_eq!(panel.read(cx).prepared_review_id, Some(original));
+            assert_eq!(panel.read(cx).preview_scroll.offset(), position);
+            assert_eq!(outer.offset().y, px(-20.));
+        }
+        // No question, capture or settings change to invalidate the old review first.
+        let fresh = panel
+            .update(cx, |panel, cx| panel.prepare_ask_for_test(cx))
+            .unwrap();
+        window.render_frame(cx);
+        window.render_frame(cx);
+        let summary = window.find("assistant-request-review-summary");
+        assert!(summary.visible() && summary.bounds().is_contained_within(&viewport));
+        let panel = panel.read(cx);
+        assert_ne!(fresh, original);
+        assert_eq!(panel.prepared.as_ref().unwrap().preview_json(), payload);
+        assert_eq!(panel.preview_scroll.offset(), point(px(0.), px(0.)));
+        assert!(!panel.busy && panel._job.is_none());
+    })
+    .expect("repeat the same review");
 }
 
 #[gpui_kit::test]
@@ -2342,6 +2669,43 @@ fn long_cli_review_scrolls_to_visible_send_in_both_languages(cx: &mut TestAppCon
                 scroll.offset()
             );
             assert!(scroll.offset().y < px(0.));
+            // The input spans many more columns than the settings. Return
+            // to column zero without changing the final vertical position.
+            let bottom = scroll.offset().y;
+            let outer_before = panel.read(cx).content_scroll.offset();
+            window.dispatch_event(
+                gpui_kit::ScrollEvent {
+                    position,
+                    delta: gpui_kit::ScrollDelta::Pixels(point(px(10000.), px(0.))),
+                    ..Default::default()
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.render_frame(cx);
+            assert_eq!(scroll.offset(), point(px(0.), bottom));
+            let preview = window.find("assistant-request-full-preview").bounds();
+            let last = window.find("assistant-cli-settings");
+            assert_eq!(
+                panel.read(cx).content_scroll.offset(),
+                outer_before,
+                "the horizontal gesture must not scroll the whole assistant"
+            );
+            assert!(preview.is_contained_within(&viewport));
+            assert!(
+                last.visible(),
+                "settings {:?}, viewport {:?}, max {:?}, scroll {:?}",
+                last.bounds(),
+                preview,
+                scroll.max_offset(),
+                scroll.offset()
+            );
+            assert!(
+                last.bounds().bottom() <= preview.bottom(),
+                "end of settings clipped at {:?}, viewport {:?}",
+                last.bounds(),
+                preview
+            );
             let send = window.find("send-approved-request");
             let footer = window.find("assistant-confirmation-footer").bounds();
             assert!(
@@ -2704,6 +3068,21 @@ fn assistant_workflow_surface_separates_capture_preview_reply_and_knowledge_revi
                 .unwrap_or_default()
                 .contains("保存知识")
         );
+        panel.update(cx, |panel, cx| {
+            let review = panel.knowledge_preview.as_ref().unwrap().review_id;
+            panel.prepare(cx);
+            assert!(panel.preview && !panel.busy);
+            assert_eq!(panel.current_workflow_step(), AssistantWorkflowStep::Send);
+            assert_eq!(panel.knowledge_preview.as_ref().unwrap().review_id, review);
+        });
+        window.render_frame(cx);
+        assert!(
+            window
+                .find("assistant-header")
+                .label()
+                .unwrap()
+                .contains("发送")
+        );
     })
     .unwrap_or_else(|error| panic!("assistant workflow surface: {error}"));
 }
@@ -2785,6 +3164,226 @@ fn assistant_workflow_rail_wraps_all_stages_inside_a_narrow_bilingual_panel(
         }
     })
     .unwrap_or_else(|error| panic!("narrow workflow rail: {error}"));
+}
+
+#[gpui_kit::test]
+fn assistant_review_localizes_captured_and_omitted_bytes_in_text_and_accessibility(
+    cx: &mut TestAppContext,
+) {
+    let (handle, panel) = mount_with_size(cx, 1024., 1440.);
+    let text = format!("password=synthetic-value\n{}", "界".repeat(6000));
+    let bytes = text.len();
+    let (id, omitted) = panel.update(cx, |panel, cx| {
+        panel.set_context(text, "fixture".into(), "new-session".into(), cx);
+        let id = panel
+            .prepare_ask_for_test(cx)
+            .expect("review after redaction");
+        let request = panel.prepared.as_ref().unwrap();
+        assert!(!request.preview_json().contains("synthetic-value"));
+        let report = request.redaction_report();
+        assert_eq!(report.total_redactions(), 1);
+        assert!(report.truncated_bytes > 1);
+        (id, report.truncated_bytes)
+    });
+    cx.update_window(handle, |_, window, cx| {
+        for (language, state, details, title, counts) in [
+            (
+                Language::ZhCn,
+                "已明确捕获",
+                format!("明确选择文本 · {bytes} 字节 · 版本 1"),
+                "人工审核请求",
+                format!("已脱敏 1 处，已省略 {omitted} 字节"),
+            ),
+            (
+                Language::En,
+                "Explicitly captured",
+                format!("Explicit selection · {bytes} bytes · revision 1"),
+                "Human-reviewed request",
+                format!("1 redaction, {omitted} bytes omitted"),
+            ),
+        ] {
+            set_language(language, cx);
+            panel.update(cx, |panel, cx| panel.refresh_locale(window, cx));
+            window.render_frame(cx);
+            let context = format!("{state} · fixture · new-session · {details}");
+            let review = format!("{title} · {counts}");
+            assert_eq!(
+                window.find("assistant-context-summary").label(),
+                Some(context.as_str())
+            );
+            assert_eq!(
+                window.find("assistant-request-review-summary").label(),
+                Some(review.as_str())
+            );
+            assert!(
+                window
+                    .find("assistant-status-card")
+                    .label()
+                    .unwrap()
+                    .contains(&counts)
+            );
+            let rendered = gpui_kit::base::test_support::texts(window);
+            for expected in [details, counts] {
+                assert!(
+                    rendered
+                        .iter()
+                        .any(|text| text.visible() && text.text() == expected)
+                );
+            }
+            assert_eq!(panel.read(cx).prepared_review_id, Some(id));
+        }
+    })
+    .expect("bilingual visible and accessible review counts");
+}
+
+#[gpui_kit::test]
+fn assistant_blank_remote_selection_reports_no_selected_text(cx: &mut TestAppContext) {
+    assert_blank_remote_capture(
+        cx,
+        super::KnowledgeCaptureKind::Selection,
+        "已绑定目标，未选中可见文本",
+        "Target bound · No visible text selected",
+    );
+}
+
+#[gpui_kit::test]
+fn assistant_blank_remote_screen_reports_no_visible_text(cx: &mut TestAppContext) {
+    assert_blank_remote_capture(
+        cx,
+        super::KnowledgeCaptureKind::VisibleScreen,
+        "已绑定目标，屏幕无可见文本",
+        "Target bound · No visible text on screen",
+    );
+}
+
+fn assert_blank_remote_capture(
+    cx: &mut TestAppContext,
+    kind: super::KnowledgeCaptureKind,
+    zh: &str,
+    en: &str,
+) {
+    use super::{AssistantWorkflowStepState, KnowledgeCaptureSnapshot};
+    let (handle, panel) = mount(cx);
+    cx.update_window(handle, |_, window, cx| {
+        for text in ["", " \t\n"] {
+            panel.update(cx, |panel, cx| {
+                panel.set_context_snapshot(
+                    KnowledgeCaptureSnapshot {
+                        text: text.into(),
+                        host: "remote-host".into(),
+                        session_id: "bound-session".into(),
+                        source_id: uuid::Uuid::new_v4(),
+                        revision: 7,
+                        captured_at: 1,
+                        kind,
+                    },
+                    cx,
+                );
+                assert_eq!(
+                    panel.current_workflow_step(),
+                    AssistantWorkflowStep::Question
+                );
+                assert_eq!(
+                    panel.workflow_step_state(AssistantWorkflowStep::Capture, cx),
+                    AssistantWorkflowStepState::Complete
+                );
+                assert_eq!(
+                    panel.workflow_step_state(AssistantWorkflowStep::Send, cx),
+                    AssistantWorkflowStepState::Locked
+                );
+                assert_eq!(
+                    panel.captured_context_for_test(),
+                    (text, "remote-host", "bound-session")
+                );
+            });
+            for (language, state, unit) in [
+                (Language::ZhCn, zh, "字节 · 版本 7"),
+                (Language::En, en, "bytes · revision 7"),
+            ] {
+                set_language(language, cx);
+                panel.update(cx, |panel, cx| panel.refresh_locale(window, cx));
+                window.render_frame(cx);
+                let expected = format!(
+                    "{state} · remote-host · bound-session · {} · {} {unit}",
+                    kind.label(cx),
+                    text.len()
+                );
+                assert_eq!(
+                    window.find("assistant-context-summary").label(),
+                    Some(expected.as_str())
+                );
+                let status = format!("{state} · remote-host");
+                assert_eq!(panel.read(cx).status.render(cx), status);
+                assert!(
+                    window
+                        .find("assistant-status-card")
+                        .label()
+                        .unwrap()
+                        .ends_with(status.as_str())
+                );
+                assert!(
+                    gpui_kit::base::test_support::texts(window)
+                        .iter()
+                        .any(|row| row.visible() && row.text() == state)
+                );
+                assert_eq!(
+                    window.find("knowledge-preview-action").disabled(),
+                    Some(true)
+                );
+                assert!(window.try_find("send-approved-request").is_none());
+            }
+            panel.update(cx, |panel, cx| {
+                panel.build_knowledge_preview(cx);
+                assert!(panel.knowledge_preview.is_none());
+                assert!(panel.prepared.is_none() && panel._job.is_none() && !panel.busy);
+                panel.invalidate_session("bound-session", cx);
+                assert_eq!(
+                    panel.current_workflow_step(),
+                    AssistantWorkflowStep::Capture
+                );
+            });
+            window.render_frame(cx);
+            let summary = window.find("assistant-context-summary");
+            let label = summary.label().unwrap();
+            assert!(label.contains("Waiting for explicit capture"));
+            assert!(!label.contains("remote-host") && !label.contains("bound-session"));
+        }
+        // A capture record alone, without both parts of the remote target,
+        // must not advance the workflow or expose a partial target.
+        for (host, session) in [("", "unbound"), ("unbound", "")] {
+            panel.update(cx, |panel, cx| {
+                panel.set_context(String::new(), host.into(), session.into(), cx);
+                assert_eq!(
+                    panel.current_workflow_step(),
+                    AssistantWorkflowStep::Capture
+                );
+            });
+            window.render_frame(cx);
+            let summary = window.find("assistant-context-summary");
+            assert!(!summary.label().unwrap().contains("unbound"));
+            for language in [Language::En, Language::ZhCn] {
+                set_language(language, cx);
+                panel.update(cx, |panel, cx| panel.refresh_locale(window, cx));
+                window.render_frame(cx);
+                let status = panel.read(cx).status.render(cx);
+                assert!(!status.contains("unbound"));
+                let expected = if language == Language::En {
+                    "Capture is incomplete"
+                } else {
+                    "捕获信息不完整"
+                };
+                assert_eq!(status, expected);
+                assert!(
+                    window
+                        .find("assistant-status-card")
+                        .label()
+                        .unwrap()
+                        .ends_with(expected)
+                );
+            }
+        }
+    })
+    .expect("empty remote capture and retired session");
 }
 
 #[gpui_kit::test]

@@ -174,6 +174,7 @@ impl fmt::Debug for LocalAgentCredential {
 pub struct PreparedLocalAsk {
     config: LocalAgentConfig,
     stdin: Zeroizing<String>,
+    launch_review: Zeroizing<String>,
     preview: Zeroizing<String>,
     report: RedactionReport,
     // These copies protect answer events, never authentication or stdin.
@@ -183,16 +184,32 @@ pub struct PreparedLocalAsk {
 }
 
 impl PreparedLocalAsk {
-    /// The full review: CLI, inference endpoint, limits, isolation policy and stdin.
+    /// Review the CLI settings, inference destination, requested restrictions and stdin.
     ///
-    /// It may contain deliberately selected private information. Do not log it.
+    /// The CLI constructs the HTTP request and may add its own instructions and
+    /// metadata. This review describes the inputs KeelShell supplies to the CLI.
+    /// It may include selected private information. Do not log it.
     pub fn preview_json(&self) -> &str {
         &self.preview
     }
 
-    /// The exact bytes sent to stdin, excluding its final newline.
+    /// The immutable launch settings and restrictions, excluding the input
+    /// and the separate Codex instruction. Includes paths. Do not log it.
+    pub fn launch_review_json(&self) -> &str {
+        &self.launch_review
+    }
+
+    /// The exact UTF-8 input for the CLI. The writer appends a single LF.
     pub fn preview_stdin(&self) -> &str {
         &self.stdin
+    }
+
+    /// The fixed text-only instruction supplied through the Codex model catalog.
+    ///
+    /// This instruction is separate from [`Self::preview_stdin`]. A Claude Code
+    /// review returns `None`. The choice is bound to the prepared configuration.
+    pub fn codex_text_instructions(&self) -> Option<&'static str> {
+        self.config.codex_text_instructions()
     }
 
     /// Literal/heuristic redaction and truncation statistics for the review.
@@ -338,6 +355,13 @@ impl LocalAgentConfig {
         config.prepare_inner(context, secrets, byte_budget, directory)
     }
 
+    fn codex_text_instructions(&self) -> Option<&'static str> {
+        match self.kind {
+            LocalAgentKind::Codex => Some(codex::INSTRUCTIONS),
+            LocalAgentKind::ClaudeCode => None,
+        }
+    }
+
     fn prepare_inner(
         &self,
         context: ContextDraft,
@@ -359,51 +383,76 @@ impl LocalAgentConfig {
             .map_err(LocalAgentError::Context)?;
         let fields: Value = serde_json::from_str(sanitized.preview_json())
             .map_err(|_| LocalAgentError::InvalidProtocol)?;
-        let stdin = serde_json::to_string_pretty(&serde_json::json!({
+        let input = serde_json::json!({
             "instructions": fields["instructions"],
             "selected_context": fields["input"],
-        }))
-        .map_err(|_| LocalAgentError::InvalidProtocol)?;
+        });
+        let encode = |value: &Value| {
+            serde_json::to_string_pretty(value)
+                .map(Zeroizing::new)
+                .map_err(|_| LocalAgentError::InvalidProtocol)
+        };
+        let stdin = encode(&input)?;
         let workspace = match &directory {
             None => serde_json::json!({
                 "mode":"isolated",
-                "description":"fresh empty temporary directory; no existing project is exposed",
+                "description":"KeelShell creates a fresh empty temporary workspace.",
             }),
             Some(directory) => serde_json::json!({
                 "mode":"selected",
                 "selected_path":directory.selected_path(),
                 "canonical_path":directory.canonical_path(),
-                "directory_authority":"CLI may inspect project metadata in this explicitly selected directory; metadata contents are not approved model context",
-                "inference_metadata":"the selected directory path and CLI-generated directory metadata may be sent to the inference service",
-                "context":"no automatic AGENTS.md, CLAUDE.md, skills or project-file context; only the selected stdin below is approved",
-                "configuration":"project configuration cannot enable hooks, MCP, tools or inherited credentials; home, environment and temporary data remain isolated",
+                "directory_authority":"The CLI may inspect project metadata in this directory. This grants no permission to share file contents.",
+                "inference_metadata":"The CLI may send the selected path and directory metadata to the inference service.",
+                "context":"KeelShell supplies only the reviewed context on stdin. It does not append project instructions, skills or files.",
+                "configuration":"KeelShell isolates the home, environment and temporary data. It grants no project hooks, MCP, tools or inherited credentials.",
             }),
         };
-        let preview = serde_json::to_string_pretty(&serde_json::json!({
+        let mut review = serde_json::json!({
             "kind": self.kind.label(),
             "executable": self.executable,
             "scratch_parent": self.scratch_parent,
             "workspace": workspace,
             "inference_endpoint": self.endpoint,
             "model": self.model,
-            "mode": "Ask only; no CLI tools, installed hooks/plugins, skills or MCP; fixed Claude built-in metadata admitted",
-            "codex_text_instructions": (self.kind == LocalAgentKind::Codex).then_some(codex::INSTRUCTIONS),
-            "credential": "explicit ephemeral API credential; subscription login not reused",
+            "review_scope": "KeelShell supplies the CLI settings and appends one LF to the UTF-8 stdin. The CLI builds the HTTP request and may add instructions and metadata.",
+            "inference_network": "After approval the CLI is configured to send the reviewed context over the network to the inference service.",
+            "mode": "KeelShell requests text-only answers without CLI tools, installed hooks, plugins, skills or MCP.",
+            "credential": "KeelShell supplies an explicit ephemeral API credential (subscription login not reused).",
             "credential_environment_reference": self.credential_environment_reference,
-            "codex_permissions": if directory.is_some() {"root deny; minimal runtime paths and reviewed directory read; command network disabled"}
-                else {"root deny; minimal runtime paths read; isolated workspace read; command network disabled"},
             "timeout_ms": self.limits.timeout.as_millis(),
             "combined_output_bytes": self.limits.output_bytes,
             "jsonl_line_bytes": self.limits.line_bytes,
             "answer_bytes": self.limits.answer_bytes,
             "maximum_frames": self.limits.frames,
-            "stdin": serde_json::from_str::<Value>(&stdin).map_err(|_| LocalAgentError::InvalidProtocol)?,
-        }))
-        .map_err(|_| LocalAgentError::InvalidProtocol)?;
+        });
+        if self.kind == LocalAgentKind::Codex {
+            let workspace = if directory.is_some() {
+                "reviewed directory"
+            } else {
+                "isolated workspace"
+            };
+            review["codex_permissions"] = Value::from(format!(
+                "KeelShell asks Codex to deny filesystem access by default, allow reads of minimal runtime paths and the {workspace}, and disable network access for commands. The CLI can still contact the inference service."
+            ));
+        } else {
+            review["claude_permissions"] = Value::from(
+                "KeelShell requests bare mode, one turn, no tools or hooks, a strict empty MCP configuration and no session persistence. It accepts fixed Claude built-in metadata.",
+            );
+        }
+        // Both presentations come from the same approved values. The UI shows
+        // the actual writer input, never a re-indented copy nested in JSON.
+        let launch_review = encode(&review)?;
+        if let Some(instructions) = self.codex_text_instructions() {
+            review["codex_text_instructions"] = Value::from(instructions);
+        }
+        review["stdin"] = input;
+        let preview = encode(&review)?;
         Ok(PreparedLocalAsk {
             config: self.clone(),
-            stdin: Zeroizing::new(stdin),
-            preview: Zeroizing::new(preview),
+            stdin,
+            launch_review,
+            preview,
             report: sanitized.redaction_report(),
             response_secrets: secrets
                 .iter()
@@ -412,5 +461,177 @@ impl LocalAgentConfig {
                 .collect(),
             directory,
         })
+    }
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::*;
+
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    fn config(kind: LocalAgentKind) -> Result<LocalAgentConfig, LocalAgentError> {
+        let root = std::env::temp_dir();
+        LocalAgentConfig::new(kind, root.join("unused-cli"), root, "fixture-model")?
+            .with_inference_endpoint("https://inference.invalid/v1")?
+            .with_credential_environment_reference(Some("FIXTURE_IMPORT_ONLY"))
+    }
+
+    fn checked_review(request: &PreparedLocalAsk) -> TestResult<Value> {
+        let review: Value = serde_json::from_str(request.preview_json())?;
+        let scope = review["review_scope"]
+            .as_str()
+            .ok_or(LocalAgentError::InvalidProtocol)?;
+        assert!(scope.contains("The CLI builds the HTTP request") && scope.contains("metadata"));
+        assert!(review["inference_network"].as_str().is_some_and(|text| {
+            text.contains("reviewed context over the network") && text.contains("inference service")
+        }));
+        assert_eq!(review["kind"], request.config().kind().label());
+        assert_eq!(review["model"], request.config().model());
+        assert_eq!(
+            review["inference_endpoint"],
+            request.config().inference_endpoint()
+        );
+        assert_eq!(
+            review["credential_environment_reference"],
+            "FIXTURE_IMPORT_ONLY"
+        );
+        assert!(!request.preview_stdin().contains("FIXTURE_IMPORT_ONLY"));
+        assert!(!request.preview_stdin().contains("inference.invalid"));
+        assert_eq!(
+            serde_json::to_string_pretty(&review["stdin"])?,
+            request.preview_stdin()
+        );
+        assert!(!request.preview_stdin().ends_with('\n'));
+        let mut launch: Value = serde_json::from_str(request.launch_review_json())?;
+        assert!(launch.get("stdin").is_none() && launch.get("codex_text_instructions").is_none());
+        if let Some(instructions) = request.codex_text_instructions() {
+            launch["codex_text_instructions"] = Value::from(instructions);
+        }
+        launch["stdin"] = serde_json::from_str(request.preview_stdin())?;
+        assert_eq!(launch, review);
+        Ok(review)
+    }
+
+    #[test]
+    fn codex_review_matches_catalog_and_scopes_command_network_access() -> TestResult {
+        let request =
+            config(LocalAgentKind::Codex)?.prepare(ContextDraft::new("Explain"), &[], 8192)?;
+        let review = checked_review(&request)?;
+        let home = tempfile::tempdir()?;
+        codex::create(home.path(), request.config().model())?;
+        let catalog: Value = serde_json::from_slice(&std::fs::read(codex::path(home.path()))?)?;
+        let instructions = request
+            .codex_text_instructions()
+            .ok_or(LocalAgentError::InvalidProtocol)?;
+        assert_eq!(catalog["models"][0]["base_instructions"], instructions);
+        assert_eq!(review["codex_text_instructions"], instructions);
+        assert!(!request.preview_stdin().contains(instructions));
+        let permissions = review["codex_permissions"]
+            .as_str()
+            .ok_or(LocalAgentError::InvalidProtocol)?;
+        assert!(permissions.contains("isolated workspace"));
+        assert!(permissions.contains("disable network access for commands"));
+        assert!(permissions.contains("can still contact the inference service"));
+        assert!(review.get("claude_permissions").is_none());
+        assert!(
+            review["mode"]
+                .as_str()
+                .is_some_and(|text| !text.contains("Claude"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn claude_review_omits_codex_policy_and_preserves_the_redacted_input() -> TestResult {
+        const SECRET: &str = "private-fixture-value";
+        const QUESTION: &str = "Explain \"quoted\" text\n中文";
+        let draft = || ContextDraft::new(QUESTION).add_selection("SSH", SECRET);
+        let request = config(LocalAgentKind::ClaudeCode)?.prepare(draft(), &[SECRET], 8192)?;
+        let review = checked_review(&request)?;
+        assert_eq!(request.codex_text_instructions(), None);
+        for key in ["codex_permissions", "codex_text_instructions"] {
+            assert!(review.get(key).is_none());
+        }
+        assert!(review["claude_permissions"].as_str().is_some_and(|text| {
+            text.contains("bare mode") && text.contains("one turn") && !text.contains("Codex")
+        }));
+        assert!(!request.preview_json().contains(SECRET));
+        assert!(request.redaction_report().total_redactions() > 0);
+        let codex = config(LocalAgentKind::Codex)?.prepare(draft(), &[SECRET], 8192)?;
+        assert_eq!(request.preview_stdin(), codex.preview_stdin());
+        let context: Value = serde_json::from_str(
+            review["stdin"]["selected_context"]
+                .as_str()
+                .ok_or(LocalAgentError::InvalidProtocol)?,
+        )?;
+        assert_eq!(context["question"], QUESTION);
+        assert_eq!(context["selections"][0]["label"], "SSH");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn selected_directory_discloses_metadata_and_preserves_stdin() -> TestResult {
+        let root = tempfile::tempdir()?;
+        // Windows admission requires an ordinary drive path.
+        #[cfg(unix)]
+        let path = root.path().canonicalize()?;
+        #[cfg(not(unix))]
+        let path = root.path().to_path_buf();
+        const PRIVATE: &str = "private-project-file-fixture";
+        std::fs::write(path.join("AGENTS.md"), PRIVATE)?;
+        std::fs::write(path.join("CLAUDE.md"), PRIVATE)?;
+        for kind in [LocalAgentKind::Codex, LocalAgentKind::ClaudeCode] {
+            let config = config(kind)?;
+            let isolated = config.prepare(ContextDraft::new("Explain"), &[], 8192)?;
+            let selected = config
+                .with_working_directory(LocalAgentWorkingDirectory::Selected(path.clone()))?;
+            let request = selected
+                .prepare_checked(
+                    ContextDraft::new("Explain"),
+                    &[],
+                    8192,
+                    &crate::RequestCancellation::new(),
+                )
+                .await?;
+            let review = checked_review(&request)?;
+            assert_eq!(
+                review["workspace"]["selected_path"],
+                serde_json::json!(path)
+            );
+            assert_eq!(
+                review["workspace"]["canonical_path"],
+                serde_json::json!(path.canonicalize()?)
+            );
+            assert!(
+                review["workspace"]["inference_metadata"]
+                    .as_str()
+                    .is_some_and(|text| {
+                        text.contains("selected path") && text.contains("inference service")
+                    })
+            );
+            assert!(!request.preview_json().contains(PRIVATE));
+            assert_eq!(request.preview_stdin(), isolated.preview_stdin());
+            assert_eq!(
+                request.codex_text_instructions(),
+                isolated.codex_text_instructions()
+            );
+            match kind {
+                LocalAgentKind::Codex => {
+                    assert!(
+                        review["codex_permissions"]
+                            .as_str()
+                            .is_some_and(|text| text.contains("reviewed directory"))
+                    );
+                    assert!(review.get("claude_permissions").is_none());
+                }
+                LocalAgentKind::ClaudeCode => {
+                    assert!(review.get("codex_permissions").is_none());
+                    assert!(review.get("codex_text_instructions").is_none());
+                    assert!(review["claude_permissions"].is_string());
+                }
+            }
+        }
+        Ok(())
     }
 }

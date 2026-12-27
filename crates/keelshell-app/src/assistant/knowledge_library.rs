@@ -295,8 +295,8 @@ impl KnowledgeLibrary {
             Ok(true) => {
                 self.context_changed(cx);
                 self.message = Message::new(
-                    "已加入 Ask 草稿。返回助手后预览完整请求，再确认发送。",
-                    "Added to the Ask draft. Return to the assistant, preview the full request, then confirm sending.",
+                    "已加入 Ask 草稿。返回助手核对输入和目的地，再确认发送。",
+                    "Added to the Ask draft. Review the input and destination in the assistant before sending.",
                 );
             }
             Ok(false) => {}

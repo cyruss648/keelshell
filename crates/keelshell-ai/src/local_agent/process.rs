@@ -110,10 +110,10 @@ impl LocalAgentClient {
         cancellation: &RequestCancellation,
     ) -> Result<LocalAgentProbe, LocalAgentError> {
         check_cancelled(cancellation)?;
-        let scratch = Scratch::create(config, DiagnosticSink::default()).await?;
+        let mut scratch = Scratch::create(config, DiagnosticSink::default()).await?;
         let result = probe_in(
             config,
-            &scratch,
+            &mut scratch,
             Instant::now() + PROBE_DEADLINE,
             cancellation,
             None,
@@ -202,7 +202,10 @@ impl LocalAgentClient {
             .as_ref()
             .map(|progress| progress.diagnostics().clone())
             .unwrap_or_default();
-        let scratch = Scratch::create(&prepared.config, diagnostics).await?;
+        let mut scratch = Scratch::create(&prepared.config, diagnostics).await?;
+        // An aborted Ask can outlive the caller's prepared request. Retain the
+        // same directory handles without keeping its prompt or credentials.
+        scratch.reviewed_directory = prepared.directory.clone();
         observe(progress.as_ref(), LocalAskStage::WorkspaceReady);
         let result = async {
             recheck_directory(prepared.directory.as_ref(), deadline, cancellation).await?;
@@ -225,7 +228,7 @@ impl LocalAgentClient {
             #[cfg(unix)]
             let owned_binary = if let Some(binary) = &executable_review {
                 #[cfg(target_os = "macos")]
-                verify_signed_bundle(binary, &scratch, deadline, cancellation).await?;
+                verify_signed_bundle(binary, &mut scratch, deadline, cancellation).await?;
                 let owned = tokio::time::timeout_at(
                     deadline,
                     binary.owned_copy(&scratch.temporary, cancellation, &scratch.diagnostics),
@@ -233,7 +236,7 @@ impl LocalAgentClient {
                 .await
                 .map_err(|_| LocalAgentError::Timeout)??;
                 #[cfg(target_os = "macos")]
-                verify_signed_bundle(&owned, &scratch, deadline, cancellation).await?;
+                verify_signed_bundle(&owned, &mut scratch, deadline, cancellation).await?;
                 recheck_directory(prepared.directory.as_ref(), deadline, cancellation).await?;
                 Some(owned)
             } else {
@@ -253,7 +256,7 @@ impl LocalAgentClient {
             observe(progress.as_ref(), LocalAskStage::CheckingCli);
             let probe = probe_in(
                 &probe_config,
-                &scratch,
+                &mut scratch,
                 deadline,
                 cancellation,
                 prepared.directory.as_ref(),
@@ -341,7 +344,7 @@ impl LocalAgentClient {
             };
             recheck_directory(prepared.directory.as_ref(), deadline, cancellation).await?;
             let output = run_command(
-                command,
+                scratch.start(command, deadline, cancellation)?,
                 input.as_bytes(),
                 mode,
                 prepared.config.limits,
@@ -374,8 +377,17 @@ impl LocalAgentClient {
     }
 }
 
+// An interrupted command must keep its working directory alive until the
+// original process group or Job has been reaped, including on task abortion.
+struct ActiveChild {
+    child: OwnedChild,
+    cleanup: crate::task_tracker::CleanupScope,
+}
+
 struct Scratch {
-    tree: TempDir,
+    active: Option<ActiveChild>,
+    reviewed_directory: Option<super::ValidatedLocalAgentDirectory>,
+    tree: Option<TempDir>,
     home: PathBuf,
     workspace: PathBuf,
     temporary: PathBuf,
@@ -462,7 +474,9 @@ impl Scratch {
         // Stop ancestor project/config discovery at this owned empty root.
         Self::write_marker(&workspace, &diagnostics)?;
         Ok(Self {
-            tree,
+            active: None,
+            reviewed_directory: None,
+            tree: Some(tree),
             home,
             workspace,
             temporary,
@@ -476,6 +490,30 @@ impl Scratch {
     ) -> Result<(), LocalAgentError> {
         std::fs::write(workspace.join(".keelshell-isolated-workspace"), [])
             .map_err(|error| diagnostics.scratch_io(LocalAskOperation::ScratchMarkerWrite, &error))
+    }
+
+    fn start(
+        &mut self,
+        command: Command,
+        deadline: Instant,
+        cancellation: &RequestCancellation,
+    ) -> Result<&mut OwnedChild, LocalAgentError> {
+        check_cancelled(cancellation)?;
+        if Instant::now() >= deadline {
+            return Err(LocalAgentError::Timeout);
+        }
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|active| !matches!(active.child.cleanup_state, CleanupState::Complete))
+        {
+            return Err(LocalAgentError::CleanupFailed);
+        }
+        drop(self.active.take());
+        let cleanup =
+            crate::task_tracker::CleanupScope::capture().ok_or(LocalAgentError::SpawnFailed)?;
+        let child = OwnedChild::spawn(command)?;
+        Ok(&mut self.active.insert(ActiveChild { child, cleanup }).child)
     }
 
     async fn verify_catalog(
@@ -511,10 +549,15 @@ impl Scratch {
         result
     }
 
-    async fn close(self) -> Result<(), LocalAgentError> {
-        let Self {
-            tree, diagnostics, ..
-        } = self;
+    async fn close(mut self) -> Result<(), LocalAgentError> {
+        // run_command has already completed its bounded cleanup on every
+        // ordinary return path, including typed cancellation and timeout.
+        drop(self.active.take());
+        let tree = self.tree.take().ok_or(LocalAgentError::ScratchFailed)?;
+        Self::close_tree(tree, self.diagnostics.clone()).await
+    }
+
+    async fn close_tree(tree: TempDir, diagnostics: DiagnosticSink) -> Result<(), LocalAgentError> {
         let result = crate::task_tracker::spawn_blocking(move || tree.close())
             .await
             .map_err(|error| {
@@ -527,6 +570,33 @@ impl Scratch {
             });
         diagnostics.close_result(&result);
         result
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let Some(ActiveChild { mut child, cleanup }) = self.active.take() else {
+            return;
+        };
+        // Initiate termination before yielding ownership. If a previous wait
+        // was interrupted, keep its deadline and never signal the group again.
+        // Runtime shutdown still has the synchronous best-effort fallback.
+        let _ = child.begin_cleanup(|child| child.start_kill());
+        let Some(tree) = self.tree.take() else {
+            return;
+        };
+        let directory = self.reviewed_directory.take();
+        let diagnostics = self.diagnostics.clone();
+        cleanup.spawn(async move {
+            let result = child
+                .cleanup()
+                .await
+                .and(Err::<(), _>(LocalAgentError::Cancelled));
+            drop(child);
+            drop(directory);
+            diagnostics.result_before_close(&result);
+            let _ = Self::close_tree(tree, diagnostics).await;
+        });
     }
 }
 
@@ -667,7 +737,7 @@ fn config_arg(command: &mut Command, value: &str) {
 #[cfg(target_os = "macos")]
 async fn verify_signed_bundle(
     binary: &super::bootstrap::ExecutableReview,
-    scratch: &Scratch,
+    scratch: &mut Scratch,
     deadline: Instant,
     cancellation: &RequestCancellation,
 ) -> Result<(), LocalAgentError> {
@@ -684,7 +754,7 @@ async fn verify_signed_bundle(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let verification_deadline = deadline.min(Instant::now() + std::time::Duration::from_secs(5));
-    match capture(command, verification_deadline, cancellation).await {
+    match capture(command, scratch, verification_deadline, cancellation).await {
         Ok(_) => Ok(()),
         Err(error @ (LocalAgentError::Cancelled | LocalAgentError::Timeout)) => Err(error),
         Err(_) => Err(LocalAgentError::UnsupportedExecutable),
@@ -765,14 +835,14 @@ fn codex_policy(
 
 async fn probe_in(
     config: &LocalAgentConfig,
-    scratch: &Scratch,
+    scratch: &mut Scratch,
     deadline: Instant,
     cancellation: &RequestCancellation,
     directory: Option<&super::ValidatedLocalAgentDirectory>,
 ) -> Result<LocalAgentProbe, LocalAgentError> {
     let mut version_command = base_command(config, scratch);
     version_command.arg("--version");
-    let version_bytes = capture(version_command, deadline, cancellation).await?;
+    let version_bytes = capture(version_command, scratch, deadline, cancellation).await?;
     recheck_directory(directory, deadline, cancellation).await?;
     let version = parse_version(config.kind, &version_bytes)?;
     let mut help_command = base_command(config, scratch);
@@ -780,7 +850,7 @@ async fn probe_in(
         help_command.arg("exec");
     }
     help_command.arg("--help");
-    let help = capture(help_command, deadline, cancellation).await?;
+    let help = capture(help_command, scratch, deadline, cancellation).await?;
     recheck_directory(directory, deadline, cancellation).await?;
     let help = std::str::from_utf8(&help).map_err(|_| LocalAgentError::InvalidProtocol)?;
     let required: &[&str] = match config.kind {
@@ -812,7 +882,7 @@ async fn probe_in(
     if config.kind == LocalAgentKind::Codex {
         // Detection has no credential and never receives the reviewed service URL.
         // The catalog is supplied locally and API-key model discovery must be off.
-        let probe_command = |args: [&str; 2]| {
+        let probe_command = |scratch: &Scratch, args: [&str; 2]| {
             let mut command = base_command(config, scratch);
             codex_policy(
                 &mut command,
@@ -824,12 +894,23 @@ async fn probe_in(
             command.args(args);
             Ok::<_, LocalAgentError>(command)
         };
-        let features =
-            capture(probe_command(["features", "list"])?, deadline, cancellation).await?;
+        let features = capture(
+            probe_command(scratch, ["features", "list"])?,
+            scratch,
+            deadline,
+            cancellation,
+        )
+        .await?;
         recheck_directory(directory, deadline, cancellation).await?;
         check_codex_features(&features)?;
         check_codex_host_and_discovery(&features)?;
-        let report = capture(probe_command(["debug", "models"])?, deadline, cancellation).await?;
+        let report = capture(
+            probe_command(scratch, ["debug", "models"])?,
+            scratch,
+            deadline,
+            cancellation,
+        )
+        .await?;
         codex::check_report(&report, &config.model)?;
         scratch
             .verify_catalog(&config.model, deadline, cancellation)
@@ -864,28 +945,34 @@ async fn recheck_directory(
     check_cancelled(cancellation)
 }
 
-fn check_codex_host_and_discovery(bytes: &[u8]) -> Result<(), LocalAgentError> {
-    let text = std::str::from_utf8(bytes).map_err(|_| LocalAgentError::IsolationUnsupported)?;
-    let mut matches = text.lines().filter_map(|line| {
-        let fields: Vec<_> = line.split_whitespace().collect();
-        (fields.first() == Some(&"skip_host_skill_discovery")).then(|| fields.last().copied())
+fn require_codex_feature(text: &str, name: &str, enabled: bool) -> Result<(), LocalAgentError> {
+    let mut rows = text.lines().filter_map(|line| {
+        let mut fields = line.split_whitespace();
+        (fields.next() == Some(name)).then_some(fields)
     });
-    if matches.next() != Some(Some("true")) || matches.next().is_some() {
+    let mut fields = rows.next().ok_or(LocalAgentError::IsolationUnsupported)?;
+    // A maturity label may span words. Only the final column may be a boolean,
+    // and a second row for the same switch is ambiguous even if it looks broken.
+    let expected = if enabled { "true" } else { "false" };
+    if rows.next().is_some()
+        || fields.next_back() != Some(expected)
+        || fields
+            .any(|word| word.eq_ignore_ascii_case("true") || word.eq_ignore_ascii_case("false"))
+    {
         return Err(LocalAgentError::IsolationUnsupported);
     }
+    Ok(())
+}
+
+fn check_codex_host_and_discovery(bytes: &[u8]) -> Result<(), LocalAgentError> {
+    let text = std::str::from_utf8(bytes).map_err(|_| LocalAgentError::IsolationUnsupported)?;
+    require_codex_feature(text, "skip_host_skill_discovery", true)?;
     check_codex_host_disabled(bytes)
 }
 
 fn check_codex_host_disabled(bytes: &[u8]) -> Result<(), LocalAgentError> {
     let text = std::str::from_utf8(bytes).map_err(|_| LocalAgentError::IsolationUnsupported)?;
-    let mut host = text.lines().filter_map(|line| {
-        let fields: Vec<_> = line.split_whitespace().collect();
-        (fields.first() == Some(&"code_mode_host")).then(|| fields.last().copied())
-    });
-    if host.next() != Some(Some("false")) || host.next().is_some() {
-        return Err(LocalAgentError::IsolationUnsupported);
-    }
-    Ok(())
+    require_codex_feature(text, "code_mode_host", false)
 }
 
 fn parse_version(kind: LocalAgentKind, bytes: &[u8]) -> Result<LocalAgentVersion, LocalAgentError> {
@@ -901,19 +988,14 @@ fn parse_version(kind: LocalAgentKind, bytes: &[u8]) -> Result<LocalAgentVersion
 fn check_codex_features(bytes: &[u8]) -> Result<(), LocalAgentError> {
     let text = std::str::from_utf8(bytes).map_err(|_| LocalAgentError::IsolationUnsupported)?;
     for required in DISABLED_CODEX_FEATURES {
-        let mut matches = text.lines().filter_map(|line| {
-            let fields: Vec<_> = line.split_whitespace().collect();
-            (fields.first() == Some(required)).then(|| fields.last().copied())
-        });
-        if matches.next() != Some(Some("false")) || matches.next().is_some() {
-            return Err(LocalAgentError::IsolationUnsupported);
-        }
+        require_codex_feature(text, required, false)?;
     }
     Ok(())
 }
 
 async fn capture(
     command: Command,
+    scratch: &mut Scratch,
     deadline: Instant,
     cancellation: &RequestCancellation,
 ) -> Result<Zeroizing<Vec<u8>>, LocalAgentError> {
@@ -925,7 +1007,7 @@ async fn capture(
         frames: 1,
     };
     match run_command(
-        command,
+        scratch.start(command, deadline, cancellation)?,
         &[],
         OutputMode::Text,
         limits,
@@ -1109,10 +1191,9 @@ impl OwnedChild {
         .await
     }
 
-    async fn cleanup_with(
+    fn begin_cleanup(
         &mut self,
         mut signal: impl FnMut(&mut dyn ChildWrapper) -> std::io::Result<()>,
-        #[cfg(unix)] observe: impl FnMut(nix::unistd::Pid) -> Result<(), nix::errno::Errno>,
     ) -> Result<(), LocalAgentError> {
         match self.cleanup_state {
             CleanupState::Complete => return Ok(()),
@@ -1140,6 +1221,18 @@ impl OwnedChild {
                 }
             }
             CleanupState::Waiting { .. } | CleanupState::Observing { .. } => {}
+        }
+        Ok(())
+    }
+
+    async fn cleanup_with(
+        &mut self,
+        signal: impl FnMut(&mut dyn ChildWrapper) -> std::io::Result<()>,
+        #[cfg(unix)] observe: impl FnMut(nix::unistd::Pid) -> Result<(), nix::errno::Errno>,
+    ) -> Result<(), LocalAgentError> {
+        self.begin_cleanup(signal)?;
+        if matches!(self.cleanup_state, CleanupState::Complete) {
+            return Ok(());
         }
         if let CleanupState::Waiting { deadline } = self.cleanup_state {
             if Instant::now() >= deadline {
@@ -1247,7 +1340,7 @@ impl Drop for OwnedChild {
 }
 
 async fn run_command(
-    command: Command,
+    child: &mut OwnedChild,
     input: &[u8],
     mode: OutputMode,
     limits: LocalAgentLimits,
@@ -1255,11 +1348,6 @@ async fn run_command(
     cancellation: &RequestCancellation,
     progress: Option<&LocalAskProgress>,
 ) -> Result<RunOutput, LocalAgentError> {
-    check_cancelled(cancellation)?;
-    if Instant::now() >= deadline {
-        return Err(LocalAgentError::Timeout);
-    }
-    let mut child = OwnedChild::spawn(command)?;
     observe(progress, LocalAskStage::ProcessStarted);
     let pipes = (
         child.child.stdin().take(),
@@ -1527,6 +1615,162 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn interrupted_wait_keeps_its_deadline_and_single_signal() {
+        let mut child = OwnedChild::spawn(owned_test_command()).unwrap();
+        child.begin_cleanup(|child| child.start_kill()).unwrap();
+        let CleanupState::Waiting { deadline } = child.cleanup_state else {
+            panic!("missing original deadline");
+        };
+        child
+            .begin_cleanup(|_| panic!("second termination"))
+            .unwrap();
+        assert!(matches!(
+            child.cleanup_state,
+            CleanupState::Waiting { deadline: resumed } if resumed == deadline
+        ));
+        // Simulate expiry while the original caller is being dropped.
+        child.cleanup_state = CleanupState::Waiting {
+            deadline: Instant::now(),
+        };
+        for _ in 0..2 {
+            assert_eq!(
+                child
+                    .cleanup_with(
+                        |_| panic!("rearmed termination after expiry"),
+                        #[cfg(unix)]
+                        |_| panic!("observation after expiry"),
+                    )
+                    .await,
+                Err(LocalAgentError::CleanupFailed)
+            );
+        }
+        // The fixture owns the underlying wait even after injected expiry.
+        tokio::time::timeout(CLEANUP_DEADLINE, child.child.wait())
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn aborted_scratch_retains_the_original_close_owner() {
+        let parent = tempfile::tempdir().unwrap();
+        for (tracked, interrupted_wait) in [(false, false), (true, false), (true, true)] {
+            let tasks = crate::AiTaskTracker::default();
+            let (diagnostics, receipt) = LocalAskDiagnostics::channel();
+            let launch = async {
+                let mut scratch =
+                    Scratch::create_in(parent.path().to_owned(), diagnostics.into_sink()).unwrap();
+                let mut command = owned_test_command();
+                command.current_dir(&scratch.workspace);
+                let child = scratch
+                    .start(
+                        command,
+                        Instant::now() + CLEANUP_DEADLINE,
+                        &RequestCancellation::new(),
+                    )
+                    .unwrap();
+                if interrupted_wait {
+                    child.begin_cleanup(|child| child.start_kill()).unwrap();
+                }
+                scratch
+            };
+            let scratch = if tracked {
+                tasks.track(launch).await
+            } else {
+                launch.await
+            };
+            let path = scratch.tree.as_ref().unwrap().path().to_owned();
+            #[cfg(unix)]
+            let attempts = scratch
+                .active
+                .as_ref()
+                .unwrap()
+                .child
+                .cleanup_signal_attempts
+                .clone();
+            // Drop outside the task-local scope. On this current-thread runtime
+            // no asynchronous cleanup can run until the test yields.
+            drop(scratch);
+            assert!(path.is_dir());
+            assert_eq!(tasks.pending(), usize::from(tracked));
+            #[cfg(unix)]
+            assert_eq!(attempts.load(Ordering::Relaxed), 1);
+            let facts = tokio::time::timeout(Duration::from_secs(5), async {
+                let mut facts = Vec::new();
+                loop {
+                    match receipt.try_recv() {
+                        Ok(fact) => facts.push(fact),
+                        Err(std::sync::mpsc::TryRecvError::Disconnected)
+                            if tasks.pending() == 0 =>
+                        {
+                            break facts;
+                        }
+                        Err(_) => tokio::time::sleep(Duration::from_millis(2)).await,
+                    }
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(
+                facts,
+                [
+                    LocalAskDiagnostic::ResultBeforeClose {
+                        result: Err(LocalAskErrorKind::Cancelled)
+                    },
+                    LocalAskDiagnostic::CloseResult { result: Ok(()) },
+                ]
+            );
+            assert_eq!(tasks.revision(), u64::from(tracked));
+            assert!(!path.exists());
+            #[cfg(unix)]
+            assert_eq!(attempts.load(Ordering::Relaxed), 1);
+        }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn abort_holds_reviewed_directory_until_job_cleanup() {
+        let parent = tempfile::tempdir().unwrap();
+        let selected = parent.path().join("selected");
+        let moved = parent.path().join("moved");
+        std::fs::create_dir(&selected).unwrap();
+        let tasks = crate::AiTaskTracker::default();
+        let cancel = RequestCancellation::new();
+        let scratch = tasks
+            .track(async {
+                let mut scratch =
+                    Scratch::create_in(parent.path().to_owned(), DiagnosticSink::default())
+                        .unwrap();
+                scratch.reviewed_directory =
+                    crate::LocalAgentWorkingDirectory::Selected(selected.clone())
+                        .validate_directory(LocalAgentKind::ClaudeCode, &cancel)
+                        .await
+                        .unwrap();
+                // Use a different cwd so only the review holds the selected path.
+                let mut command = owned_test_command();
+                command.current_dir(&scratch.workspace);
+                scratch
+                    .start(command, Instant::now() + CLEANUP_DEADLINE, &cancel)
+                    .unwrap();
+                scratch
+            })
+            .await;
+        drop(scratch);
+        assert_eq!(tasks.pending(), 1);
+        // Current-thread Tokio cannot poll the handoff until this test yields.
+        assert!(std::fs::rename(&selected, &moved).is_err());
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while tasks.pending() != 0 {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        })
+        .await
+        .unwrap();
+        std::fs::rename(&selected, &moved).unwrap();
+        assert_eq!(tasks.revision(), 1);
+    }
+
+    #[tokio::test]
     async fn process_cleanup_success_and_failure_never_rearm_termination() {
         for inject_failure in [false, true] {
             let mut owned = OwnedChild::spawn(owned_test_command()).unwrap();
@@ -1571,8 +1815,9 @@ mod tests {
     #[tokio::test]
     async fn setup_without_piped_stdio_still_observes_finalization_and_reaps() {
         let (progress, receiver) = LocalAskProgress::channel();
+        let mut child = OwnedChild::spawn(owned_test_command()).unwrap();
         let result = run_command(
-            owned_test_command(),
+            &mut child,
             b"",
             OutputMode::Text,
             LocalAgentLimits::default(),
@@ -1698,7 +1943,7 @@ mod tests {
             let (diagnostics, receiver) = LocalAskDiagnostics::channel();
             let scratch =
                 Scratch::create_in(parent.path().to_owned(), diagnostics.into_sink()).unwrap();
-            let tree_path = scratch.tree.path().to_owned();
+            let tree_path = scratch.tree.as_ref().unwrap().path().to_owned();
             let before = original
                 .as_ref()
                 .map(|_| ())
@@ -1742,7 +1987,7 @@ mod tests {
             let (diagnostics, receiver) = LocalAskDiagnostics::channel();
             let scratch =
                 Scratch::create_in(parent.path().to_owned(), diagnostics.into_sink()).unwrap();
-            let tree_path = scratch.tree.path().to_owned();
+            let tree_path = scratch.tree.as_ref().unwrap().path().to_owned();
             // An actual filesystem type change makes TempDir::close fail without
             // permissions assumptions (including privileged CI users) or races.
             std::fs::remove_dir_all(&tree_path).unwrap();
@@ -1783,7 +2028,7 @@ mod tests {
             drop(receiver);
             let scratch =
                 Scratch::create_in(parent.path().to_owned(), diagnostics.into_sink()).unwrap();
-            let tree_path = scratch.tree.path().to_owned();
+            let tree_path = scratch.tree.as_ref().unwrap().path().to_owned();
             if obstruct_close {
                 std::fs::remove_dir_all(&tree_path).unwrap();
                 std::fs::write(&tree_path, b"owned obstruction").unwrap();
@@ -1944,6 +2189,57 @@ mod tests {
             check_codex_features(format!("{features}hooks stable false\n").as_bytes()),
             Err(LocalAgentError::IsolationUnsupported)
         );
+    }
+
+    #[test]
+    fn codex_feature_rows_require_one_unambiguous_final_boolean() {
+        let mut features = DISABLED_CODEX_FEATURES
+            .iter()
+            .map(|name| format!("{name}\tunder development\tfalse\r\n"))
+            .collect::<String>();
+        features.push_str("unrelated_future_flag beta true false\n");
+        assert_eq!(check_codex_features(features.as_bytes()), Ok(()));
+        for name in DISABLED_CODEX_FEATURES {
+            let original = format!("{name}\tunder development\tfalse");
+            for row in [
+                format!("{name} stable true false"),
+                format!("{name} false under development false"),
+                format!("{name} under TRUE development false"),
+                format!("{name} stable false trailing"),
+                format!("{name} stable FALSE"),
+                format!("{name}\n{original}"),
+            ] {
+                let invalid = features.replacen(&original, &row, 1);
+                assert_eq!(
+                    check_codex_features(invalid.as_bytes()),
+                    Err(LocalAgentError::IsolationUnsupported),
+                    "{row}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn codex_host_and_discovery_reject_competing_boolean_columns() {
+        let host = "code_mode_host under development false";
+        let discovery = "skip_host_skill_discovery under development true";
+        let valid = format!("{host}\r\n{discovery}\r\n");
+        assert_eq!(check_codex_host_and_discovery(valid.as_bytes()), Ok(()));
+        for invalid in [
+            format!("code_mode_host stable true false\n{discovery}"),
+            format!("code_mode_host stable false false\n{discovery}"),
+            format!("{host}\nskip_host_skill_discovery stable false true"),
+            format!("{host}\nskip_host_skill_discovery stable true true"),
+            format!("{host}\nskip_host_skill_discovery False experimental true"),
+            format!("{valid}skip_host_skill_discovery"),
+            format!("{valid}code_mode_host"),
+        ] {
+            assert_eq!(
+                check_codex_host_and_discovery(invalid.as_bytes()),
+                Err(LocalAgentError::IsolationUnsupported),
+                "{invalid}"
+            );
+        }
     }
 
     #[tokio::test]

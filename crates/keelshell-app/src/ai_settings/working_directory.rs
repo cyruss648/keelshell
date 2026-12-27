@@ -255,7 +255,7 @@ impl AiSettingsPanel {
                     .on_click(cx.listener(|panel,_,_,cx| panel.set_directory_mode(false,cx))))
                 .child(Button::new("ai-local-directory-selected").selected(selected).label(t(cx,"使用我选择的目录", "Use my selected directory"))
                     .on_click(cx.listener(|panel,_,_,cx| panel.set_directory_mode(true,cx)))))
-            .child(super::view::label(cx,"工作目录不会转交现有登录、环境变量或工具权限；仍仅运行受审核问答。", "The working directory does not grant existing logins, environment variables or tool permissions; execution remains reviewed Ask only."));
+            .child(super::view::label(cx,"选择目录不会授予已有登录、环境变量或工具权限。Ask 和 Agent 每轮只向 CLI 请求文本。", "The folder grants no existing login, environment or tool access. Ask and Agent request only text from the CLI each round."));
         if selected {
             let entered = self.local_directory.read(cx).value().to_string();
             let canonical = self

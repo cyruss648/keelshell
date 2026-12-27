@@ -327,7 +327,7 @@ impl AiSettingsPanel {
                     .child(label(cx, "支持 HTTP 或 HTTPS 地址；地址将在发送前审核中展示。", "HTTP or HTTPS endpoint; the URL appears in the send review."))
                     .child(self.local_credential_view(cx))
                     .child(self.working_directory_view(&profile, cx))
-                    .child(label(cx, "CLI 仅运行受审核问答；不复用现有订阅登录、工具或用户配置。仍会调用上述推理服务。", "CLI runs reviewed Ask only. Existing subscription logins, tools and user settings are not reused. The inference service above is still contacted."))
+                    .child(label(cx, "Ask 和 Agent 各回合均需确认。CLI 向上述服务请求文本，可附加指令和元数据。工具保持关闭，不复用已有登录或用户配置。", "Confirm each Ask or Agent round. The CLI requests text from this service and may add instructions and metadata. Tools stay off. Existing logins and settings are not reused."))
                     .child(label(cx, "模型 ID", "Model ID"))
                     .child(crate::input_guard::exact(Input::new(&self.model)).id("ai-profile-model"))
                     .child(label(cx, "等待时限（秒）", "Waiting time limit (seconds)"))

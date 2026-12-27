@@ -191,6 +191,14 @@ jobs:
         run: |
           set -euo pipefail
           cases=(
+            'assistant::tests::assistant_api_review_exposes_only_the_exact_http_body'
+            'assistant::tests::assistant_blank_remote_screen_reports_no_visible_text'
+            'assistant::tests::assistant_blank_remote_selection_reports_no_selected_text'
+            'assistant::tests::assistant_claude_review_shows_the_exact_input_without_codex_policy'
+            'assistant::tests::assistant_codex_review_shows_the_fixed_instruction_and_exact_input'
+            'assistant::tests::assistant_old_confirmation_does_not_consume_a_new_cli_or_api_review'
+            'assistant::tests::assistant_repeated_review_resets_both_axes_only_for_a_new_review'
+            'assistant::tests::assistant_review_localizes_captured_and_omitted_bytes_in_text_and_accessibility'
             'assistant::tests::local_progress::agent_retirement::interruption_keeps_confirmed_steps_and_unknown_effects'
             'assistant::tests::local_progress::agent_retirement::painted_stop_and_edit_only_interrupts_its_live_run'
             'assistant::tests::local_progress::agent_retirement::painted_stop_only_interrupts_its_live_run'
@@ -200,6 +208,9 @@ jobs:
             'assistant::tests::local_progress::agent_retirement::target_refusal_or_loss_revokes_the_complete_unsent_review'
             'assistant::tests::local_progress::cancel_and_reply_from_failed_ask_cannot_replace_unchanged_retry'
             'assistant::tests::local_progress::cancel_from_directory_check_cannot_stop_the_reviewed_ask'
+            'assistant::tests::long_cli_review_scrolls_to_visible_send_in_both_languages'
+            'assistant::tests::request_preview_destination_is_readable_once_in_both_languages'
+            'assistant::tests::selected_directory_review_runs_in_background_and_preserves_scrollable_payload'
             'workspace::tests::ai_metadata::shared_ai_busy_write_releases_apply_and_preserves_the_draft_for_retry'
             'workspace::tests::ai_metadata::shared_ai_commit_blocks_a_reviewed_ask_before_the_sibling_notification'
             'workspace::tests::ai_metadata::shared_ai_commit_blocks_discovery_and_test_from_an_open_settings_draft'

@@ -64,7 +64,7 @@ KeelShell 面向需要连接服务器、查看日志和处理远程文件的开�
 | **远程文件** | SFTP 浏览、文件和递归目录传输、暂停与内容校验续传；审核式 ZIP/tar.gz 打包上传、服务器打包及下载解包；权限修改、文本编辑、逐项冲突选择的三方合并与严格 patch 草稿；目录比较、内容校验、双向合并及逐项审核的目录镜像 |
 | **命令与任务** | 会话历史、命令片段、显式参数、远端命令与路径补全；逐目标批量命令、依赖工作流、有限定时与只读任务记录 |
 | **监控与网络** | Linux 主机和逐设备磁盘 I/O 状态、macOS 只读资源与进程列表；[Windows 只读监控实现与验收边界](docs/product/WINDOWS_MONITORING.md)；[按项能力、未知值和显式复查](docs/product/MONITOR_CAPABILITIES.md)；当前账户可见的 Linux TCP/UDP、macOS TCP 监听及 UDP 绑定端口、远程 DNS / TLS / HTTP(S) HEAD 诊断；显式审核的有界 [ICMP ping 候选](docs/product/ICMP_DIAGNOSTICS.md)；本地及远端 TCP 转发、回环 SOCKS5 隧道；[命名规则的审核式增改删和停止](docs/product/NAMED_TUNNEL_RULE_MANAGEMENT.md)；[用户 SSH 中继与审核式路径比较](docs/product/SSH_RELAY.md)，真实网络条件和原生验收分别记录 |
-| **AI 助手** | 模型 API、Codex CLI 和 Claude Code 命名配置，模型发现与连接测试，显式选择上下文，完整请求预览，流式回复与取消，诊断建议和逐轮审核的有限 Agent 工作流。支持保留来源的本地知识保存、搜索、分类、审核式编辑和多选整批删除 |
+| **AI 助手** | 模型 API、Codex CLI 和 Claude Code 命名配置，模型发现与连接测试，显式选择上下文，API 正文或 CLI 输入审核，流式回复与取消，诊断建议和逐轮审核的有限 Agent 工作流。支持保留来源的本地知识保存、搜索、分类、审核式编辑和多选整批删除 |
 | **对外 MCP** | 外部智能体读取明确授权的会话信息、终端片段、SFTP 与监控；命令和文件修改先提交提案，在桌面应用中审阅后执行 |
 | **配置恢复** | 保存前轮转保留最多八份本机配置备份；恢复影响预览、明确确认、原件保留与并发变化拒绝；凭据库独立管理 |
 | **主题与外观** | 霜白、曜石、雾紫三套内置主题；各自支持浅色、深色和跟随系统，选择持久化，切换保留会话及草稿；[主题指南](docs/product/THEME_PREFERENCES.md) |
@@ -118,7 +118,7 @@ Shift_JIS 和 Windows-1252。选项只用于下一次打开，当前文档保持
 
 ## AI 助手与对外 MCP
 
-**在 KeelShell 内使用 AI** 时，先选择配置和要分享的上下文，检查完整请求后再发送。Chat Completions、Responses 和 Anthropic Messages 支持流式预览，可配置[请求头与代理](docs/product/AI_REQUEST_OPTIONS.md)以及[推理与采样](docs/product/AI_INFERENCE.md)。收到首段即可阅读或取消。完整回复通过检查后才能审核建议，每条命令仍绑定原 SSH 目标，须经你确认才能执行。
+**在 KeelShell 内使用 AI** 时，先选择配置和要分享的上下文，再核对目的地。使用模型 API 时，审核完整 JSON 正文。使用本地 CLI 时，审核标准输入、末尾换行和启动配置。Codex 的固定指令另列。CLI 自行构造网络请求，可能附加指令、目录路径和元数据。每轮都要明确确认发送。Chat Completions、Responses 和 Anthropic Messages 支持流式预览，可配置[请求头与代理](docs/product/AI_REQUEST_OPTIONS.md)以及[推理与采样](docs/product/AI_INFERENCE.md)。收到首段即可阅读或取消。完整回复通过检查后才能审核建议，每条命令仍绑定原 SSH 目标，须经你确认才能执行。
 
 [Codex CLI 和 Claude Code](docs/product/LOCAL_AGENTS.md) 使用显式 API 凭据，每次问答隔离登录环境并关闭 CLI 工具。工作目录默认隔离，也可选择并审核绝对路径。取消立即撤销审核资格，本地清理结果另行显示。两款 CLI 在 macOS 和 Linux 上的[回环与真实网关验收](docs/testing/records/2026-12-27-local-agent-acceptance.md)已覆盖问答和取消。同一记录按平台单列 Windows 原生执行结果及桌面验收范围。
 

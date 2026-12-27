@@ -47,6 +47,32 @@ impl<F: Future> Reservation<F> {
     }
 }
 
+// Save the originating runtime and reservation while the request is being
+// polled. Drop can run outside its task-local scope, even on a different thread.
+pub(crate) struct CleanupScope {
+    handle: tokio::runtime::Handle,
+    owner: Option<Arc<AiTaskGuard>>,
+}
+
+impl CleanupScope {
+    pub(crate) fn capture() -> Option<Self> {
+        Some(Self {
+            handle: tokio::runtime::Handle::try_current().ok()?,
+            owner: OWNER.try_with(Arc::clone).ok(),
+        })
+    }
+
+    pub(crate) fn spawn(self, operation: impl Future<Output = ()> + Send + 'static) {
+        // Continue the same reservation, including any blocking close worker.
+        // Do not create a second user request or advance the review sequence.
+        if let Some(guard) = self.owner {
+            drop(self.handle.spawn(Reservation { operation, guard }.run()));
+        } else {
+            drop(self.handle.spawn(operation));
+        }
+    }
+}
+
 // Keep a detached worker's input and its unclaimed result covered. Rust drops
 // struct fields in declaration order, so even a result containing open files
 // is destroyed before the last reservation can become idle.
@@ -162,6 +188,50 @@ mod tests {
             assert_eq!(tasks.pending(), 0);
             assert_eq!(tasks.revision(), step as u64 + 1);
         }
+    }
+
+    #[tokio::test]
+    async fn detached_cleanup_holds_its_own_window_through_blocking_close() {
+        use std::{sync::mpsc, time::Duration};
+
+        let original = AiTaskTracker::default();
+        let other = AiTaskTracker::default();
+        let scope = original.track(async { CleanupScope::capture() }).await;
+        let Some(scope) = scope else {
+            panic!("missing runtime");
+        };
+        let (started, observe) = tokio::sync::oneshot::channel();
+        let (release, wait) = mpsc::sync_channel(1);
+        // Hand off outside the original task-local scope, on the same
+        // executor as an unrelated request. The close worker may outlive both.
+        other
+            .track(async move {
+                scope.spawn(async move {
+                    drop(spawn_blocking(move || {
+                        wait.recv_timeout(Duration::from_secs(10))
+                    }));
+                    let _ = started.send(());
+                });
+            })
+            .await;
+        assert_eq!((original.pending(), other.pending()), (1, 0));
+        assert!(matches!(
+            tokio::time::timeout(Duration::from_secs(3), observe).await,
+            Ok(Ok(()))
+        ));
+        // Current-thread runtime: the detached task has returned by now.
+        assert_eq!((original.pending(), other.pending()), (1, 0));
+        assert!(release.send(()).is_ok());
+        assert!(
+            tokio::time::timeout(Duration::from_secs(3), async {
+                while original.pending() != 0 {
+                    tokio::time::sleep(Duration::from_millis(2)).await;
+                }
+            })
+            .await
+            .is_ok()
+        );
+        assert_eq!((original.revision(), other.revision()), (1, 1));
     }
 
     #[tokio::test]

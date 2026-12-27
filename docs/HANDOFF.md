@@ -19,6 +19,20 @@ SHA-256 分别为 `a8287b43bd112ffa569bae6fe0dc1021e0341819e15b45425d5061048bbab
 
 ## 2026-12-27 当前接续
 
+第 20 轮基线 `4baded5c` 的 [Windows x64 强制中止失败](testing/records/2026-12-27-ai-window-and-request-retirement.md#提交后的跨平台验收)
+已在[本轮](testing/records/2026-12-27-cli-review-and-abort-cleanup.md)单独跟踪。工作区与实装只接受本轮
+766 项清单、708 项快照和 49 项 AI 输入。本机工作区 3,807 项通过、89 项忽略。真实网关首轮缺两项证明，
+第二轮独立通过 32 项。另有 4 项实装受控 401 通过，macOS 额外沙箱中 3 组各 2 项受阻。
+macOS 开发包中完成 4 组问答和 2 组 Agent 操作，另记 4 次未通过的尝试。
+受控审批 24 轮、中断 9 轮。另做 3 轮直连中断和 3 轮正常终答，均观察到截断，未得到认证 EOF。
+macOS 外部 Codex 仍在握手前退出。见[分层回执](testing/records/2026-12-27-cli-review-and-abort-cleanup-evidence.json)。
+先查此候选的 Windows 两种架构、两种栈、目录重命名和实装结果，再接续
+[进程边界](REMEDIATION_PLAN.md#119-p1-04-外部客户端进程边界)。不要用同一进程的信号退出代替协议收尾。
+运行时与应用退出后的状态只读进程清单，避免通过辅助功能重新启动已退出的开发包。
+不得把旧候选的成绩带入新提交。按[第 11.8 节](REMEDIATION_PLAN.md#118-p1-04-审核范围和可读性)核对状态。
+
+### 第 19 轮窗口与实装报文
+
 第 19 轮接续 `af5ba844`。见[窗口审核与实装问答](testing/records/2026-12-27-ai-window-and-request-retirement.md)
 及[分层回执](testing/records/2026-12-27-ai-window-and-request-retirement-evidence.json)。
 本机 107 个 Rust 分区共 3,791 项通过、89 项忽略。新增 29 个窗口测试并加强 1 项。
@@ -27,7 +41,7 @@ Codex 在实际请求的输入数组中另带工具声明。采用受限文本�
 Linux Claude Code 的多余文字单列为格式偏差。macOS 开发包完成六组窗口操作，另记七次失败。
 外部 Codex 在 macOS 的发现受阻。用户审批、客户端主动结束输入和业务读回仍待验收。
 
-按[改造方案第 11.8 节](REMEDIATION_PLAN.md#118-p1-04-审核范围和可读性)先核对当前提交
+当时计划先核对该提交
 的各平台作业，再接续 P1-04o 至 04s。保留 API 正文审核，明确 CLI 输入、指令与网络报文的区别。
 用两种语言检查空白上下文、长预览的滚动位置及辅助功能文字。分别验证实装回环和配置开关。
 退出后的检查只查询进程清单，避免用辅助功能重新打开已退出的开发包。

@@ -22,8 +22,9 @@ use std::{
 };
 
 use keelshell_ai::{
-    ContextDraft, LocalAgentClient, LocalAgentConfig, LocalAgentCredential, LocalAgentError,
-    LocalAgentKind, LocalAgentLimits, LocalAskProgress, LocalAskProgressReceiver, LocalAskStage,
+    AiTaskTracker, ContextDraft, LocalAgentClient, LocalAgentConfig, LocalAgentCredential,
+    LocalAgentError, LocalAgentKind, LocalAgentLimits, LocalAskDiagnostic, LocalAskDiagnostics,
+    LocalAskErrorKind, LocalAskProgress, LocalAskProgressReceiver, LocalAskStage,
     RequestCancellation,
 };
 use serde_json::{Value, json};
@@ -1262,11 +1263,15 @@ async fn integration_cases() {
             .unwrap();
         let signal = RequestCancellation::new();
         let observing = signal.clone();
-        let mut task = tokio::spawn(async move {
+        let tasks = AiTaskTracker::default();
+        let (diagnostics, receipt) = LocalAskDiagnostics::channel();
+        let (progress, _observations) = LocalAskProgress::channel();
+        let progress = progress.with_diagnostics(diagnostics);
+        let mut task = tokio::spawn(tasks.track(async move {
             LocalAgentClient
-                .ask(review.approve(), credential(), &observing)
+                .ask_with_progress(review.approve(), credential(), &observing, progress)
                 .await
-        });
+        }));
         let port = fixture
             .descendant_port(&mut task, &signal, Stage::Abort, None)
             .await;
@@ -1282,7 +1287,32 @@ async fn integration_cases() {
             );
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
+        // A refused connection is not proof that the job released its cwd.
+        // Observe the original reservation through the explicit close, then
+        // independently verify the filesystem with the same strict assertions.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while tasks.pending() != 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("aborted request still owns local work");
+        assert_eq!(tasks.revision(), 1);
         fixture.assert_clean();
+        assert_eq!(
+            receipt.try_recv().unwrap(),
+            LocalAskDiagnostic::ResultBeforeClose {
+                result: Err(LocalAskErrorKind::Cancelled),
+            }
+        );
+        assert_eq!(
+            receipt.try_recv().unwrap(),
+            LocalAskDiagnostic::CloseResult { result: Ok(()) }
+        );
+        assert!(matches!(
+            receipt.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Disconnected)
+        ));
         mark(Some(kind), Stage::Abort, Phase::End, None);
 
         mark(Some(kind), Stage::CredentialReject, Phase::Begin, None);

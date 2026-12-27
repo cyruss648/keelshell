@@ -2,11 +2,21 @@
 
 更新日期为 2026-12-27。
 
-持续改造见[评审改造方案](REMEDIATION_PLAN.md)、[首批进度记录](testing/records/2026-12-26-full-review-remediation.md)和[当前验收记录](testing/records/2026-12-27-mcp-listener-and-grant-review.md)。
+持续改造见[评审改造方案](REMEDIATION_PLAN.md)、[首批进度记录](testing/records/2026-12-26-full-review-remediation.md)和[当前验收记录](testing/records/2026-12-27-cli-review-and-abort-cleanup.md)。
 
 本文是 KeelShell 的功能级状态总表。它把源码实现、专项测试、限定原生观察和完整产品验收分开记录，方便新的 AI 会话直接接续。精确命令、原始输出和截图仍以 `docs/testing/records/` 为准，设计决定以 `docs/adr/` 为准，产品行为以 `docs/product/` 为准。
 
 ## 当前总览
+
+### 2026-12-27 请求范围与进程中止
+
+[第 20 轮](testing/records/2026-12-27-cli-review-and-abort-cleanup.md)区分 API 正文、CLI 标准输入和
+客户端补充信息，并修复长预览、空白捕获、目录校验和重试状态。受控进程中止改为跟踪至收尾，
+保留 Windows x64 首次失败。双端实装回环 20 次、认证解析夹具拒绝 2 次。另有 4 项实装 401 通过，macOS 额外限制下 3 组受阻。
+真实网关首轮 30 项通过，另 2 项未获证。第二轮完整 32 项通过，格式偏差单列。
+本机工作区通过 3,807 项，89 项忽略，另核对 41 项窗口专项。macOS 开发包完成 6 组受控操作。
+受控审批 24 轮，中断 9 轮。另做的 6 轮 Claude Code 直连均观察到输入截断，缺少认证结束记录。
+各平台结果按提交单独验收。见[分层回执](testing/records/2026-12-27-cli-review-and-abort-cleanup-evidence.json)。
 
 ### 2026-12-27 旧按钮与实装问答
 
@@ -17,7 +27,7 @@ macOS 与 Linux arm64 两端共核对 20 个实装推理请求。另在真实网
 本机工作区 3,791 项通过、89 项忽略，30 项窗口回归逐一核对。macOS 开发包中观察到 2 组
 取消和重试、2 组跨窗配置变更、英文停止 Agent 与中文编辑并停止。7 次未通过的尝试单列。
 外部 Codex 在 macOS 发现阶段提前退出。Windows 两架构的结果依据各自作业核对。
-[下一轮](REMEDIATION_PLAN.md#118-p1-04-审核范围和可读性)完善 CLI 输入审核、空白上下文、
+[第 20 轮](REMEDIATION_PLAN.md#118-p1-04-审核范围和可读性)完善 CLI 输入审核、空白上下文、
 开关回读与可读性。其余原生桌面、真实业务授权和正式安装仍分开验收。
 
 ### 2026-12-27 在途读取与首段前取消
