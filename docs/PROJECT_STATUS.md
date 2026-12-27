@@ -2,11 +2,20 @@
 
 更新日期为 2026-12-27。
 
-持续改造见[评审改造方案](REMEDIATION_PLAN.md)、[首批进度记录](testing/records/2026-12-26-full-review-remediation.md)和[当前验收记录](testing/records/2026-12-27-mcp-retirement-and-agent-review.md)。
+持续改造见[评审改造方案](REMEDIATION_PLAN.md)、[首批进度记录](testing/records/2026-12-26-full-review-remediation.md)和[当前验收记录](testing/records/2026-12-27-mcp-listener-and-grant-review.md)。
 
 本文是 KeelShell 的功能级状态总表。它把源码实现、专项测试、限定原生观察和完整产品验收分开记录，方便新的 AI 会话直接接续。精确命令、原始输出和截图仍以 `docs/testing/records/` 为准，设计决定以 `docs/adr/` 为准，产品行为以 `docs/product/` 为准。
 
 ## 当前总览
+
+### 2026-12-27 监听失效与授权草稿
+
+监听意外停止时撤销临时访问。关闭再重开文件审核、授权面板或未知结果确认，先前按钮均失效。
+重新授权仍在校验时，只对同一条连接恢复已提交的草稿。后台校验失败而原有权限仍有效时已增加双语提示。
+第 17 轮工作区 3,756 项通过、89 项忽略。两平台实装 CLI 受控回环 16 项、认证拒绝 2 项通过。
+受控审批 24 轮、中断 9 轮和 macOS 中英文各一组授权与撤销通过。非空目录和所选片段重开的
+精确回读、客户端主动结束输入、人工审批与真实业务读回仍开放。实际网关见第 16 轮。
+见[产品说明](product/MCP_SESSION_LIFETIME.md#监听器停止后)及[本轮记录](testing/records/2026-12-27-mcp-listener-and-grant-review.md)。
 
 ### 2026-12-27 外部授权、任务收尾和文件确认
 

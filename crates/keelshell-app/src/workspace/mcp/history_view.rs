@@ -1,6 +1,28 @@
 use super::*;
 
 impl Workspace {
+    pub(in crate::workspace) fn mcp_unknown_listener(
+        &self,
+        id: uuid::Uuid,
+        acknowledge: bool,
+    ) -> impl Fn(&mut Self, &ClickEvent, &mut Window, &mut Context<Self>) + use<> {
+        let painted = self.mcp.controls();
+        move |view, _, _, cx| {
+            if !view.mcp.show
+                || view.mcp.controls() != painted
+                || view.mcp.unknown_reviewing != Some(id)
+            {
+                return;
+            }
+            if acknowledge {
+                view.acknowledge_mcp_unknown(id, cx);
+            } else {
+                view.mcp.unknown_reviewing = None;
+                cx.notify();
+            }
+        }
+    }
+
     pub(in crate::workspace) fn mcp_unknown_review_modal(
         &self,
         cx: &mut Context<Self>,
@@ -126,18 +148,13 @@ impl Workspace {
                                 Button::new("mcp-unknown-review-cancel")
                                     .ghost()
                                     .label(t(cx, "保留关闭限制", "Keep close hold"))
-                                    .on_click(cx.listener(|view, _, _, cx| {
-                                        view.mcp.unknown_reviewing = None;
-                                        cx.notify();
-                                    })),
+                                    .on_click(cx.listener(self.mcp_unknown_listener(id, false))),
                             )
                             .child(
                                 Button::new("mcp-unknown-review-confirm")
                                     .primary()
                                     .label(t(cx, "我已独立核对远端结果", "I have checked the remote outcome"))
-                                    .on_click(cx.listener(move |view, _, _, cx| {
-                                        view.acknowledge_mcp_unknown(id, cx)
-                                    })),
+                                    .on_click(cx.listener(self.mcp_unknown_listener(id, true))),
                             ),
                     ),
             )
@@ -150,6 +167,7 @@ impl Workspace {
         acknowledged: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let painted = self.mcp.controls();
         let visual = crate::design::palette(cx);
         div()
             .flex()
@@ -164,7 +182,9 @@ impl Workspace {
                 Button::new(format!("mcp-unknown-review-{id}"))
                     .ghost()
                     .label(t(cx, "核对未知结果", "Review unknown outcome"))
-                    .on_click(cx.listener(move |view, _, _, cx| view.open_mcp_unknown_review(id, cx)))
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        if view.mcp.panel_current(painted) { view.open_mcp_unknown_review(id, cx); }
+                    }))
             ))
             .into_any_element()
     }

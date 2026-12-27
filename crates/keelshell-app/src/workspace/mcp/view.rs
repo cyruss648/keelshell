@@ -45,6 +45,104 @@ fn action_label(state: ActionState, cx: &App) -> &'static str {
 }
 
 impl Workspace {
+    fn can_approve_mcp(&self, action: &Action, cx: &App) -> bool {
+        matches!(action.state, ActionState::PendingReview)
+            && !self.mcp.busy
+            && self
+                .mcp
+                .host
+                .as_ref()
+                .is_some_and(|host| !host.listener_stopped())
+            && Instant::now() < action.deadline
+            && action.lease.check().is_ok()
+            && self.mcp_target_current(action.entity, cx)
+            && !self
+                .mcp
+                .actions
+                .iter()
+                .any(|item| matches!(item.state, ActionState::Running))
+    }
+
+    pub(in crate::workspace) fn mcp_grant_listener(
+        &self,
+        cx: &App,
+    ) -> impl Fn(&mut Self, &ClickEvent, &mut Window, &mut Context<Self>) + use<> {
+        let painted = self.mcp.controls();
+        let entity = self.mcp.draft_entity;
+        let session = entity.and_then(|id| self.remote_sessions.get(&id)).cloned();
+        let tools = self.mcp.draft_tools.clone();
+        let selection = self.mcp.draft_selection.as_ref().map(|(id, _)| *id);
+        let root = self.mcp.root.read(cx).value().to_string();
+        move |view, _, _, cx| {
+            if !view.mcp.panel_current(painted)
+                || view.mcp.draft_entity != entity
+                || view.mcp.draft_tools != tools
+                || view.mcp.draft_selection.as_ref().map(|(id, _)| *id) != selection
+                || view.mcp.root.read(cx).value().as_ref() != root.as_str()
+            {
+                return;
+            }
+            let current = entity.and_then(|id| view.remote_sessions.get(&id));
+            match (session.as_ref(), current) {
+                (Some(previous), Some(active)) if previous.same_connection(active) => {
+                    view.grant_mcp(cx)
+                }
+                // Keep the existing guidance for a tab without a ready SSH connection.
+                (None, None) => view.grant_mcp(cx),
+                _ => {}
+            }
+        }
+    }
+
+    pub(in crate::workspace) fn mcp_proposal_listener(
+        &self,
+        id: uuid::Uuid,
+    ) -> impl Fn(&mut Self, &ClickEvent, &mut Window, &mut Context<Self>) + use<> {
+        let painted = self.mcp.controls();
+        move |view, _, _, cx| {
+            // A retired proposal can remain in history after a grant change.
+            // Opening the diff requires the same live review as the painted card.
+            if !view.mcp.panel_current(painted) || view.retire_failed_mcp_listener(cx) {
+                return;
+            }
+            let Some(action) = view.mcp.actions.iter().find(|a| a.proposal.id() == id) else {
+                return;
+            };
+            if !view.can_approve_mcp(action, cx) {
+                return;
+            }
+            if action.proposal.kind() == ActionKind::FileChange {
+                view.mcp.begin_file_review(id);
+                cx.notify();
+            } else {
+                view.review_mcp_action(id, true, cx);
+            }
+        }
+    }
+
+    pub(in crate::workspace) fn mcp_file_decision_listener(
+        &self,
+        id: uuid::Uuid,
+        decision: FileReviewDecision,
+    ) -> impl Fn(&mut Self, &ClickEvent, &mut Window, &mut Context<Self>) + use<> {
+        let painted = self.mcp.controls();
+        move |view, _, _, cx| {
+            if view.mcp.controls() != painted || !view.mcp.show || view.mcp.reviewing != Some(id) {
+                return;
+            }
+            match decision {
+                FileReviewDecision::Approve => view.review_mcp_action(id, true, cx),
+                FileReviewDecision::KeepPending | FileReviewDecision::Reject => {
+                    if matches!(decision, FileReviewDecision::Reject) {
+                        view.review_mcp_action(id, false, cx);
+                    }
+                    view.mcp.reviewing = None;
+                    cx.notify();
+                }
+            }
+        }
+    }
+
     pub(in crate::workspace) fn mcp_file_review_modal(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(action) = self.mcp.reviewing.and_then(|id| {
             self.mcp
@@ -64,16 +162,7 @@ impl Workspace {
         let target_label = review::visible_command(&action.label);
         let path = review::visible_command(&proposal.path);
         let state = action_label(action.state, cx);
-        let can_approve = matches!(action.state, ActionState::PendingReview)
-            && !self.mcp.busy
-            && Instant::now() < action.deadline
-            && action.lease.check().is_ok()
-            && self.mcp_target_current(action.entity, cx)
-            && !self
-                .mcp
-                .actions
-                .iter()
-                .any(|action| matches!(action.state, ActionState::Running));
+        let can_approve = self.can_approve_mcp(action, cx);
         let header = div()
             .id("mcp-file-review-header")
             .test_support()
@@ -177,11 +266,11 @@ impl Workspace {
                     .child(review_scrollbar("mcp-file-review-scrollbar", &self.mcp.file_review_scroll, t(cx, "完整文件审阅正文滚动条", "Complete file review scrollbar"), cx)))
                 .child(div().id("mcp-file-review-footer").test_support().flex_shrink_0().p_3().border_t_1().border_color(rgb(visual.border)).flex().flex_wrap().justify_end().gap_2()
                     .child(Button::new("mcp-file-review-close").ghost().label(t(cx, "暂不处理", "Keep pending"))
-                        .on_click(cx.listener(|view, _, _, cx| { view.mcp.reviewing = None; cx.notify(); })))
+                        .on_click(cx.listener(self.mcp_file_decision_listener(id, FileReviewDecision::KeepPending))))
                     .child(Button::new("mcp-file-review-reject").ghost().label(t(cx, "拒绝修改", "Reject change"))
-                        .on_click(cx.listener(move |view, _, _, cx| { view.review_mcp_action(id, false, cx); view.mcp.reviewing = None; cx.notify(); })))
+                        .on_click(cx.listener(self.mcp_file_decision_listener(id, FileReviewDecision::Reject))))
                     .child(Button::new("mcp-file-review-approve").primary().label(t(cx, "确认完整目标并替换文件", "Confirm exact target and replace file")).disabled(!can_approve)
-                        .on_click(cx.listener(move |view, _, _, cx| view.review_mcp_action(id, true, cx)))))
+                        .on_click(cx.listener(self.mcp_file_decision_listener(id, FileReviewDecision::Approve)))))
             ).into_any_element()
     }
 
@@ -189,6 +278,7 @@ impl Workspace {
         if !self.mcp.show {
             return div().into_any_element();
         }
+        let painted = self.mcp.controls();
         let visual = crate::design::palette(cx);
         let target = self
             .mcp
@@ -250,6 +340,9 @@ impl Workspace {
                     .selected(self.mcp.draft_tools.contains(&tool))
                     .disabled(self.mcp.busy || target.is_none())
                     .on_click(cx.listener(move |view, _, _, cx| {
+                        if !view.mcp.panel_current(painted) || view.mcp.busy {
+                            return;
+                        }
                         if !view.mcp.draft_tools.remove(&tool) {
                             view.mcp.draft_tools.insert(tool);
                         }
@@ -279,6 +372,12 @@ impl Workspace {
                             .label(t(cx, "撤销此会话", "Revoke session"))
                             .disabled(self.mcp.busy)
                             .on_click(cx.listener(move |view, _, _, cx| {
+                                if !view.mcp.panel_current(painted)
+                                    || view.mcp.busy
+                                    || view.retire_failed_mcp_listener(cx)
+                                {
+                                    return;
+                                }
                                 view.mcp.targets.retain(|target| target.entity != entity);
                                 if view.mcp.targets.is_empty() {
                                     view.mcp.stop();
@@ -294,16 +393,7 @@ impl Workspace {
         for action in &self.mcp.actions {
             let id = action.proposal.id();
             let pending = matches!(action.state, ActionState::PendingReview);
-            let can_approve = pending
-                && !self.mcp.busy
-                && !self
-                    .mcp
-                    .actions
-                    .iter()
-                    .any(|action| matches!(action.state, ActionState::Running))
-                && action.lease.check().is_ok()
-                && self.mcp_target_current(action.entity, cx)
-                && Instant::now() < action.deadline;
+            let can_approve = self.can_approve_mcp(action, cx);
             actions = actions.child(
                 div()
                     .border_1()
@@ -384,7 +474,9 @@ impl Workspace {
                                         .ghost()
                                         .label(t(cx, "拒绝", "Reject"))
                                         .on_click(cx.listener(move |view, _, _, cx| {
-                                            view.review_mcp_action(id, false, cx)
+                                            if view.mcp.panel_current(painted) {
+                                                view.review_mcp_action(id, false, cx);
+                                            }
                                         })),
                                 )
                                 .child(
@@ -404,21 +496,7 @@ impl Workspace {
                                             },
                                         ))
                                         .disabled(!can_approve)
-                                        .on_click(cx.listener(move |view, _, _, cx| {
-                                            if view.mcp.actions.iter().any(|action| {
-                                                action.proposal.id() == id
-                                                    && action.proposal.kind()
-                                                        == ActionKind::FileChange
-                                            }) {
-                                                view.mcp.reviewing = Some(id);
-                                                view.mcp
-                                                    .file_review_scroll
-                                                    .set_offset(Point::default());
-                                                cx.notify();
-                                            } else {
-                                                view.review_mcp_action(id, true, cx);
-                                            }
-                                        })),
+                                        .on_click(cx.listener(self.mcp_proposal_listener(id))),
                                 ),
                         )
                     }),
@@ -431,7 +509,13 @@ impl Workspace {
                 .child(div().p_3().flex_shrink_0().flex().items_center().justify_between()
                     .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(t(cx, "对外 MCP 授权与审阅", "External MCP grants and review")))
                     .child(Button::new("mcp-close").ghost().compact().label("×").accessibility_label(t(cx, "关闭 MCP 设置", "Close MCP settings"))
-                        .on_click(cx.listener(|view, _, window, cx| { view.mcp.show = false; view.focus_current_surface(window, cx); cx.notify(); }))))
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            if view.mcp.panel_current(painted) {
+                                view.mcp.show = false;
+                                view.focus_current_surface(window, cx);
+                                cx.notify();
+                            }
+                        }))))
                 // Keep a stable viewport and an explicit drag route to every
                 // review, even when wheel input is unavailable.
                 .child(div().flex_1().min_h_0().relative().flex().flex_col()
@@ -447,7 +531,9 @@ impl Workspace {
                     .child(div().flex().items_center().gap_2()
                         .child(Button::new("mcp-capture-selection").ghost().label(t(cx, "捕获当前所选文本", "Capture selected terminal text"))
                             .disabled(self.mcp.busy || target.is_none())
-                            .on_click(cx.listener(|view, _, _, cx| view.mcp_capture_selection(cx))))
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                if view.mcp.panel_current(painted) { view.mcp_capture_selection(cx); }
+                            })))
                         .child(div().text_xs().child(self.mcp.draft_selection.as_ref().map(|(_, text)| format!("{} {}", text.len(), t(cx, "字节", "bytes"))).unwrap_or_else(|| t(cx, "未选择片段", "No selected fragment").into()))))
                     .when_some(self.mcp.draft_selection.as_ref(), |body, (id, text)| body.child(div().flex().flex_col()
                         .child(div().text_xs().text_color(rgb(visual.muted)).child(id.to_string()))
@@ -460,26 +546,23 @@ impl Workspace {
                         .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("{} ({pending})", t(cx, "操作提案", "Action proposals"))))
                         .child(Button::new("mcp-clear-actions").ghost().compact().label(t(cx, "清除已处理记录", "Clear finished records"))
                             .disabled(!self.mcp.has_clearable_actions())
-                            .on_click(cx.listener(|view, _, _, cx| { view.mcp.clear_finished_actions(); cx.notify(); }))))
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                if view.mcp.panel_current(painted) { view.mcp.clear_finished_actions(); cx.notify(); }
+                            }))))
                     .child(actions)
                     .child(self.mcp_client_settings(cx))))
                     .child(review_scrollbar("mcp-scrollbar", &self.mcp.content_scroll, t(cx, "MCP 授权与提案正文滚动条", "MCP grants and proposals scrollbar"), cx)))
                 .child(div().p_3().flex_shrink_0().border_t_1().border_color(rgb(visual.border)).flex().flex_wrap().justify_end().gap_2()
                     .child(Button::new("mcp-disable").ghost().label(t(cx, "关闭并撤销全部授权", "Disable and revoke all"))
-                        .on_click(cx.listener(|view, _, _, cx| { view.mcp.stop(); cx.notify(); })))
-                    .child(Button::new("mcp-copy-launch").ghost().label(t(cx, "复制临时启动配置", "Copy temporary launch settings"))
-                        .disabled(self.mcp.busy || self.mcp.host.is_none() || self.mcp.executable.is_none())
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            if let (Some(host), Some(executable)) = (&view.mcp.host, &view.mcp.executable) {
-                                let Ok(configuration) = host.launch_environment_for_command(executable) else { return; };
-                                cx.write_to_clipboard(ClipboardItem::new_string(configuration));
-                                view.mcp.status = Message::new("临时凭据已复制；仅交给你信任的智能体，关闭授权立即失效。", "Temporary credentials copied; share only with trusted agents. Disabling access invalidates them.");
-                            }
-                            cx.notify();
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            if view.mcp.panel_current(painted) { view.mcp.stop(); cx.notify(); }
                         })))
+                    .child(Button::new("mcp-copy-launch").ghost().label(t(cx, "复制临时启动配置", "Copy temporary launch settings"))
+                        .disabled(!self.mcp.can_copy())
+                        .on_click(cx.listener(self.mcp_launch_listener())))
                     .child(Button::new("mcp-grant-session").primary().label(t(cx, "授权此会话", "Grant this session"))
                         .disabled(self.mcp.busy || target.is_none() || self.mcp.draft_tools.is_empty())
-                        .on_click(cx.listener(|view, _, _, cx| view.grant_mcp(cx))))))
+                        .on_click(cx.listener(self.mcp_grant_listener(cx))))))
             .into_any_element()
     }
 }

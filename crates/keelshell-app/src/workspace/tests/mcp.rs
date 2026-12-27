@@ -114,6 +114,21 @@ impl StdioClient {
         .await;
         h.runtime.block_on(job).checked("join owned bridge RPC")
     }
+    async fn initialize(&self, h: &Harness, cx: &mut TestAppContext) {
+        let init = self.rpc(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"owned-gpui-stdio-fixture","version":"1.0"}}}), h, cx).await;
+        assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
+        h.runtime.block_on(async {
+            let mut stream = self.stream.lock().await;
+            stream
+                .write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n")
+                .await
+                .checked("notify initialized");
+            stream
+                .flush()
+                .await
+                .checked("flush initialize notification");
+        });
+    }
     async fn call(
         &self,
         id: usize,
@@ -395,19 +410,7 @@ async fn mcp_authenticated_stdio_reaches_desktop_human_review_and_real_ssh(
     )
     .await;
     let mut client = StdioClient::new(&h, cx);
-    let init = client.rpc(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"owned-gpui-stdio-fixture","version":"1.0"}}}), &h, cx).await;
-    assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
-    h.runtime.block_on(async {
-        let mut stream = client.stream.lock().await;
-        stream
-            .write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n")
-            .await
-            .checked("notify initialized");
-        stream
-            .flush()
-            .await
-            .checked("flush initialize notification");
-    });
+    client.initialize(&h, cx).await;
     let sessions = client
         .call(2, "keelshell_list_sessions", json!({}), &h, cx)
         .await;

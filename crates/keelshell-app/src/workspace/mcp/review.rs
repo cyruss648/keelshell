@@ -7,6 +7,9 @@ impl Workspace {
         approve: bool,
         cx: &mut Context<Self>,
     ) {
+        if self.retire_failed_mcp_listener(cx) || (approve && self.mcp.busy) {
+            return;
+        }
         if approve
             && self
                 .mcp

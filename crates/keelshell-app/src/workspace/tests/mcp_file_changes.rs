@@ -216,7 +216,10 @@ async fn mcp_file_failed_regrant_releases_finished_preparation_and_keeps_old_sco
 ) {
     let h = Harness::new(cx);
     let target = grant_files(&h, false, cx).await;
-    for _ in 0..2 {
+    for (language, retained) in [
+        (Language::ZhCn, "原有授权仍有效"),
+        (Language::En, "Existing grants remain active"),
+    ] {
         let job = queue_file_request(&h, target, cx);
         let held = hold_preparation(&h, cx).await;
         let validation = h
@@ -225,7 +228,9 @@ async fn mcp_file_failed_regrant_releases_finished_preparation_and_keeps_old_sco
             .hold_canonical_path("/approved/missing")
             .checked("own exact production regrant REALPATH response");
         cx.update_window(h.fixture.window, |_, window, cx| {
+            i18n::set_language(language, cx);
             h.fixture.workspace.update(cx, |view, cx| {
+                view.state.settings.language = language;
                 view.mcp.root.update(cx, |input, cx| {
                     input.set_value("/approved/missing", window, cx)
                 });
@@ -255,6 +260,7 @@ async fn mcp_file_failed_regrant_releases_finished_preparation_and_keeps_old_sco
         })
         .await;
         h.fixture.workspace.update(cx, |view, cx| {
+            assert!(view.mcp.status.render(cx).contains(retained));
             view.mcp_test_return_file_prepared(held);
             view.maintain_mcp(cx);
             assert_eq!(
@@ -450,6 +456,82 @@ fn write_file(h: &Harness, path: &str, content: &[u8], cx: &mut TestAppContext) 
             .checked("fixture external write");
         sftp.close().await.checked("close external writer");
     });
+}
+
+#[gpui_kit::test]
+async fn mcp_listener_loss_prevents_reopening_a_retired_file_review(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    let path = "/approved/中文.txt";
+    grant_files(&h, false, cx).await;
+    let executor = h.fixture.workspace.update(cx, |view, cx| {
+        let executor = view.mcp_test_queue_listener(cx);
+        view.maintain_mcp(cx);
+        assert!(view.mcp_test_enabled());
+        executor
+    });
+    let target = h.target(cx).await;
+    let id = propose_file(&h, target, path, "受控中文\n", "never-dispatched", cx).await;
+    cx.update_window(h.fixture.window, |_, window, cx| {
+        h.fixture.workspace.update(cx, |view, cx| {
+            let open = view.mcp_proposal_listener(id);
+            open(view, &Default::default(), window, cx);
+            assert_eq!(view.mcp.reviewing, Some(id));
+            use crate::workspace::mcp::FileReviewDecision;
+            let approve = view.mcp_file_decision_listener(id, FileReviewDecision::Approve);
+            let reject = view.mcp_file_decision_listener(id, FileReviewDecision::Reject);
+            let close = view.mcp_file_decision_listener(id, FileReviewDecision::KeepPending);
+            // A click delivered after "Keep pending" cannot write or reject.
+            close(view, &Default::default(), window, cx);
+            assert!(view.mcp.reviewing.is_none());
+            approve(view, &Default::default(), window, cx);
+            reject(view, &Default::default(), window, cx);
+            assert!(matches!(
+                view.mcp_test_state(id),
+                Some(ActionState::PendingReview)
+            ));
+            let reopen = view.mcp_proposal_listener(id);
+            reopen(view, &Default::default(), window, cx);
+            assert_eq!(view.mcp.reviewing, Some(id));
+            // Keep the old decision callback from reaching an actual transport
+            // even if a regression makes it dispatch.
+            let parked = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .checked("park replay");
+            let original = std::mem::replace(&mut view.runtime, Arc::new(parked));
+            approve(view, &Default::default(), window, cx);
+            reject(view, &Default::default(), window, cx);
+            close(view, &Default::default(), window, cx);
+            view.runtime = original;
+            assert!(
+                matches!(view.mcp_test_state(id), Some(ActionState::PendingReview)),
+                "a new review cannot consume a prior decision"
+            );
+            assert_eq!(view.mcp.reviewing, Some(id));
+            executor.shutdown_timeout(Duration::from_secs(5));
+            view.maintain_mcp(cx);
+            assert!(view.mcp.reviewing.is_none());
+            assert!(matches!(
+                view.mcp_test_state(id),
+                Some(ActionState::Cancelled)
+            ));
+            open(view, &Default::default(), window, cx);
+            assert!(
+                view.mcp.reviewing.is_none(),
+                "a retired diff must stay closed"
+            );
+        });
+        window.render_frame(cx);
+        assert!(window.try_find("mcp-file-review-dialog").is_none());
+        assert!(window.try_find("mcp-status").is_some());
+    })
+    .checked("replay the stale file review listener");
+    h.wait_for_disabled_cleanup(cx).await;
+    assert_eq!(bytes(&h, path, cx), "受控中文\n".as_bytes());
+    assert_eq!(
+        h.files.filesystem.transfer_writes_started(),
+        h.initial_writes
+    );
 }
 
 #[gpui_kit::test]

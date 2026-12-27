@@ -27,7 +27,7 @@ impl Workspace {
     }
 
     pub(super) fn grant_mcp(&mut self, cx: &mut Context<Self>) {
-        if self.mcp.busy {
+        if self.mcp.busy || self.retire_failed_mcp_listener(cx) {
             return;
         }
         let Some(entity) = self
@@ -126,19 +126,22 @@ impl Workspace {
                 .find(|tab| tab.entity_id() == entity)
                 .and_then(|tab| tab.read(cx).subscribe_lifecycle()),
         };
+        let root = target.roots.first().cloned();
+        let lifecycle = target.lifecycle.clone();
+        self.mcp.pending_grant = Some(target);
         self.mcp.busy = true;
         self.mcp.revision = uuid::Uuid::new_v4();
         let revision = self.mcp.revision;
         let sender = self.mcp.result_sender.clone();
         self.mcp.workers.push(self.runtime.spawn(async move {
-            let result = if let Some(path) = target.roots.first() {
+            let result = if let Some(path) = root {
                 tokio::time::timeout(
                     Duration::from_secs(5),
                     async {
                         tokio::select! {
                             biased;
-                            _ = crate::mcp_bridge::lifecycle_lost(target.lifecycle.clone()) => Err(McpFailure::StaleSession),
-                            result = crate::mcp_bridge::validate_root(session, path, &target.lifecycle) => result,
+                            _ = crate::mcp_bridge::lifecycle_lost(lifecycle.clone()) => Err(McpFailure::StaleSession),
+                            result = crate::mcp_bridge::validate_root(session, &path, &lifecycle) => result,
                         }
                     },
                 )
@@ -148,11 +151,7 @@ impl Workspace {
                 Ok(())
             };
             let _ = sender
-                .send(Completion::Granted {
-                    revision,
-                    target,
-                    result,
-                })
+                .send(Completion::Granted { revision, result })
                 .await;
         }));
         cx.notify();
@@ -162,6 +161,7 @@ impl Workspace {
         // Synchronously cancel the old transport before installing replacement
         // authority. Its capability must never admit a request to the new scope.
         self.mcp.host = None;
+        self.mcp.reviewing = None;
         self.mcp.executable = None;
         self.mcp.clear_file_preparations();
         let grants = self

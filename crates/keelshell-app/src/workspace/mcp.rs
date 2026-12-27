@@ -21,6 +21,13 @@ pub(super) struct Target {
     lifecycle: LifecycleSource,
 }
 
+impl Target {
+    fn bound_to(&self, session: Option<&keelshell_session::SshSession>) -> bool {
+        session.is_some_and(|session| !session.is_closed() && self.session.same_connection(session))
+            && lifecycle_current(self.lifecycle.as_ref())
+    }
+}
+
 struct Action {
     proposal: ReviewedProposal,
     lease: SessionAuthorization,
@@ -82,11 +89,10 @@ enum Completion {
         lease: SessionAuthorization,
         session: keelshell_session::SshSession,
         reply: tokio::sync::oneshot::Sender<Result<BackendReply, McpFailure>>,
-        result: Result<(keelshell_session::sftp::RegularFileSnapshot, String), McpFailure>,
+        result: Result<Box<(keelshell_session::sftp::RegularFileSnapshot, String)>, McpFailure>,
     },
     Granted {
         revision: uuid::Uuid,
-        target: Target,
         result: Result<(), McpFailure>,
     },
     Started {
@@ -104,12 +110,31 @@ enum Completion {
 #[cfg(test)]
 pub(in crate::workspace) struct HeldFilePreparation(Completion);
 
+// UI lifetimes are independent of async grant revisions. Reopening a
+// panel or review must not invalidate a valid in-flight grant check.
+#[derive(Clone, Copy, Eq, PartialEq)]
+struct McpControls {
+    opening: uuid::Uuid,
+    revision: uuid::Uuid,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum FileReviewDecision {
+    KeepPending,
+    Reject,
+    Approve,
+}
+
 pub(super) struct McpState {
+    opening: uuid::Uuid,
     pub(super) show: bool,
     pub(super) root: Entity<InputState>,
     draft_entity: Option<EntityId>,
     draft_tools: BTreeSet<ToolKind>,
     draft_selection: Option<(uuid::Uuid, String)>,
+    // The submitted draft survives panel reopen. Only validated targets
+    // participate in access policy, client configuration or requests.
+    pending_grant: Option<Target>,
     targets: Vec<Target>,
     actions: Vec<Action>,
     content_scroll: ScrollHandle,
@@ -142,6 +167,26 @@ pub(super) struct McpState {
 }
 
 impl McpState {
+    fn controls(&self) -> McpControls {
+        McpControls {
+            opening: self.opening,
+            revision: self.revision,
+        }
+    }
+
+    fn panel_current(&self, painted: McpControls) -> bool {
+        self.show
+            && self.controls() == painted
+            && self.reviewing.is_none()
+            && self.unknown_reviewing.is_none()
+    }
+
+    fn begin_file_review(&mut self, id: uuid::Uuid) {
+        self.opening = uuid::Uuid::new_v4();
+        self.reviewing = Some(id);
+        self.file_review_scroll.set_offset(Point::default());
+    }
+
     pub(super) fn revision(&self) -> uuid::Uuid {
         self.revision
     }
@@ -179,11 +224,13 @@ impl McpState {
         let (backend, requests) = QueueBackend::channel();
         let (result_sender, results) = mpsc::channel(8);
         Self {
+            opening: uuid::Uuid::new_v4(),
             show: false,
             root,
             draft_entity: None,
             draft_tools: BTreeSet::new(),
             draft_selection: None,
+            pending_grant: None,
             targets: Vec::new(),
             actions: Vec::new(),
             content_scroll: ScrollHandle::new(),
@@ -224,6 +271,7 @@ impl McpState {
             "MCP is off. All temporary grants have been revoked.",
         );
         self.executable = None;
+        self.pending_grant = None;
         self.targets.clear();
         self.busy = false;
         self.reviewing = None;
@@ -251,6 +299,16 @@ impl McpState {
             let _ = request.reply.send(Err(McpFailure::Disabled));
         }
     }
+
+    fn can_copy(&self) -> bool {
+        !self.busy
+            && self.executable.is_some()
+            && self
+                .host
+                .as_ref()
+                .is_some_and(|host| !host.listener_stopped())
+    }
+
     fn reserve_file_preparation(&mut self) -> uuid::Uuid {
         let id = uuid::Uuid::new_v4();
         self.preparing_file_ids.insert((self.revision, id));
@@ -360,27 +418,27 @@ impl Workspace {
             self.focus_current_surface(window, cx);
             return;
         }
+        self.mcp.opening = uuid::Uuid::new_v4();
         self.mcp.show = true;
         self.mcp.draft_entity = self.tabs.get(self.active).map(Entity::entity_id);
-        self.mcp.draft_selection = None;
-        self.mcp.draft_tools.clear();
-        if let Some(target) = self
+        let draft = self
             .mcp
-            .targets
+            .pending_grant
             .iter()
-            .find(|target| Some(target.entity) == self.mcp.draft_entity)
-        {
-            self.mcp.draft_tools = target.tools.clone();
-            self.mcp.draft_selection = target.selection.clone();
-            let path = target.roots.first().cloned().unwrap_or_default();
-            self.mcp
-                .root
-                .update(cx, |input, cx| input.set_value(path, window, cx));
-        } else {
-            self.mcp
-                .root
-                .update(cx, |input, cx| input.set_value("", window, cx));
-        }
+            .chain(&self.mcp.targets)
+            .find(|target| {
+                Some(target.entity) == self.mcp.draft_entity
+                    && target.bound_to(self.remote_sessions.get(&target.entity))
+            });
+        self.mcp.draft_tools = draft.map(|target| target.tools.clone()).unwrap_or_default();
+        self.mcp.draft_selection = draft.and_then(|target| target.selection.clone());
+        let path = draft
+            .and_then(|target| target.roots.first())
+            .cloned()
+            .unwrap_or_default();
+        self.mcp
+            .root
+            .update(cx, |input, cx| input.set_value(path, window, cx));
         self.overlay_focus.focus(window, cx);
         cx.notify();
     }
@@ -413,6 +471,31 @@ impl Workspace {
                 .is_none_or(|binding| self.binding_current(binding))
     }
 
+    fn retire_failed_mcp_listener(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(host) = &self.mcp.host else {
+            return false;
+        };
+        if !host.listener_stopped() {
+            return false;
+        }
+        // A pending grant check can still depend on the published scope.
+        // Invalidate its revision and queued results before accepting any
+        // more work. A listener already replaced is no longer observed here.
+        self.mcp.stop();
+        self.mcp.status = Message::new(
+            "MCP 监听意外停止，已撤销全部临时授权。请重新授权。",
+            "The MCP listener stopped unexpectedly. All temporary grants were revoked. Grant access again.",
+        );
+        cx.notify();
+        true
+    }
+
+    fn mcp_copy_current(&mut self, painted: McpControls, cx: &mut Context<Self>) -> bool {
+        self.mcp.panel_current(painted)
+            && !self.retire_failed_mcp_listener(cx)
+            && self.mcp.can_copy()
+    }
+
     pub(super) fn maintain_mcp(&mut self, cx: &mut Context<Self>) {
         if self
             .mcp
@@ -427,6 +510,9 @@ impl Workspace {
             );
             cx.notify();
         }
+        if self.retire_failed_mcp_listener(cx) {
+            return;
+        }
         self.mcp.workers.retain(|worker| !worker.is_finished());
         for action in &mut self.mcp.actions {
             if matches!(action.state, ActionState::PendingReview)
@@ -440,6 +526,9 @@ impl Workspace {
             let Ok(result) = self.mcp.results.try_recv() else {
                 break;
             };
+            if self.retire_failed_mcp_listener(cx) {
+                return;
+            }
             // Test support owns completed packets before admission so a real
             // background UI tick cannot race the deliberate generation change.
             #[cfg(test)]
@@ -472,7 +561,7 @@ impl Workspace {
                     if reply.is_closed() {
                         continue;
                     }
-                    let result = result.and_then(|(baseline, diff)| {
+                    let result = result.and_then(|prepared| {
                         lease.check()?;
                         if !self.mcp_target_current(entity, cx) {
                             return Err(McpFailure::StaleSession);
@@ -480,6 +569,7 @@ impl Workspace {
                         if self.mcp.actions.len() >= 32 {
                             return Err(McpFailure::Busy);
                         }
+                        let (baseline, diff) = *prepared;
                         let response = BackendReply::PendingFileChange {
                             target: proposal.target,
                             action_id: proposal.id,
@@ -506,23 +596,30 @@ impl Workspace {
                     let _ = reply.send(result);
                     cx.notify();
                 }
-                Completion::Granted {
-                    revision,
-                    target,
-                    result,
-                } => {
+                Completion::Granted { revision, result } => {
                     if revision != self.mcp.revision {
                         continue;
                     }
+                    let Some(target) = self.mcp.pending_grant.take() else {
+                        continue;
+                    };
                     self.mcp.busy = false;
-                    if result.is_ok() && self.mcp_target_current(target.entity, cx) {
+                    if result.is_ok()
+                        && target.bound_to(self.remote_sessions.get(&target.entity))
+                        && self.mcp_target_current(target.entity, cx)
+                    {
                         self.mcp.targets.retain(|old| old.entity != target.entity);
                         self.mcp.targets.push(target);
                         self.apply_mcp_grants(cx);
+                    } else if self.mcp.host.is_some() {
+                        self.mcp.status = Message::new(
+                            "本次授权变更未生效，原有授权仍有效。请核对会话和远程目录的实际路径。",
+                            "Grant change failed. Existing grants remain active. Check the session and canonical remote path.",
+                        );
                     } else {
                         self.mcp.status = Message::new(
-                            "授权未启用；请核对活动会话及真实 canonical 目录。",
-                            "Grant not enabled; check the active session and actual canonical directory.",
+                            "授权未启用。请核对会话和远程目录的实际路径。",
+                            "Grant not enabled. Check the session and canonical remote path.",
                         );
                     }
                     cx.notify();
@@ -538,11 +635,12 @@ impl Workspace {
                     self.mcp.busy = false;
                     match result {
                         Ok(host)
-                            if self
-                                .mcp
-                                .targets
-                                .iter()
-                                .all(|target| self.mcp_target_current(target.entity, cx)) =>
+                            if !host.listener_stopped()
+                                && self
+                                    .mcp
+                                    .targets
+                                    .iter()
+                                    .all(|target| self.mcp_target_current(target.entity, cx)) =>
                         {
                             self.mcp.host = Some(host);
                             self.mcp.executable = executable;
@@ -561,8 +659,8 @@ impl Workspace {
                         _ => {
                             self.mcp.stop();
                             self.mcp.status = Message::new(
-                                "监听未启动；授权已关闭。",
-                                "Listener did not start; access is off.",
+                                "MCP 监听未启动，授权已关闭。请重新授权。",
+                                "Listener did not start. MCP access is off. Grant access again.",
                             );
                         }
                     }
@@ -590,6 +688,10 @@ impl Workspace {
             let Ok(request) = self.mcp.requests.try_recv() else {
                 break;
             };
+            if self.retire_failed_mcp_listener(cx) {
+                let _ = request.reply.send(Err(McpFailure::Disabled));
+                return;
+            }
             self.admit_mcp_request(request, cx);
         }
     }
@@ -696,6 +798,67 @@ impl Workspace {
                 executable: None,
             })
             .unwrap_or_else(|_| panic!("queue the prior listener's completion"));
+    }
+
+    /// Bind via the real grant worker on a disposable executor. Its owner can
+    /// end the listener before or after the UI consumes the queued result.
+    pub(in crate::workspace) fn mcp_test_queue_listener(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> tokio::runtime::Runtime {
+        let executor = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap_or_else(|error| panic!("private listener runtime: {error}"));
+        let original = std::mem::replace(&mut self.runtime, Arc::new(executor));
+        self.apply_mcp_grants(cx);
+        let executor = std::mem::replace(&mut self.runtime, original);
+        self.mcp_test_wait_latest_delivery();
+        assert!(self.mcp.busy && self.mcp.host.is_none());
+        let delivery = self
+            .mcp
+            .results
+            .try_recv()
+            .unwrap_or_else(|error| panic!("bound listener result: {error}"));
+        assert!(
+            matches!(&delivery, Completion::Started { revision, result: Ok(host), .. }
+            if *revision == self.mcp.revision && !host.listener_stopped())
+        );
+        self.mcp
+            .result_sender
+            .try_send(delivery)
+            .unwrap_or_else(|_| panic!("restore the bound listener"));
+        Arc::into_inner(executor).unwrap_or_else(|| panic!("listener runtime still shared"))
+    }
+
+    pub(in crate::workspace) fn mcp_test_wait_latest_delivery(&mut self) {
+        let worker = self
+            .mcp
+            .workers
+            .last_mut()
+            .unwrap_or_else(|| panic!("missing MCP worker"));
+        self.runtime.block_on(async {
+            tokio::time::timeout(Duration::from_secs(5), worker)
+                .await
+                .unwrap_or_else(|_| panic!("MCP delivery timed out"))
+                .unwrap_or_else(|error| panic!("MCP worker failed: {error}"));
+        });
+    }
+
+    // Keep the executor and grant receipts queued in the same foreground
+    // update. A real click would allow a render and consume the first one.
+    pub(in crate::workspace) fn mcp_test_queue_regrant(&mut self, cx: &mut Context<Self>) {
+        assert_eq!(self.mcp.results.len(), 1);
+        self.grant_mcp(cx);
+        assert!(self.mcp.busy);
+        self.mcp_test_wait_latest_delivery();
+        assert_eq!(self.mcp.results.len(), 2);
+        assert!(self.mcp.host.is_some());
+    }
+
+    pub(in crate::workspace) fn mcp_test_queued_requests(&self) -> usize {
+        self.mcp.requests.len()
     }
 
     pub(in crate::workspace) fn mcp_test_workers_finished(&self) -> bool {

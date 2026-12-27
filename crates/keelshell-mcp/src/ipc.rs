@@ -199,10 +199,20 @@ impl DesktopIpcHost {
         })
     }
 
-    /// Create the explicit clipboard launch configuration. The returned JSON
-    /// contains a sensitive memory capability; display/copy it only after a
-    /// deliberate user action. It expires on host drop or desktop restart and
-    /// is never suitable for logging, metadata storage, or command arguments.
+    /// Reports a stop signal or the end of the listener task. An accept
+    /// error signals cancellation before draining connections. An aborted
+    /// listener task can finish without sending that signal.
+    /// Use [`DesktopIpcActivity`] to check when all local owners have exited.
+    #[must_use]
+    pub fn listener_stopped(&self) -> bool {
+        self.cancelled.is_cancelled() || self.task.is_finished()
+    }
+
+    /// Serialize the default adapter configuration without checking liveness.
+    /// Desktop copy actions use [`Self::launch_environment_for_command`].
+    /// The JSON contains a temporary capability. Display or copy it only
+    /// after an explicit user action. It expires on listener loss or desktop
+    /// restart. Never write it to logs, metadata, or command arguments.
     pub fn launch_environment(&self) -> String {
         self.configuration("keelshell-mcp")
     }
@@ -213,7 +223,8 @@ impl DesktopIpcHost {
     ///
     /// # Errors
     /// Returns [`IpcFailure::InvalidConfiguration`] for an empty or non-UTF-8
-    /// command path. Returned capability text must not be logged or persisted.
+    /// command path or [`IpcFailure::Unavailable`] for a stopped listener.
+    /// Returned capability text must not be logged or persisted.
     pub fn launch_environment_for_command(
         &self,
         command: &std::path::Path,
@@ -222,6 +233,9 @@ impl DesktopIpcHost {
             .to_str()
             .filter(|value| !value.is_empty())
             .ok_or(IpcFailure::InvalidConfiguration)?;
+        if self.listener_stopped() {
+            return Err(IpcFailure::Unavailable);
+        }
         Ok(self.configuration(command))
     }
 
@@ -1163,10 +1177,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn stopped_listener_rejects_launch_settings_before_connection_cleanup() {
+        let activity = DesktopIpcActivity::default();
+        let host = activity.bind(KeelShellMcpServer::default()).await.unwrap();
+        let command = std::path::Path::new("keelshell-mcp");
+        assert!(!host.listener_stopped());
+        assert!(host.launch_environment_for_command(command).is_ok());
+        // This single-thread runtime cannot poll the accept task between
+        // cancellation and the checks below. The listener is still draining.
+        host.cancelled.cancel();
+        assert!(!host.task.is_finished());
+        assert!(host.listener_stopped());
+        assert!(!activity.is_idle());
+        assert!(matches!(
+            host.launch_environment_for_command(command),
+            Err(IpcFailure::Unavailable)
+        ));
+        host.close().await.unwrap();
+        idle(&activity).await;
+    }
+
+    #[tokio::test]
     async fn an_unexpected_listener_exit_cannot_report_a_successful_close() {
         let activity = DesktopIpcActivity::default();
         let host = activity.bind(KeelShellMcpServer::default()).await.unwrap();
         host.task.abort();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !host.task.is_finished() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(!host.cancelled.is_cancelled());
+        assert!(host.listener_stopped());
+        assert!(!activity.is_idle());
+        assert!(matches!(
+            host.launch_environment_for_command(std::path::Path::new("keelshell-mcp")),
+            Err(IpcFailure::Unavailable)
+        ));
         assert_eq!(host.close().await, Err(IpcFailure::Shutdown));
         idle(&activity).await;
     }

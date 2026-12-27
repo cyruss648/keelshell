@@ -35,6 +35,7 @@ impl Workspace {
                 && !action.unknown_acknowledged
         }) {
             self.mcp.reviewing = None;
+            self.mcp.opening = uuid::Uuid::new_v4();
             self.mcp.unknown_reviewing = Some(id);
             cx.notify();
         }

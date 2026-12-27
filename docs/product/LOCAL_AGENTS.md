@@ -91,18 +91,27 @@ macOS arm64 与 Linux aarch64 虚拟机分别执行了下列检查。
 
 Windows x64 和 ARM64 上的原生 CI 各验证了两款 CLI 的 4 次成功问答、4 次首段后取消和 1 次认证拒绝。
 使用受控回环与合成登录数据。Windows 真实网关及原生窗口仍需单独验证。
-在单独的外部 MCP 客户端场景中，macOS 上的 Claude Code 和 Linux 上的 Codex
-分别列出 8 项工具，无桌面授权时查询会话均返回 `DISABLED`。这不会启用应用内 Ask 工具。
+在单独的外部 MCP 客户端场景中，第 17 轮 macOS 上的 Claude Code 验证一次，Linux arm64
+上的 Codex 和 Claude Code 各验证三次。每轮列出 8 项工具，无桌面授权时查询会话均返回
+`DISABLED`。这不会启用应用内 Ask 工具。
 [授权后的受控实验](../testing/records/2026-12-27-mcp-client-acceptance.md)也覆盖了限域读取、提案、
 测试桌面拒绝与批准、显式撤权和重连。批准前未向测试端发送命令或变更文件。
 中断时分别核对任务停止、通道归零与旧授权失效。Codex 在受控实验中发送了匹配的取消通知。
 Claude Code 直连伴随进程时，观察到该进程因信号结束。直连未观测标准输入输出。
-使用常驻中继的另一组实验未满足退出与 EOF 条件。
+第 17 轮单独使用一次性观察端时，Claude Code 三轮均发出匹配通知，
+三轮均未观察到标准输入 EOF。Codex 三轮均发出匹配通知，一轮观察到中继标准输入 EOF。
+这两组都无法证明客户端主动断开。使用常驻中继的历史实验未满足退出与 EOF 条件。
 macOS 上的外部 Codex 在隔离环境同步设备偏好时退出。实际订阅账户和完整跨平台桌面仍待验收。
 
-[本轮 macOS 原生问答](../testing/records/2026-12-27-quit-and-mcp-startup.md)覆盖中英文、
+[第 16 轮 macOS 原生问答](../testing/records/2026-12-27-mcp-retirement-and-agent-review.md)覆盖中英文、
 两款实装 CLI 及两种工作目录，共八组。每组使用受控服务分别观察首段取消与完整回答。
 真实网关另按安装验收记录核算。
+
+第 17 轮已按[新的应用输入](../testing/records/2026-12-27-mcp-listener-and-grant-review.md)
+复跑两平台实装客户端的 16 项受控问答与取消、2 项认证拒绝。8 项首段取消均确认断连。
+本轮 47 项 AI 输入与[第 16 轮真实网关观察](../testing/records/2026-12-27-mcp-retirement-and-agent-review.md#真实网关)一致。
+应用内问答的登录隔离和取消结果不代表外部客户端已停止全部工作。
+授权、监听意外停止以及何时需要重新复制配置，见 [MCP 会话生命周期](MCP_SESSION_LIFETIME.md#监听器停止后)。
 
 ### 工作目录与登录隔离
 

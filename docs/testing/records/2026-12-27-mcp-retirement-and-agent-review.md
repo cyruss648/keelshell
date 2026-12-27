@@ -221,3 +221,27 @@ cargo test --locked -p keelshell-ai --test real_provider_http -- --ignored --lis
 最后一条仅列测试。真实请求必须另行指定受权的目标、模型、测试凭据和客户端。
 各场景的变量名及合成输入见 [real_provider_http.rs](../../../crates/keelshell-ai/tests/real_provider_http.rs)。
 实装回环与真实服务、测试窗口与原生桌面、模拟决定与人工审批分别取证。
+
+## 提交后的原生门禁
+
+第 16 轮源码 [11f9a2ce](https://github.com/cyruss648/keelshell/commit/11f9a2ce61c45c691d4b137ae822de10e67bf042)
+的 [Quality](https://github.com/cyruss648/keelshell/actions/runs/52044659799) 首次运行通过。
+三个完整工作区各核对 107 个 Rust 测试分区。平台独立计数，失败均为 0。
+
+| 环境 | 通过 | 忽略 | 额外核验 |
+| --- | ---: | ---: | --- |
+| [macOS 26](https://github.com/cyruss648/keelshell/actions/runs/52044659799/job/160921301758) | 3,748 | 89 | 3 项 GPUI 探测、伴随程序及 OpenSSH |
+| [Ubuntu 24.04](https://github.com/cyruss648/keelshell/actions/runs/52044659799/job/160921301200) | 3,738 | 90 | 3 项 GPUI 探测、伴随程序及 OpenSSH |
+| [Windows 2025 x64](https://github.com/cyruss648/keelshell/actions/runs/52044659799/job/160921301673) | 3,717 | 87 | 3 项 GPUI 探测、伴随程序及实装 CLI |
+| [Windows ARM64](https://github.com/cyruss648/keelshell/actions/runs/52044659799/job/160921301570) | 专项 | 专项 | AI 库、实装 CLI 及进程专项 |
+
+两个 Windows 作业各核对 AI 库 138 项、两款客户端 8 项实装回环和 1 项认证拒绝。
+另按各自作业核对 2 项控制器、10 项就绪判断与 12 项后代进程检查。
+[Windows OpenSSH 监控](https://github.com/cyruss648/keelshell/actions/runs/52044659823)与
+[Windows 监控](https://github.com/cyruss648/keelshell/actions/runs/52044659889)各一项通过，附加预检跳过。
+
+初次归档时，macOS 的 `known_secrets_http` 和 `request_options_http` 启动行先于前一段输出结束。
+固定原日志、工作区片段摘要和相邻位置后重新核对全部测试名与结果。
+ARM64 作业的工具链安装和主机预检各输出一次编译器信息，两个地点均已逐项验证。
+合并核对摘要为 `b2770dbfe5db39ba632ce2d4ba110e9395fc970c06ecca5d0b3d736acfc25f90`。
+这些结果仅对应第 16 轮提交。后续监听失效、面板重开和授权草稿变更要独立复验。

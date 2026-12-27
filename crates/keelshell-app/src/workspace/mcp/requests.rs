@@ -141,7 +141,20 @@ impl Workspace {
                             _ = lease.revoked() => Err(McpFailure::Revoked),
                             result = crate::mcp_bridge::prepare_file_change(session, &proposal, &lease) => result,
                         };
-                        let _ = sender.send(Completion::FilePrepared { revision, preparation_id, entity, label, route, proposal: Box::new(proposal), lease, session: captured_session, reply, result }).await;
+                        let _ = sender
+                            .send(Completion::FilePrepared {
+                                revision,
+                                preparation_id,
+                                entity,
+                                label,
+                                route,
+                                proposal: Box::new(proposal),
+                                lease,
+                                session: captured_session,
+                                reply,
+                                result: result.map(Box::new),
+                            })
+                            .await;
                     }));
                     return;
                 } else {

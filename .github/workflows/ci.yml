@@ -194,3 +194,36 @@ jobs:
           grep -Fqx 'test copied_helper_requires_reviewed_manifest_and_owner_eof ... ok' console-installer.txt
           cargo --config 'profile.test.package.keelshell-app.debug-assertions=false' test --locked -p keelshell-app --test update_helper -- --test-threads=1 | tee gui-installer.txt
           grep -Fqx 'test copied_windows_gui_helper_requires_reviewed_manifest_and_owner_eof ... ok' gui-installer.txt
+      - name: Desktop MCP listener retirement checks
+        if: >-
+          !cancelled() && steps.host.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ipc=(
+            'ipc::tests::an_unexpected_listener_exit_cannot_report_a_successful_close'
+            'ipc::tests::stopped_listener_rejects_launch_settings_before_connection_cleanup'
+          )
+          app=(
+            'workspace::tests::mcp::file_changes::mcp_listener_loss_prevents_reopening_a_retired_file_review'
+            'workspace::tests::mcp::worker_retirement::mcp_listener_hidden_or_reopened_panel_cannot_submit_an_older_grant'
+            'workspace::tests::mcp::worker_retirement::mcp_listener_loss_discards_queued_regrant_and_execution_receipt'
+            'workspace::tests::mcp::worker_retirement::mcp_listener_loss_revokes_copied_access_and_keeps_cleanup_visible'
+            'workspace::tests::mcp::worker_retirement::mcp_listener_loss_while_hidden_closes_an_active_bridge_and_requires_fresh_access'
+            'workspace::tests::mcp::worker_retirement::mcp_listener_stale_copy_handlers_cannot_publish_after_loss_or_regrant'
+            'workspace::tests::mcp::worker_retirement::mcp_listener_stopped_before_publication_never_enables_a_grant'
+          )
+          cargo test --locked --offline -p keelshell-mcp --lib -- --exact "${ipc[@]}" --test-threads=1 | tee listener-ipc.txt
+          cargo test --locked --offline -p keelshell-app --bin keelshell-app -- --exact "${app[@]}" --test-threads=1 | tee listener-app.txt
+          for name in "${ipc[@]}"; do grep -Fqx "test ${name} ... ok" listener-ipc.txt; done
+          for name in "${app[@]}"; do grep -Fqx "test ${name} ... ok" listener-app.txt; done
+      # Each script builds its own native test targets with the default
+      # profile. Both use controlled peers and keep the desktop headless.
+      - name: Desktop AI capability probes with owned fixtures
+        if: >-
+          !cancelled() && steps.host.outcome == 'success'
+        run: python -B scripts/check_ai_probe_fixtures.py
+      - name: Desktop MCP companion over owned SSH
+        if: >-
+          !cancelled() && steps.host.outcome == 'success'
+        run: python -B scripts/check_mcp_companion.py

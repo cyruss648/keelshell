@@ -1,6 +1,7 @@
 //! An aborted operation still owns its cleanup until the task finishes.
 use super::*;
 use crate::workspace::{tests::windows::open_empty, window_lifecycle::CloseIntent};
+use gpui_kit::{App, Window};
 
 const LIMIT: Duration = Duration::from_secs(7);
 
@@ -406,6 +407,501 @@ async fn mcp_last_grant_removal_replaces_enabled_and_copied_status_in_both_langu
         h.initial_writes
     );
     assert_eq!(h.files.filesystem.mutation_requests(), h.initial_mutations);
+}
+
+#[gpui_kit::test]
+async fn mcp_listener_stopped_before_publication_never_enables_a_grant(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    cx.update(|cx| i18n::set_language(Language::En, cx));
+    h.grant(0, &[ToolKind::ListSessions], "", cx).await;
+    h.fixture.workspace.update(cx, |view, cx| {
+        let executor = view.mcp_test_queue_listener(cx);
+        executor.shutdown_timeout(LIMIT);
+        view.maintain_mcp(cx);
+        assert!(!view.mcp.busy && !view.mcp_test_enabled());
+        assert!(view.mcp_test_client().is_err());
+        assert!(
+            view.mcp
+                .status
+                .render(cx)
+                .contains("Listener did not start")
+        );
+    });
+    assert_eq!(
+        h.call("keelshell_list_sessions", json!({}), cx).await,
+        Err(McpFailure::Disabled)
+    );
+    await_retirement(&h.fixture, cx).await;
+}
+
+#[gpui_kit::test]
+async fn mcp_listener_loss_revokes_copied_access_and_keeps_cleanup_visible(
+    cx: &mut TestAppContext,
+) {
+    let h = Harness::new(cx);
+    let entity = h.panes[0].terminal.entity_id();
+    for language in [Language::ZhCn, Language::En] {
+        cx.update(|cx| i18n::set_language(language, cx));
+        let zh = language == Language::ZhCn;
+        h.grant(
+            0,
+            &[ToolKind::ListSessions, ToolKind::ProposeCommand],
+            "",
+            cx,
+        )
+        .await;
+        let executor = h.fixture.workspace.update(cx, |view, cx| {
+            let executor = view.mcp_test_queue_listener(cx);
+            view.maintain_mcp(cx);
+            assert!(view.mcp_test_enabled());
+            view.mcp_test_set_companion(h.fixture._state_directory.0.join("keelshell-mcp"));
+            executor
+        });
+        let target = h.target(cx).await;
+        let pending = h.propose(target, "not-dispatched", cx).await;
+        let held = HeldWorker::attach(&h.fixture, cx);
+        cx.update_window(h.fixture.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("mcp-copy-launch", cx);
+            // Only the in-memory GPUI clipboard is used.
+            cx.write_to_clipboard(ClipboardItem::new_string("unchanged".into()));
+            window.render_frame(cx);
+            let copied = if zh {
+                "已复制"
+            } else {
+                "credentials copied"
+            };
+            assert!(
+                window
+                    .find("mcp-status")
+                    .label()
+                    .is_some_and(|s| s.contains(copied))
+            );
+            executor.shutdown_timeout(LIMIT);
+            if zh {
+                // A previously painted command button can arrive before the timer.
+                h.fixture.workspace.update(cx, |view, cx| {
+                    view.review_mcp_action(pending, true, cx);
+                });
+            } else {
+                window.click("mcp-copy-launch", cx);
+            }
+            h.fixture.workspace.update(cx, |view, cx| {
+                view.maintain_mcp(cx);
+                assert!(!view.mcp_test_action_authorized(pending));
+                assert!(matches!(
+                    view.mcp_test_state(pending),
+                    Some(ActionState::Cancelled)
+                ));
+                assert!(view.mcp_test_client().is_err());
+            });
+            window.render_frame(cx);
+            assert!(window.try_find(("mcp-remove-grant", entity)).is_none());
+            assert_eq!(window.find("mcp-copy-launch").disabled(), Some(true));
+            assert_eq!(
+                window.find("mcp-copy-client-template").disabled(),
+                Some(true)
+            );
+            let status = window.find("mcp-status");
+            let text = status.label().checked_option("status");
+            assert!(text.contains(if zh {
+                "监听意外停止"
+            } else {
+                "listener stopped unexpectedly"
+            }));
+            assert!(!text.contains(copied));
+            let clipboard = cx.read_from_clipboard().and_then(|item| item.text());
+            assert!(clipboard.as_deref() == Some("unchanged"));
+        })
+        .checked("the terminated listener no longer allows copies or execution");
+        held.observe_abort();
+        assert_retiring(&h.fixture, cx);
+        assert_eq!(
+            h.call("keelshell_list_sessions", json!({}), cx).await,
+            Err(McpFailure::Disabled)
+        );
+        held.release(&h.fixture, cx).await;
+        await_retirement(&h.fixture, cx).await;
+    }
+    assert!(h.command.requests().is_empty());
+}
+
+#[gpui_kit::test]
+async fn mcp_listener_loss_discards_queued_regrant_and_execution_receipt(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    cx.update(|cx| i18n::set_language(Language::En, cx));
+    h.grant(
+        0,
+        &[ToolKind::ListSessions, ToolKind::ProposeCommand],
+        "",
+        cx,
+    )
+    .await;
+    let executor = h.fixture.workspace.update(cx, |view, cx| {
+        let executor = view.mcp_test_queue_listener(cx);
+        view.maintain_mcp(cx);
+        assert!(view.mcp_test_enabled());
+        executor
+    });
+    let target = h.target(cx).await;
+    let id = h.propose(target, "fixture-queued-success", cx).await;
+    let old = h
+        .fixture
+        .workspace
+        .read_with(cx, |view, _| view.mcp.revision());
+    let interrupted = h.fixture.workspace.update(cx, |view, cx| {
+        view.review_mcp_action(id, true, cx);
+        view.mcp_test_wait_latest_delivery();
+        view.mcp_test_assert_actual_success_packet_and_return(id);
+        view.mcp_test_queue_regrant(cx);
+        let revision = view.mcp.revision();
+        assert_ne!(old, revision);
+        // Poll through the real backend's synchronous queue admission,
+        // without allowing a foreground tick to release any receipts.
+        let server = view.mcp_test_server();
+        let mut queued = Box::pin(server.invoke(
+            "keelshell_propose_command",
+            json!({"target":target, "command":"queued-before-stop"}),
+            CancellationToken::new(),
+        ));
+        h.runtime.block_on(async {
+            tokio::select! {
+                biased;
+                early = &mut queued => panic!("unexpected early admission result: {:?}", early.err()),
+                () = std::future::ready(()) => {}
+            }
+        });
+        assert_eq!(view.mcp_test_queued_requests(), 1);
+        executor.shutdown_timeout(LIMIT);
+        view.maintain_mcp(cx);
+        assert!(!view.mcp.busy && !view.mcp_test_enabled());
+        assert_ne!(view.mcp.revision(), revision);
+        assert!(
+            view.mcp
+                .status
+                .render(cx)
+                .contains("listener stopped unexpectedly")
+        );
+        let refused = h.runtime.block_on(async {
+            tokio::time::timeout(LIMIT, queued)
+                .await
+                .checked("retired request")
+        });
+        assert!(matches!(refused, Err(McpFailure::Revoked)));
+        assert_eq!(view.mcp_test_action_count(), 1);
+        assert!(matches!(
+            view.mcp_test_state(id),
+            Some(ActionState::OutcomeUnknown)
+        ));
+        assert_eq!(view.mcp_test_output(id), Some(""));
+        assert!(!view.mcp_test_action_authorized(id));
+        revision
+    });
+    h.wait_for_disabled_cleanup(cx).await;
+    assert_eq!(
+        h.call("keelshell_list_sessions", json!({}), cx).await,
+        Err(McpFailure::Disabled)
+    );
+    h.grant(0, &[ToolKind::ListSessions], "", cx).await;
+    assert_ne!(target.session_id, h.target(cx).await.session_id);
+    h.fixture.workspace.update(cx, |view, cx| {
+        view.mcp_test_set_companion(h.fixture._state_directory.0.join("keelshell-mcp"));
+        for revision in [old, interrupted] {
+            view.mcp_test_replay_start_failure(revision);
+            view.maintain_mcp(cx);
+        }
+        assert!(view.mcp_test_enabled());
+        assert!(view.mcp.status.render(cx).contains("Grant enabled"));
+        assert!(!view.mcp.window_close_idle());
+        view.mcp_test_disable();
+        view.maintain_mcp(cx);
+        assert!(view.mcp.status.render(cx).contains("MCP is off"));
+    });
+    h.wait_for_disabled_cleanup(cx).await;
+    assert!(
+        !h.fixture
+            .workspace
+            .read_with(cx, |view, _| view.mcp.window_close_idle())
+    );
+    cx.update_window(h.fixture.window, |_, window, cx| {
+        h.fixture.workspace.update(cx, |view, cx| {
+            view.open_mcp_unknown_review(id, cx);
+            let acknowledge = view.mcp_unknown_listener(id, true);
+            let close = view.mcp_unknown_listener(id, false);
+            close(view, &Default::default(), window, cx);
+            assert!(view.mcp.unknown_reviewing.is_none());
+            view.open_mcp_unknown_review(id, cx);
+            acknowledge(view, &Default::default(), window, cx);
+            close(view, &Default::default(), window, cx);
+            assert_eq!(view.mcp.unknown_reviewing, Some(id));
+            assert_eq!(view.mcp_test_unknown_acknowledged(id), Some(false));
+            assert!(!view.mcp.window_close_idle());
+            let current = view.mcp_unknown_listener(id, false);
+            current(view, &Default::default(), window, cx);
+            assert!(view.mcp.unknown_reviewing.is_none());
+            assert!(!view.mcp.window_close_idle());
+        });
+    })
+    .checked("stale history buttons cannot release the close hold");
+    assert_eq!(
+        h.command.requests(),
+        vec![b"fixture-queued-success".to_vec()]
+    );
+}
+
+#[gpui_kit::test]
+async fn mcp_listener_loss_while_hidden_closes_an_active_bridge_and_requires_fresh_access(
+    cx: &mut TestAppContext,
+) {
+    let h = Harness::new(cx);
+    cx.update(|cx| i18n::set_language(Language::En, cx));
+    h.grant(0, &[ToolKind::ListSessions], "", cx).await;
+    let (executor, prior) = h.fixture.workspace.update(cx, |view, cx| {
+        let executor = view.mcp_test_queue_listener(cx);
+        view.maintain_mcp(cx);
+        let prior = view.mcp_test_client().checked("initial desktop capability");
+        (executor, prior)
+    });
+    cx.update_window(h.fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("mcp-close", cx);
+    })
+    .checked("hide the panel without revoking the grant");
+    // Losing one authenticated peer must leave the listener available.
+    drop(h.runtime.block_on(prior.connect()).checked("first peer"));
+    h.fixture.workspace.update(cx, |view, cx| {
+        view.maintain_mcp(cx);
+        assert!(!view.mcp.show && view.mcp_test_enabled());
+    });
+    let mut client = StdioClient::new(&h, cx);
+    client.initialize(&h, cx).await;
+    let granted = client
+        .call(2, "keelshell_list_sessions", json!({}), &h, cx)
+        .await;
+    assert_eq!(
+        granted["sessions"]
+            .as_array()
+            .checked_option("one grant")
+            .len(),
+        1
+    );
+    // Leave client stdin open. Only the private listener's executor stops.
+    executor.shutdown_timeout(LIMIT);
+    h.runtime.block_on(async {
+        let result = tokio::time::timeout(LIMIT, &mut client.bridge)
+            .await
+            .checked("bridge returned after listener loss")
+            .checked("bridge worker exited");
+        assert!(
+            result.is_err(),
+            "an interrupted service cannot finish cleanly"
+        );
+        assert!(prior.connect().await.is_err());
+    });
+    // No test-driven maintenance or panel reopening before this predicate.
+    cx.wait_for(h.fixture.window, LIMIT, |_, cx| {
+        let view = h.fixture.workspace.read(cx);
+        !view.mcp.show && !view.mcp_test_enabled() && view.mcp.window_close_idle()
+    })
+    .await;
+    cx.update_window(h.fixture.window, |_, window, cx| {
+        h.fixture.workspace.update(cx, |view, cx| {
+            assert!(!view.mcp.show);
+            view.open_mcp(window, cx);
+        });
+        window.render_frame(cx);
+        assert!(
+            window
+                .find("mcp-status")
+                .label()
+                .is_some_and(|text| text.contains("listener stopped unexpectedly"))
+        );
+        assert_eq!(window.find("mcp-copy-launch").disabled(), Some(true));
+        assert_eq!(
+            window.find("mcp-copy-client-template").disabled(),
+            Some(true)
+        );
+    })
+    .checked("reopening retains the failure notice");
+    h.grant(0, &[ToolKind::ListSessions], "", cx).await;
+    let fresh = h.target(cx).await;
+    assert_ne!(json!(fresh), granted["sessions"][0]["target"]);
+    h.fixture
+        .workspace
+        .update(cx, |view, _| view.mcp_test_disable());
+    await_retirement(&h.fixture, cx).await;
+}
+
+#[gpui_kit::test]
+async fn mcp_listener_stale_copy_handlers_cannot_publish_after_loss_or_regrant(
+    cx: &mut TestAppContext,
+) {
+    let h = Harness::new(cx);
+    cx.update(|cx| i18n::set_language(Language::En, cx));
+    for template_first in [true, false] {
+        h.grant(0, &[ToolKind::ListSessions], "", cx).await;
+        let (executor, template, launch) = h.fixture.workspace.update(cx, |view, cx| {
+            let executor = view.mcp_test_queue_listener(cx);
+            view.maintain_mcp(cx);
+            view.mcp_test_set_companion(h.fixture._state_directory.0.join("keelshell-mcp"));
+            (
+                executor,
+                view.mcp_template_listener(),
+                view.mcp_launch_listener(),
+            )
+        });
+        let replay = |window: &mut Window, cx: &mut App, failed: bool| {
+            h.fixture.workspace.update(cx, |view, cx| {
+                let revision = view.mcp.revision();
+                let status = view.mcp.status.render(cx);
+                cx.write_to_clipboard(ClipboardItem::new_string("sentinel".into()));
+                if template_first {
+                    template(view, &Default::default(), window, cx);
+                } else {
+                    launch(view, &Default::default(), window, cx);
+                }
+                // Neither a re-render nor a maintenance call may be needed to
+                // protect the clipboard or report a newly stopped listener.
+                if failed {
+                    assert_ne!(revision, view.mcp.revision());
+                    assert!(!view.mcp_test_enabled());
+                    assert!(
+                        view.mcp
+                            .status
+                            .render(cx)
+                            .contains("listener stopped unexpectedly")
+                    );
+                } else {
+                    assert_eq!(revision, view.mcp.revision());
+                    assert!(view.mcp_test_enabled());
+                    assert_eq!(view.mcp.status.render(cx), status);
+                }
+                let clipboard = cx.read_from_clipboard().and_then(|item| item.text());
+                assert!(clipboard.as_deref() == Some("sentinel"));
+            });
+        };
+        cx.update_window(h.fixture.window, |_, window, cx| {
+            executor.shutdown_timeout(LIMIT);
+            replay(window, cx, true);
+        })
+        .checked("copy button detects listener loss immediately");
+        await_retirement(&h.fixture, cx).await;
+        h.grant(0, &[ToolKind::ListSessions], "", cx).await;
+        h.fixture.workspace.update(cx, |view, _| {
+            view.mcp_test_set_companion(h.fixture._state_directory.0.join("keelshell-mcp"));
+        });
+        cx.update_window(h.fixture.window, |_, window, cx| {
+            replay(window, cx, false);
+        })
+        .checked("old copy event cannot export another launch configuration");
+        h.fixture
+            .workspace
+            .update(cx, |view, _| view.mcp_test_disable());
+        await_retirement(&h.fixture, cx).await;
+    }
+}
+
+#[gpui_kit::test]
+async fn mcp_listener_hidden_or_reopened_panel_cannot_submit_an_older_grant(
+    cx: &mut TestAppContext,
+) {
+    let h = Harness::new(cx);
+    h.grant(0, &[ToolKind::ListSessions], "", cx).await;
+    let id = h.target(cx).await;
+    cx.update_window(h.fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        let grant = h
+            .fixture
+            .workspace
+            .read_with(cx, |view, cx| view.mcp_grant_listener(cx));
+        window.click("mcp-close", cx);
+        h.fixture.workspace.update(cx, |view, cx| {
+            assert!(!view.mcp.show);
+            let revision = view.mcp.revision();
+            grant(view, &Default::default(), window, cx);
+            assert_eq!(revision, view.mcp.revision(), "a hidden panel cannot grant");
+            assert!(!view.mcp.busy);
+            view.open_mcp(window, cx);
+            assert!(view.mcp.show);
+            grant(view, &Default::default(), window, cx);
+            assert_eq!(
+                revision,
+                view.mcp.revision(),
+                "a reopened panel has a new grant button"
+            );
+            assert!(!view.mcp.busy);
+        });
+    })
+    .checked("deliver a previous panel's grant button");
+    assert_eq!(id, h.target(cx).await);
+    cx.update_window(h.fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        let before_edit = h
+            .fixture
+            .workspace
+            .read_with(cx, |view, cx| view.mcp_grant_listener(cx));
+        window.click(ToolKind::GetActionStatus.name(), cx);
+        h.fixture.workspace.update(cx, |view, cx| {
+            assert!(view.mcp_test_draft_contains(ToolKind::GetActionStatus));
+            let revision = view.mcp.revision();
+            before_edit(view, &Default::default(), window, cx);
+            assert!(!view.mcp.busy);
+            assert_eq!(view.mcp.revision(), revision);
+            let current = view.mcp_grant_listener(cx);
+            current(view, &Default::default(), window, cx);
+            assert!(view.mcp.busy);
+            let pending = view.mcp.revision();
+            assert_ne!(pending, revision);
+            // Reopening invalidates stale events, while this real grant worker
+            // still owns its original decision and result.
+            view.mcp.show = false;
+            view.open_mcp(window, cx);
+            assert_eq!(view.mcp.revision(), pending);
+            assert!(view.mcp_test_draft_contains(ToolKind::GetActionStatus));
+        });
+    })
+    .checked("bind the grant to the reviewed draft");
+    cx.wait_for(h.fixture.window, LIMIT, |_, cx| {
+        h.fixture.workspace.read(cx).mcp_test_enabled()
+    })
+    .await;
+    assert_ne!(id.session_id, h.target(cx).await.session_id);
+    assert!(h.fixture.workspace.read_with(cx, |view, _| {
+        view.mcp_test_draft_contains(ToolKind::GetActionStatus)
+    }));
+    let expanded = h.target(cx).await;
+    cx.update_window(h.fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(ToolKind::GetActionStatus.name(), cx);
+        h.fixture.workspace.update(cx, |view, cx| {
+            assert!(!view.mcp_test_draft_contains(ToolKind::GetActionStatus));
+            let current = view.mcp_grant_listener(cx);
+            current(view, &Default::default(), window, cx);
+            assert!(view.mcp.busy);
+            view.mcp.show = false;
+            view.open_mcp(window, cx);
+            assert!(view.mcp_test_draft_contains(ToolKind::ListSessions));
+            assert!(!view.mcp_test_draft_contains(ToolKind::GetActionStatus));
+            view.mcp.show = false;
+            view.active = 1;
+            view.open_mcp(window, cx);
+            assert!(!view.mcp_test_draft_contains(ToolKind::ListSessions));
+        });
+    })
+    .checked("reopen a narrower grant and switch to an unrelated connection");
+    cx.wait_for(h.fixture.window, LIMIT, |_, cx| {
+        h.fixture.workspace.read(cx).mcp_test_enabled()
+    })
+    .await;
+    assert_ne!(expanded.session_id, h.target(cx).await.session_id);
+    assert!(h.fixture.workspace.read_with(cx, |view, _| {
+        !view.mcp_test_draft_contains(ToolKind::ListSessions)
+            && !view.mcp_test_draft_contains(ToolKind::GetActionStatus)
+    }));
+    h.fixture
+        .workspace
+        .update(cx, |view, _| view.mcp_test_disable());
+    await_retirement(&h.fixture, cx).await;
 }
 
 #[gpui_kit::test]
