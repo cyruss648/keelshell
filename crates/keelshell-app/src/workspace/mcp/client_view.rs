@@ -23,8 +23,8 @@ impl Workspace {
                 );
             } else {
                 view.mcp.status = Message::new(
-                    "此程序路径无法用于所选客户端模板；请检查完整应用路径及客户端的变量插值规则。",
-                    "This program path cannot be used in the selected client template. Check the full application path and the client's variable expansion rules.",
+                    "未复制模板，剪贴板未改动。请检查程序路径是否为非空 UTF-8 文本，并核对客户端的变量插值规则。",
+                    "Template not copied. Clipboard unchanged. Check for a nonempty UTF-8 path and review the client’s variable expansion rules.",
                 );
             }
             cx.notify();
@@ -40,8 +40,22 @@ impl Workspace {
                 return;
             }
             if let (Some(host), Some(executable)) = (&view.mcp.host, &view.mcp.executable) {
-                let Ok(configuration) = host.launch_environment_for_command(executable) else {
-                    return;
+                let configuration = match host.launch_environment_for_command(executable) {
+                    Ok(configuration) => configuration,
+                    Err(error) => {
+                        view.mcp.status = match error {
+                            keelshell_mcp::IpcFailure::InvalidConfiguration => Message::new(
+                                "未复制启动配置，剪贴板未改动。MCP 程序路径必须是非空 UTF-8 文本。",
+                                "Launch settings not copied. Clipboard unchanged. The MCP program path must be nonempty UTF-8.",
+                            ),
+                            _ => Message::new(
+                                "未复制启动配置，剪贴板未改动。请检查 MCP 监听状态。",
+                                "Launch settings not copied. Clipboard unchanged. Check the MCP listener.",
+                            ),
+                        };
+                        cx.notify();
+                        return;
+                    }
                 };
                 cx.write_to_clipboard(ClipboardItem::new_string(configuration));
                 view.mcp.status = Message::new(

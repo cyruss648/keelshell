@@ -132,7 +132,11 @@ Developers can [test the installed clients against a local fixture](docs/testing
 
 In the [Agent workflow](docs/product/REVIEWED_AGENT.md), you send each round, review each remote command, file read or existing-file replacement, and confirm the result before preparing the next round. Stopping the run or losing its original SSH session ends the workflow. An operation already sent can have an unknown outcome.
 
-**Let external agents use KeelShell:** KeelShell provides an MCP server. Its stdio companion connects to the running desktop application. You select the SSH sessions, tools, terminal fragments and directories an agent may access. Agents can read granted information or propose commands and complete replacements of existing UTF-8 files. KeelShell presents the complete target and content for review; clients cannot approve their own actions. Configuration and the eight tools are documented in the [external MCP guide](docs/product/EXTERNAL_MCP.md).
+**Let external agents use KeelShell**
+
+KeelShell provides an MCP server. Its stdio companion connects to the running desktop application. You select the SSH sessions, tools, terminal fragments and directories an agent may access. The panel shows your draft and active grants separately. After capturing another fragment, check the IDs to see which one the client can still read.
+
+Agents can read granted information or propose commands and complete replacements of existing UTF-8 files. During review, you can distinguish control characters from literal escape sequences and check how the original and replacement files end. Only the desktop user can approve a proposal. The [external MCP guide](docs/product/EXTERNAL_MCP.md) covers configuration and all eight tools.
 
 The two entry points have separate configuration. SSH and AI credentials are temporary by default; explicit persistence uses a vault encrypted with a master password. Profile exports exclude local credentials and host-trust records. See [AI design plan](docs/product/DESIGN_AND_AGENT_PLAN.md) and the [connection library](docs/product/CONNECTION_LIBRARY.md).
 

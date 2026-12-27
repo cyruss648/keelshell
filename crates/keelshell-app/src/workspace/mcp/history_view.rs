@@ -116,6 +116,11 @@ impl Workspace {
                                     .overflow_x_scroll()
                                     .child(identity),
                             )
+                            .child(super::view::proposal_note(
+                                "mcp-unknown-review-note",
+                                &action.proposal,
+                                cx,
+                            ))
                             .child(
                                 div()
                                     .id("mcp-unknown-review-content")

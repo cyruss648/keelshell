@@ -56,8 +56,19 @@ impl server::Handler for Peer {
             .map_err(|_| russh::Error::Disconnect)?
             .push(data.to_vec());
         session.channel_success(id)?;
-        session.data(id, b"fixture stdout\n\x1b[31mraw".to_vec())?;
-        session.extended_data(id, 1, b"fixture stderr".to_vec())?;
+        if data == b"fixture-mcp-output-exact" || data == b"fixture-mcp-output-long" {
+            // Both outputs end their first 4096 scalars with a Unicode tag
+            // and a real ellipsis. Only the second has any omitted content.
+            let mut text = "a ".repeat(2047);
+            text.push_str("\u{e007f}…");
+            if data == b"fixture-mcp-output-long" {
+                text.push('尾');
+            }
+            session.data(id, text.into_bytes())?;
+        } else {
+            session.data(id, b"fixture stdout\n\x1b[31mraw".to_vec())?;
+            session.extended_data(id, 1, b"fixture stderr".to_vec())?;
+        }
         if data == b"hold" {
             return Ok(());
         }

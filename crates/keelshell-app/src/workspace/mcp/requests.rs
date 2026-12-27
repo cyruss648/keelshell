@@ -103,7 +103,7 @@ impl Workspace {
                         route,
                         state: ActionState::PendingReview,
                         unknown_acknowledged: false,
-                        output: String::new(),
+                        output: ActionOutput::default(),
                         session: target.session.clone(),
                     });
                     cx.notify();

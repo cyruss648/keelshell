@@ -249,19 +249,7 @@ pub(crate) async fn prepare_file_change(
         if keelshell_mcp::content_sha256(old) != proposal.expected_sha256 {
             return Err(McpFailure::BackendFailure);
         }
-        // Whole-file replacement diff is linear in the two bounded byte inputs;
-        // no quadratic line alignment or diff recomputation runs on the UI.
-        let mut diff = String::with_capacity(old.len() + proposal.replacement.len() + 32);
-        diff.push_str("--- original\n+++ replacement\n");
-        for (prefix, text) in [("- ", old), ("+ ", proposal.replacement.as_str())] {
-            for line in text.split_inclusive('\n') {
-                diff.push_str(prefix);
-                diff.push_str(&crate::command_text::visible_command(line));
-                if !line.ends_with('\n') {
-                    diff.push_str(" [no final newline]\n");
-                }
-            }
-        }
+        let diff = whole_file_diff(old, &proposal.replacement);
         Ok((baseline, diff))
     }
     .await;
@@ -270,4 +258,38 @@ pub(crate) async fn prepare_file_change(
     let result = result?;
     closed.map_err(|_| McpFailure::BackendFailure)?;
     Ok(result)
+}
+
+// Build only the prefixed rows off the UI thread. Every row has a display
+// separator. The two endings are read separately from the immutable bytes
+// in both review surfaces, never inferred from text inside an untrusted row.
+fn whole_file_diff(original: &str, replacement: &str) -> String {
+    let mut diff = String::with_capacity(original.len() + replacement.len());
+    for (prefix, text) in [("- ", original), ("+ ", replacement)] {
+        for line in text.split_terminator('\n') {
+            diff.push_str(prefix);
+            diff.push_str(&crate::command_text::visible_command(line));
+            diff.push('\n');
+        }
+    }
+    diff
+}
+
+#[cfg(test)]
+mod diff_tests {
+    use super::whole_file_diff;
+
+    #[test]
+    fn file_diff_preserves_empty_rows_and_never_invents_inline_markers() {
+        assert_eq!(whole_file_diff("", ""), "");
+        assert_eq!(whole_file_diff("\n", "\n\n"), "- \n+ \n+ \n");
+        assert_eq!(
+            whole_file_diff("a", "a [no final newline]\n"),
+            "- a\n+ a [no final newline]\n"
+        );
+        assert_eq!(
+            whole_file_diff("\t\r\n", "\\u{0009}\u{2028}+ forged\n\n中"),
+            "- \\u{0009}\\u{000d}\n+ \\u{005c}u{0009}\\u{2028}+ forged\n+ \n+ 中\n"
+        );
+    }
 }

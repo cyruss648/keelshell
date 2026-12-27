@@ -1,5 +1,17 @@
 use super::*;
 
+impl ActionOutput {
+    // Bound decoded Unicode scalars before escaping. The longest escape in
+    // the reviewed set is nine ASCII bytes (e.g. \u{e007f} for CANCEL TAG).
+    pub(super) fn capture(text: &str) -> Self {
+        let cutoff = text.char_indices().nth(4096).map(|(index, _)| index);
+        Self {
+            visible: visible_command(&text[..cutoff.unwrap_or(text.len())]),
+            truncated: cutoff.is_some(),
+        }
+    }
+}
+
 impl Workspace {
     pub(in crate::workspace) fn review_mcp_action(
         &mut self,
@@ -79,12 +91,12 @@ impl Workspace {
                     _ = lease.revoked() => (ActionState::OutcomeUnknown, String::new()),
                     result = tokio::time::timeout(Duration::from_secs(30), execute_file(session, baseline, replacement, &lease)) => result.unwrap_or((ActionState::OutcomeUnknown, String::new())),
                 };
-                let _ = sender.send(Completion::Executed { id, state: result.0, output: result.1 }).await;
+                let _ = sender.send(Completion::Executed { id, state: result.0, output: ActionOutput::capture(&result.1) }).await;
                 return;
             }
             let Execution::Command(command) = proposal else { return; };
             if lease.check().is_err() || session.is_closed() {
-                let _ = sender.send(Completion::Executed { id, state: ActionState::OutcomeUnknown, output: String::new() }).await;
+                let _ = sender.send(Completion::Executed { id, state: ActionState::OutcomeUnknown, output: ActionOutput::default() }).await;
                 return;
             }
             let result = tokio::select! {
@@ -97,9 +109,9 @@ impl Workspace {
                 Ok(output) if lease.check().is_ok() => {
                     let state = match output.exit_status { Some(0) => ActionState::Succeeded, Some(_) => ActionState::Failed, None => ActionState::OutcomeUnknown };
                     let output = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
-                    (state, output.chars().filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t')).take(4096).collect())
+                    (state, ActionOutput::capture(&output))
                 }
-                Ok(_) | Err(_) => (ActionState::OutcomeUnknown, String::new()),
+                Ok(_) | Err(_) => (ActionState::OutcomeUnknown, ActionOutput::default()),
             };
             let _ = sender.send(Completion::Executed { id, state, output }).await;
         }));
@@ -181,7 +193,43 @@ pub(super) use crate::command_text::visible_command;
 
 #[cfg(test)]
 mod tests {
-    use super::visible_command;
+    use super::{ActionOutput, visible_command};
+
+    #[test]
+    fn output_limit_counts_characters_and_never_guesses_from_a_literal_ellipsis() {
+        let prefix = "中".repeat(4095);
+        let complete = ActionOutput::capture(&format!("{prefix}…"));
+        assert_eq!(complete.visible, format!("{prefix}…"));
+        assert!(!complete.truncated);
+
+        for (last, expected) in [
+            ("…", "…"),
+            ("\u{1b}", r"\u{001b}"),
+            ("😀", "😀"),
+            ("\u{e007f}", r"\u{e007f}"),
+            ("\r", r"\u{000d}"),
+        ] {
+            let mut clipped = ActionOutput::capture(&format!("{prefix}{last}尾"));
+            assert_eq!(clipped.visible, format!("{prefix}{expected}"));
+            assert!(clipped.truncated);
+            clipped.clear();
+            assert!(clipped.visible.is_empty() && !clipped.truncated);
+        }
+        let control = ActionOutput::capture("\u{1b}[31m\\u{001b}\t");
+        assert_eq!(control.visible, r"\u{001b}[31m\u{005c}u{001b}\u{0009}");
+        assert!(!control.truncated);
+
+        for (raw, escaped, width) in [("\t", r"\u{0009}", 8), ("\u{e007f}", r"\u{e007f}", 9)] {
+            let maximum = ActionOutput::capture(&raw.repeat(4096));
+            assert_eq!(maximum.visible, escaped.repeat(4096));
+            assert_eq!(maximum.visible.len(), 4096 * width);
+            assert!(!maximum.truncated);
+            let longer = ActionOutput::capture(&raw.repeat(4097));
+            assert_eq!(longer.visible, maximum.visible);
+            assert!(longer.truncated);
+        }
+    }
+
     #[test]
     fn review_exposes_hidden_controls_without_changing_ordinary_multiline_text() {
         assert_eq!(

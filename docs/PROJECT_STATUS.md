@@ -2,11 +2,20 @@
 
 更新日期为 2026-12-27。
 
-持续改造见[评审改造方案](REMEDIATION_PLAN.md)、[首批进度记录](testing/records/2026-12-26-full-review-remediation.md)和[当前验收记录](testing/records/2026-12-27-cli-auth-and-ipc-signals.md)。
+持续改造见[评审改造方案](REMEDIATION_PLAN.md)、[首批进度记录](testing/records/2026-12-26-full-review-remediation.md)和[当前验收记录](testing/records/2026-12-27-mcp-review-and-grants.md)。
 
 本文是 KeelShell 的功能级状态总表。它把源码实现、专项测试、限定原生观察和完整产品验收分开记录，方便新的 AI 会话直接接续。精确命令、原始输出和截图仍以 `docs/testing/records/` 为准，设计决定以 `docs/adr/` 为准，产品行为以 `docs/product/` 为准。
 
 ## 当前总览
+
+### 第 22 轮 审核内容和生效权限
+
+[第 22 轮](testing/records/2026-12-27-mcp-review-and-grants.md)区分控制字符和同形字面文本，单列文件末尾、输出截断与当前授权。
+受控测试核对了旧授权、重新捕获的片段和复制失败时的剪贴板内容。
+桌面新增 12 项测试。两平台实装回环合计 24 次，包含 4 次响应头前取消和 4 次认证拒绝。
+本机 3,822 项通过、91 项忽略。macOS 中英文各完成两种窗宽的原生授权与退出，另两次未完成的尝试已收尾。
+Linux 外部 Codex 正常终答后服务端只观察到输入截断。详见[分层回执](testing/records/2026-12-27-mcp-review-and-grants-evidence.json)。
+写入前能力检查和未出现提案时的片段转义说明按[改造计划](REMEDIATION_PLAN.md#1110-p1-04-审核和授权反馈)接续。
 
 ### 第 21 轮 实装拒绝与 Unix 信号
 

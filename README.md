@@ -126,7 +126,11 @@ Shift_JIS 和 Windows-1252。选项只用于下一次打开，当前文档保持
 
 在应用内的 [Agent 工作流](docs/product/REVIEWED_AGENT.md)中，你发送每轮请求，逐项审核远程命令、文件读取和已有文件替换，确认结果后再准备下一轮。停止任务或失去原 SSH 会话会撤销该流程，已发出的操作可能留下未知结果。
 
-**让外部智能体使用 KeelShell**：KeelShell 提供 MCP 服务端，stdio 伴随程序连接正在运行的桌面应用。你选择可访问的 SSH 会话、工具、终端片段和目录。外部智能体可以读取授权信息，或提交命令、现有 UTF-8 文件替换提案；完整目标与内容在 KeelShell 中审阅，客户端不能自行批准。配置与八项工具见[对外 MCP 指南](docs/product/EXTERNAL_MCP.md)。
+**让外部智能体使用 KeelShell**
+
+KeelShell 提供 MCP 服务端，stdio 伴随程序连接正在运行的桌面应用。你选择可访问的 SSH 会话、工具、终端片段和目录。面板分别列出授权草案与当前有效权限。重新捕获片段后，可以通过编号确认客户端仍能读取哪一份。
+
+外部智能体可以读取授权信息，或提交命令和现有 UTF-8 文件的完整替换提案。审核时可区分控制字符与字面转义文本，并单独核对原文和替换内容的末尾换行。只有桌面用户可以批准。配置与八项工具见[对外 MCP 指南](docs/product/EXTERNAL_MCP.md)。
 
 这两个入口独立配置。SSH 与 AI 凭据默认临时使用，明确保存时进入主密码加密凭据库；配置导出不携带本机凭据或主机信任。详见[AI 设计计划](docs/product/DESIGN_AND_AGENT_PLAN.md)及[连接库](docs/product/CONNECTION_LIBRARY.md)。
 

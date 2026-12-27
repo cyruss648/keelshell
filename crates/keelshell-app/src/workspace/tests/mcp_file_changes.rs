@@ -388,6 +388,79 @@ async fn mcp_file_proposal_requires_separate_grant_and_exact_baseline_without_le
 }
 
 #[gpui_kit::test]
+async fn mcp_file_endings_are_independent_of_literal_rows_in_both_languages(
+    cx: &mut TestAppContext,
+) {
+    let h = Harness::new(cx);
+    let target = grant_files(&h, true, cx).await;
+    let path = "/approved/中文.txt";
+    let original = "受控中文\n";
+    for (replacement, added, zh, en) in [
+        ("a", "+ a\n", "无末尾换行", "no final newline"),
+        ("a\n", "+ a\n", "LF", "LF"),
+        (
+            "a [no final newline]\n",
+            "+ a [no final newline]\n",
+            "LF",
+            "LF",
+        ),
+        ("a\r\n", "+ a\\u{000d}\n", "CRLF", "CRLF"),
+        ("a\r", "+ a\\u{000d}\n", "仅 CR", "CR only"),
+        ("", "", "内容为空", "empty"),
+    ] {
+        let id = propose_file(&h, target, path, original, replacement, cx).await;
+        open_review(&h, id, cx);
+        cx.update_window(h.fixture.window, |_, window, cx| {
+            for (language, expected) in [
+                (
+                    Language::ZhCn,
+                    format!("- 原文末尾 · LF    + 替换后末尾 · {zh}\n"),
+                ),
+                (
+                    Language::En,
+                    format!("- Original ending · LF    + Replacement ending · {en}\n"),
+                ),
+            ] {
+                i18n::set_language(language, cx);
+                window.render_frame(cx);
+                let note = window.find("mcp-file-review-note");
+                let status = note.label().checked_option("separate file endings");
+                assert!(status.starts_with(&expected));
+                assert!(status.contains(r"\u{005c}"));
+                let rows = format!("- 受控中文\n{added}");
+                assert_eq!(
+                    window.find("mcp-file-review-diff").label(),
+                    Some(rows.as_str())
+                );
+            }
+            window.click("mcp-file-review-reject", cx);
+            window.render_frame(cx);
+            let card = window.find(format!("mcp-review-note-{id}"));
+            assert!(
+                card.label()
+                    .checked_option("rejected file row")
+                    .starts_with(&format!(
+                        "- Original ending · LF    + Replacement ending · {en}\n"
+                    ))
+            );
+        })
+        .checked("review and reject the exact content without writing");
+        assert!(matches!(
+            h.fixture
+                .workspace
+                .read_with(cx, |view, _| view.mcp_test_state(id)),
+            Some(ActionState::Rejected)
+        ));
+    }
+    assert_eq!(
+        h.files.filesystem.transfer_writes_started(),
+        h.initial_writes
+    );
+    assert_eq!(bytes(&h, path, cx), original.as_bytes());
+    assert!(h.command.requests().is_empty());
+}
+
+#[gpui_kit::test]
 async fn mcp_file_human_approval_writes_exact_bytes_once_and_read_hash_matches(
     cx: &mut TestAppContext,
 ) {
@@ -402,7 +475,7 @@ async fn mcp_file_human_approval_writes_exact_bytes_once_and_read_hash_matches(
         .await
         .checked("review complete content");
     assert_eq!(read["sha256"], content_sha256("受控中文\n"));
-    let replacement = "replacement\0中文\nno final newline";
+    let replacement = "replacement\0中文\\u{0000}\nno final newline";
     let id = propose_file(
         &h,
         target,
@@ -418,6 +491,10 @@ async fn mcp_file_human_approval_writes_exact_bytes_once_and_read_hash_matches(
         h.initial_writes
     );
     cx.update_window(h.fixture.window, |_, window, cx| {
+        assert_eq!(
+            window.find("mcp-file-review-diff").label(),
+            Some("- 受控中文\n+ replacement\\u{0000}中文\\u{005c}u{0000}\n+ no final newline\n")
+        );
         window.click("mcp-file-review-approve", cx);
     })
     .checked("human confirms exact file review");
@@ -784,7 +861,7 @@ async fn mcp_file_review_compact_languages_themes_has_complete_diff_and_fixed_bu
             diff.lines().filter(|line| *line == "+ replacement").count(),
             4000
         );
-        assert!(diff.ends_with("+ 最后一行\\u{202e} [no final newline]\n"));
+        assert!(diff.ends_with("+ 最后一行\\u{202e}\n"));
     });
     open_review(&h, id, cx);
     cx.simulate_window_resize(h.fixture.window, size(px(900.), px(580.)));
@@ -806,6 +883,16 @@ async fn mcp_file_review_compact_languages_themes_has_complete_diff_and_fixed_bu
                 assert_eq!(
                     window.find("mcp-file-review-path").label(),
                     Some(path.as_str())
+                );
+                let note = window.find("mcp-file-review-note");
+                assert!(
+                    note.label()
+                        .checked_option("complete file endings")
+                        .starts_with(i18n::t(
+                            cx,
+                            "- 原文末尾 · LF    + 替换后末尾 · 无末尾换行\n",
+                            "- Original ending · LF    + Replacement ending · no final newline\n"
+                        ))
                 );
                 let viewport = window.find("mcp-file-review-scroll").bounds();
                 let footer = window.find("mcp-file-review-footer").bounds();

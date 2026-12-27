@@ -28,6 +28,18 @@ impl Target {
     }
 }
 
+#[derive(Default)]
+struct ActionOutput {
+    visible: String,
+    truncated: bool,
+}
+
+impl ActionOutput {
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
 struct Action {
     proposal: ReviewedProposal,
     lease: SessionAuthorization,
@@ -39,7 +51,7 @@ struct Action {
     // A human may release the close hold after checking the remote outcome.
     // This never upgrades OutcomeUnknown or authorizes a retry.
     unknown_acknowledged: bool,
-    output: String,
+    output: ActionOutput,
     session: keelshell_session::SshSession,
 }
 
@@ -103,7 +115,7 @@ enum Completion {
     Executed {
         id: uuid::Uuid,
         state: ActionState,
-        output: String,
+        output: ActionOutput,
     },
 }
 
@@ -297,6 +309,29 @@ impl McpState {
         while self.results.try_recv().is_ok() {}
         while let Ok(request) = self.requests.try_recv() {
             let _ = request.reply.send(Err(McpFailure::Disabled));
+        }
+    }
+
+    // A rejected draft never changes the listener or the published permissions.
+    fn grant_failure(&self, zh: &str, en: &str) -> Message {
+        if self
+            .host
+            .as_ref()
+            .is_some_and(|host| !host.listener_stopped())
+        {
+            Message::new(
+                format!(
+                    "本次授权变更未生效，原有授权仍有效。持有原配置的客户端仍可使用原授权工具。{zh}"
+                ),
+                format!(
+                    "Grant change failed. Existing grants remain active. Clients with the previous settings can still use the tools already granted. {en}"
+                ),
+            )
+        } else {
+            Message::new(
+                format!("授权未启用。{zh}"),
+                format!("Grant not enabled. {en}"),
+            )
         }
     }
 
@@ -595,7 +630,7 @@ impl Workspace {
                             deadline: Instant::now() + Duration::from_secs(300),
                             state: ActionState::PendingReview,
                             unknown_acknowledged: false,
-                            output: String::new(),
+                            output: ActionOutput::default(),
                             session,
                         });
                         Ok(response)
@@ -618,15 +653,10 @@ impl Workspace {
                         self.mcp.targets.retain(|old| old.entity != target.entity);
                         self.mcp.targets.push(target);
                         self.apply_mcp_grants(cx);
-                    } else if self.mcp.host.is_some() {
-                        self.mcp.status = Message::new(
-                            "本次授权变更未生效，原有授权仍有效。请核对会话和远程目录的实际路径。",
-                            "Grant change failed. Existing grants remain active. Check the session and canonical remote path.",
-                        );
                     } else {
-                        self.mcp.status = Message::new(
-                            "授权未启用。请核对会话和远程目录的实际路径。",
-                            "Grant not enabled. Check the session and canonical remote path.",
+                        self.mcp.status = self.mcp.grant_failure(
+                            "请核对会话和远程目录的实际路径。",
+                            "Check the session and canonical remote path.",
                         );
                     }
                     cx.notify();
@@ -658,8 +688,8 @@ impl Workspace {
                                 )
                             } else {
                                 Message::new(
-                                    "授权已启用，但未找到同目录 MCP 程序；请先构建或安装完整应用。",
-                                    "Grant enabled, but the companion MCP program is missing; build or install the complete application first.",
+                                    "授权已启用，但无法复制配置。请检查同目录 MCP 程序、执行权限和 UTF-8 路径。",
+                                    "Grant enabled. Copy unavailable. Check the bundled MCP program, its execute permissions and its UTF-8 path.",
                                 )
                             };
                         }
@@ -705,6 +735,8 @@ impl Workspace {
 }
 
 mod client_view;
+#[cfg(test)]
+mod grant_feedback_tests;
 mod grants;
 mod history;
 mod history_view;
@@ -724,7 +756,7 @@ impl Workspace {
             .try_recv()
             .unwrap_or_else(|error| panic!("actual completed exec packet: {error}"));
         assert!(
-            matches!(&packet, Completion::Executed { id: actual, state: ActionState::Succeeded, output } if *actual == id && !output.is_empty())
+            matches!(&packet, Completion::Executed { id: actual, state: ActionState::Succeeded, output } if *actual == id && !output.visible.is_empty())
         );
         self.mcp
             .result_sender
@@ -909,7 +941,7 @@ impl Workspace {
                 .try_send(Completion::Executed {
                     id,
                     state: ActionState::Succeeded,
-                    output: "must not publish after lease loss".into(),
+                    output: ActionOutput::capture("must not publish after lease loss"),
                 })
                 .unwrap_or_else(|error| panic!("owned completion fixture: {error}"));
         }
@@ -920,6 +952,6 @@ impl Workspace {
             .actions
             .iter()
             .find(|action| action.proposal.id() == id)
-            .map(|action| action.output.as_str())
+            .map(|action| action.output.visible.as_str())
     }
 }

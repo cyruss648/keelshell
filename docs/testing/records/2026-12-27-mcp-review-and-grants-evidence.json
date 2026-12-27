@@ -1,0 +1,1024 @@
+{
+  "ai_manifest": {
+    "count": 50,
+    "sha256": "0b4e5c931d0ea210380486f686004e4d16c9099795cebb87af3f0306f2c2fe2f"
+  },
+  "business_acceptance": false,
+  "changed_input_sha256": "8b6fc9a5f07f098ea1ea7492d7dc2482ea112b55a8b55ce2513006daa2b3a277",
+  "desktop_grants": {
+    "all_exit_reviews_zero_sessions_and_drafts": true,
+    "all_processes_reaped": true,
+    "controlled_ssh": true,
+    "credentials_copied": false,
+    "external_clients_launched": false,
+    "human_decision_verified": false,
+    "incomplete_ui_runs": [
+      {
+        "channels": 12,
+        "control": "wheel_no_movement_partial_revoke",
+        "frame_pt": [
+          900,
+          613
+        ],
+        "language": "en",
+        "monitor_requests": 10,
+        "observation_sha256": "5cfe7ff1883514f91af3a0e6a7e48ff90dd2aaffc5a3e72baca108dfad6684f8",
+        "process_sha256": "c7e32e80b6196aba32dbaec9ed69817b783451b7f95050e95725ef94d49db503",
+        "retirement_sha256": "f02a8a40b57937361753c13da4b6f852dd70bc74a18f9936794c27ae78cf4a5f",
+        "revoked_all_on_exit": true,
+        "sftp_initializations": 1,
+        "ui_check_completed": false
+      },
+      {
+        "channels": 40,
+        "control": "drag_coordinate_calibration",
+        "frame_pt": [
+          900,
+          613
+        ],
+        "language": "en",
+        "monitor_requests": 38,
+        "observation_sha256": "2b16fe8c6b57c33e205e9ddba7d9104c057088292aba08cb5fa7d8d2007942a5",
+        "process_sha256": "4f4c97786525cff21a074eaacc58585ba013a1fca93d3343bcd0b37c1a212292",
+        "retirement_sha256": "21831e277721a8b1f111d868855f2d655be69f9be07f642d3b78bdfad2d069bf",
+        "revoked_all_on_exit": true,
+        "sftp_initializations": 1,
+        "ui_check_completed": false
+      }
+    ],
+    "isolated_test_profiles": true,
+    "level": "partial_S4",
+    "native_file_review_verified": false,
+    "native_fragment_access_verified": false,
+    "package_installed": false,
+    "platform": "macos_arm64",
+    "process_supervisor_observes_ui": false,
+    "runs": [
+      {
+        "button_presses": 26,
+        "channels": 8,
+        "drag_verified": false,
+        "feedback_height_pt": 47.0,
+        "frame_pt": [
+          1440,
+          933
+        ],
+        "language": "en",
+        "list_only_during_rejection": true,
+        "monitor_requests": 6,
+        "observation_sha256": "dadbddc897a64699f186d471452def4041ed0204622b8f4d93fd0a71bb9c614c",
+        "observed_states": 25,
+        "process_sha256": "350cf82e109a3c8078e6ad4506569e285bbcf647fa2e5827cc39342ceb98dce2",
+        "sftp_initializations": 1,
+        "template_button_displacement_pt": 0,
+        "window_image_sha256": {}
+      },
+      {
+        "button_presses": 26,
+        "channels": 6,
+        "drag_verified": false,
+        "feedback_height_pt": 27.0,
+        "frame_pt": [
+          1440,
+          933
+        ],
+        "language": "zh-CN",
+        "list_only_during_rejection": true,
+        "monitor_requests": 4,
+        "observation_sha256": "d953234677d6650ba47a14a4363a6b5acd392eb010c6798603493c1b0dbd107e",
+        "observed_states": 25,
+        "process_sha256": "4c350f27f35d7fe95647e373df3f4c37c9bbbbb3333af68db89e341c6ad2b39d",
+        "sftp_initializations": 1,
+        "template_button_displacement_pt": 0,
+        "window_image_sha256": {}
+      },
+      {
+        "button_presses": 26,
+        "channels": 8,
+        "drag_verified": true,
+        "feedback_height_pt": 47.0,
+        "frame_pt": [
+          900,
+          613
+        ],
+        "language": "en",
+        "list_only_during_rejection": true,
+        "monitor_requests": 6,
+        "observation_sha256": "1af50257bccb70d1ce74512c2e87704ae140db92bf15557549f59a8a2a6a5f61",
+        "observed_states": 26,
+        "process_sha256": "d7aa5bc58c70799edd223fea46853b3c3c038b599279f431db37170bd5c8e8f4",
+        "sftp_initializations": 1,
+        "template_button_displacement_pt": 208.5,
+        "window_image_sha256": {
+          "bottom": "ec33d624e7782f6052b33de393da0d4b0423aedc4997d865ce26b5b45bcc5063",
+          "top": "4bbb25ad894a4c4b0b3e1cf8c8263a7bcf51c244eab0bd855af5eb7755d7fdf8"
+        }
+      },
+      {
+        "button_presses": 26,
+        "channels": 8,
+        "drag_verified": true,
+        "feedback_height_pt": 27.0,
+        "frame_pt": [
+          900,
+          613
+        ],
+        "language": "zh-CN",
+        "list_only_during_rejection": true,
+        "monitor_requests": 6,
+        "observation_sha256": "9d4d4b18a01b87855ef25a9b73376c6f26c9d5df8d0f47ed54028cb41edbd203",
+        "observed_states": 26,
+        "process_sha256": "1454bde86bd9e26238c20ab03b3fa91fb9a23a4110150689c2681e716cf20ad9",
+        "sftp_initializations": 1,
+        "template_button_displacement_pt": 148.5,
+        "window_image_sha256": {
+          "bottom": "a264c4d260c925db5538edb8133bc9b459d494a70fa9817af8955e8f850fe48f",
+          "top": "08358291cf67838254d6a52f200b4e7e2260f5fc0fccf7c551c616b661ef56b5"
+        }
+      }
+    ],
+    "transport_peer_sha256": "ac476cac477d97d59ac3cffbd13d366c8e4944395db64d4b15d8531b2fccf5e5",
+    "ui_observer": "pid_bound_accessibility"
+  },
+  "external_provider_executed": false,
+  "inputs_changed": {
+    "crates/keelshell-app/src/command_text.rs": "1298a1d42623e34d0a8020d23cc4791419799ac6233f04c615d308802d33108b",
+    "crates/keelshell-app/src/mcp_bridge.rs": "cdb1b0f34a0c48f723500ac2d3dec539f7a66510baaf8502eef2d08e582d9312",
+    "crates/keelshell-app/src/workspace/mcp.rs": "5099ed2f10267de616b1fbf4b45115c38ec9e4ad6f7f5b23331ce4651ac8ad96",
+    "crates/keelshell-app/src/workspace/mcp/client_view.rs": "884b2194d3baf4d300bb3e6205ed654071b27af750612b9cee3b082cee9d7d18",
+    "crates/keelshell-app/src/workspace/mcp/grant_feedback_tests.rs": "bed2383583e78030dd09cea742ae66639826f284bab9749831d3e165d5526d96",
+    "crates/keelshell-app/src/workspace/mcp/grants.rs": "0475bfd927fa5d7475b5678839640cddabda0dc973179b75915e0c37c4dff642",
+    "crates/keelshell-app/src/workspace/mcp/history_view.rs": "e26a60db81aa80a84d498b57342d4dce9c2eb78a7e644628bfe475838e31ec4b",
+    "crates/keelshell-app/src/workspace/mcp/requests.rs": "2e4c65d6a1dad485cbd01b384bf4a406932241a431a913e0c9cdf6a9debf0b81",
+    "crates/keelshell-app/src/workspace/mcp/review.rs": "2a9ce2ff908758b21635250d6d748d4d086934102eb7bb8e9105653255e818d6",
+    "crates/keelshell-app/src/workspace/mcp/view.rs": "90ff1da1389c3460db9afbb738ce4424c17806a85cedec73694d398ddca960e5",
+    "crates/keelshell-app/src/workspace/tests/batch_peer.rs": "4d7141ddfa17731627d54feb4cfe49d3290758b8baa8e601230b0799fb6e370c",
+    "crates/keelshell-app/src/workspace/tests/mcp_action_history.rs": "c18f58490ba4f000d58050c1c11ad3414b6621093f737db1b0ee7c02fb77e5ad",
+    "crates/keelshell-app/src/workspace/tests/mcp_file_changes.rs": "ab0d4d7218716dc6d897a2e2ad31d7e655b4d78b3b7b1cb70a68bc0f392e9859",
+    "crates/keelshell-app/src/workspace/tests/mcp_file_unknown_history.rs": "8f79e15ecfdc3518f127d988bea78663aac98ccea4899dea649b590f2df72214",
+    "crates/keelshell-app/src/workspace/tests/mcp_worker_retirement.rs": "b8decd391dcb99affe5e9b1094664d8c9a59bc23d406b09e6b0685506b3d730f"
+  },
+  "installed_clients": {
+    "counts": {
+      "authentication_denial_reviewed_inputs": 4,
+      "authentication_denial_tests": 4,
+      "authentication_rejections": 2,
+      "cancelled_and_disconnected": 8,
+      "early_cancellation_tests": 4,
+      "early_cancelled_and_disconnected": 4,
+      "early_disconnection_limit_us": 5000000,
+      "installed_tests": 16,
+      "reviewed_input_tests": 6,
+      "reviewed_input_validated": 20
+    },
+    "cross_sha256": "ec57acbe7c4daeb3a2199cbc42cd554d2ed28e5fbb12b915b21e1ad9a9205175",
+    "level": "S2",
+    "platforms": {
+      "darwin": {
+        "architecture": "arm64",
+        "cold": true,
+        "denials": [
+          {
+            "kind": "Codex",
+            "observed": {
+              "additional_connection": false,
+              "cancellation_requested": false,
+              "classification": "InferenceFailed",
+              "explicit_auth": true,
+              "health_probes": 0,
+              "posts": 1,
+              "protocol_completed": false,
+              "protocol_started": true,
+              "result_and_close_confirmed": true,
+              "reviewed_input": true,
+              "scratch_empty": true,
+              "stages_valid": true,
+              "status_401_written": true,
+              "text_absent": true
+            },
+            "outer_root_removed": true,
+            "probe_version": "0.180.0",
+            "receipt_sha256": "47431d13b3645b8438695968f006dabebd6be295a14d6d23b6dd643dd1bfabe6",
+            "synthetic_login_unchanged": true,
+            "temporary_empty": true
+          },
+          {
+            "kind": "ClaudeCode",
+            "observed": {
+              "additional_connection": false,
+              "cancellation_requested": false,
+              "classification": "InferenceFailed",
+              "explicit_auth": true,
+              "health_probes": 0,
+              "posts": 1,
+              "protocol_completed": false,
+              "protocol_started": true,
+              "result_and_close_confirmed": true,
+              "reviewed_input": true,
+              "scratch_empty": true,
+              "stages_valid": true,
+              "status_401_written": true,
+              "text_absent": true
+            },
+            "outer_root_removed": true,
+            "probe_version": "2.1.358",
+            "receipt_sha256": "34298ed8fcb00f9855da18125fddfee95021d073171f3fa7bd40bbcc7dc77859",
+            "synthetic_login_unchanged": true,
+            "temporary_empty": true
+          }
+        ],
+        "early_disconnect_us": {
+          "ClaudeCode": 5342,
+          "Codex": 7247
+        },
+        "executables_sha256": {
+          "claude": "82c0947e258f28cc8531d6d37fb367f06f2731c9bc06368a54038250c34b8d89",
+          "codex": "80203a1d83c9e8ec14ae4089f33adc3cd0d9df1007498cb129f14b2fe811316c",
+          "local_agent_cli": "5e349cbe03e0bfb2c488e9cca6005df3b0615ff4c58ed0c74c1bd85ee3f31eea",
+          "local_agent_directory_process": "cbd15ed57e3c30f1c99b9d9f9f3c1eabcb6b8a7cbd6fe827499d9604148b47d2"
+        },
+        "passed_answers": 4,
+        "passed_before_headers": 2,
+        "passed_denials": 2,
+        "passed_first_text_cancellations": 4,
+        "report_sha256": "c25db0298bc76279d4aa937d65722808c55c7ff1cf102ce71bde021b737cfa94",
+        "status_sha256": "a5ac628699188898f891aea928b686d9ffcfc0d20d380ad08ce061e5b89b3a88",
+        "temporary_roots_empty": true,
+        "unique_receipts": 12
+      },
+      "linux": {
+        "architecture": "aarch64",
+        "cold": true,
+        "denials": [
+          {
+            "kind": "Codex",
+            "observed": {
+              "additional_connection": false,
+              "cancellation_requested": false,
+              "classification": "InferenceFailed",
+              "explicit_auth": true,
+              "health_probes": 0,
+              "posts": 1,
+              "protocol_completed": false,
+              "protocol_started": true,
+              "result_and_close_confirmed": true,
+              "reviewed_input": true,
+              "scratch_empty": true,
+              "stages_valid": true,
+              "status_401_written": true,
+              "text_absent": true
+            },
+            "outer_root_removed": true,
+            "probe_version": "0.180.0",
+            "receipt_sha256": "47431d13b3645b8438695968f006dabebd6be295a14d6d23b6dd643dd1bfabe6",
+            "synthetic_login_unchanged": true,
+            "temporary_empty": true
+          },
+          {
+            "kind": "ClaudeCode",
+            "observed": {
+              "additional_connection": false,
+              "cancellation_requested": false,
+              "classification": "InferenceFailed",
+              "explicit_auth": true,
+              "health_probes": 0,
+              "posts": 1,
+              "protocol_completed": false,
+              "protocol_started": true,
+              "result_and_close_confirmed": true,
+              "reviewed_input": true,
+              "scratch_empty": true,
+              "stages_valid": true,
+              "status_401_written": true,
+              "text_absent": true
+            },
+            "outer_root_removed": true,
+            "probe_version": "2.1.358",
+            "receipt_sha256": "34298ed8fcb00f9855da18125fddfee95021d073171f3fa7bd40bbcc7dc77859",
+            "synthetic_login_unchanged": true,
+            "temporary_empty": true
+          }
+        ],
+        "early_disconnect_us": {
+          "ClaudeCode": 9554,
+          "Codex": 7983
+        },
+        "executables_sha256": {
+          "claude": "8e28298e689f84b8fbe66f09ecf9acade601a50383a2bf4631bb33dd1c21c401",
+          "codex": "d18547f82cd1c96d6610efd397cf313a64da3803bc2ee037fe20002ff65d624e",
+          "local_agent_cli": "09d64a96722cc1db417114ade6f7c45a9c759da0cb02f0e0a0f472b19e05d0ac",
+          "local_agent_directory_process": "cc9df724d490be33a2d23c7be5467aafe67539841975807d1b4aaa06da141859"
+        },
+        "passed_answers": 4,
+        "passed_before_headers": 2,
+        "passed_denials": 2,
+        "passed_first_text_cancellations": 4,
+        "report_sha256": "ada9ea2a27633cea9d79e1a526fd88964e107db1123e592167335a021f1f69fd",
+        "status_sha256": "caad80ece69e2c4690a35fcdd915607ade4cb6ebdc64bcaf5767a6e83e0b45d2",
+        "temporary_roots_empty": true,
+        "unique_receipts": 12
+      }
+    },
+    "real_provider_http_executed": false,
+    "user_login": false,
+    "versions": {
+      "ClaudeCode": "2.1.358",
+      "Codex": "0.180.0"
+    }
+  },
+  "linux_external_codex": {
+    "agent_grants": 0,
+    "client_exit": 0,
+    "client_intent": "UNKNOWN",
+    "client_sha256": "d18547f82cd1c96d6610efd397cf313a64da3803bc2ee037fe20002ff65d624e",
+    "client_version": "codex-cli 0.180.0",
+    "companion_exit": null,
+    "companion_sha256": "f47e9881308b9ca8359e8a5e43ad68817ecab510459fb6fc85afb0004fad58d3",
+    "containers_retired": 2,
+    "controls_passed": 6,
+    "controls_sha256": "f72c47a2fe2c44336170a65b8b7f007f04ba16d231c6eff3695d42852c6366ff",
+    "denied": true,
+    "forced": false,
+    "historical_companion": true,
+    "initial_shell_errors_before_observation": 2,
+    "level": "S2",
+    "local_model": true,
+    "model_posts": 2,
+    "normal_reply": true,
+    "observation": {
+      "companion_exited_while_cli_live": true,
+      "host_stops_after": 1,
+      "input": "truncated",
+      "input_after_companion_exit_confirmed": false,
+      "matched_read_cancellation": false,
+      "order": "input_observed_before_cli_exit",
+      "transport": {
+        "accepted": 1,
+        "authenticated": 1,
+        "authenticated_eofs": 0,
+        "cancellations": 0,
+        "host_stops": 0,
+        "invalid": 0,
+        "matching_cancellations": 0,
+        "read_failures": 0,
+        "record_failures": 0,
+        "released": 1,
+        "requests": 3,
+        "session_lists": 1,
+        "sftp_reads": 0,
+        "tool_calls": 1,
+        "truncations": 1
+      },
+      "typed_cancellation": "not_observed"
+    },
+    "observation_sha256": "2fdc7767c8d717c7dcf2eca2254ec096edf6e044e4bcbfe586f5c780fb4eb8a5",
+    "plan_sha256": "5b76d87bc3409dc8421b4172771bb567b65ad40cd970aed44ac90009b6272740",
+    "platform": "linux_aarch64",
+    "program_sha256": "b89a69b772d102bc08a397fa76497c158347831351d53b2880fb565dcef7b68b",
+    "public_sha256": "0a6c084b62f5b3dfcace3c9114bb10bec213929b29098819d57534e547f35191",
+    "public_sources": 25,
+    "status": "UNPROVEN",
+    "test_sha256": "bff2245bd259bc25e37e5721ea1d461051e423bc9aaed719db93b36edb6d52bb",
+    "test_sources": 28,
+    "tools": 8,
+    "user_login": false,
+    "validation_exit": 3
+  },
+  "local_macos_arm64": {
+    "added_passed": {
+      "count": 12,
+      "sha256": "967c4ba897b0d7791f6e53d5afb1bf5f7c8b536953da100b48c67ab42cfa96a9"
+    },
+    "linker_warning": "__eh_frame_over_16MiB",
+    "openssh_separate": {
+      "forwarding_openssh": {
+        "owned_processes_stopped": true,
+        "passed": 6,
+        "receipt_sha256": "5940ae0a5ea8db01021ac277f2d99ff266a1a94b97295bd4b6db49b7c60f972a",
+        "temporary_directory_removed": true,
+        "test_binary_sha256": "076df1f1c6595a129dcd3a64474ff5f542a65738ce12f961e23e521661623232",
+        "verified_test_list_sha256": "4ed188a67216ba772effc5f457e6b645c1fbb1a18451b814fe4ec474bd072119"
+      },
+      "openssh_interop": {
+        "owned_processes_stopped": true,
+        "passed": 18,
+        "receipt_sha256": "da33823f2912d2df04b33b982ba0c76438327c630b7c0e1a99779f21cc4ee2bc",
+        "temporary_directory_removed": true,
+        "test_binary_sha256": "2b272cc13d5f8a2e4b24318027ff9b0e0d1df105fa2a262ed7fdc6b8a609d5c5",
+        "verified_test_list_sha256": "f25832249278863710e6c53b0a09459fc9ef81c850eef598eba282bf10e681cb"
+      }
+    },
+    "owned_settings_checks": {
+      "executables_sha256": {
+        "keelshell-app": "a57be26506f2058ad1ce2dcf1bc2a7d91c855eeb61f87a26aaf87d0e7da7d432",
+        "local_agent_process": "c84c75d1ceb061ba1c9bdfa6fea4787e6351cf98e19075861daa92fc05c1d5c7"
+      },
+      "platform": "darwin",
+      "report_sha256": "f21a2de4b897c7acf7e68fcf06eb49059d91da85fc33481e97e77f6223281d02",
+      "runs": 3,
+      "scope": "gpui_owned_probe_fixtures",
+      "status": "passed",
+      "tests": [
+        "ai_settings::local_environment::independent_tests::independent_cli_probe_must_reject_observed_secret_metadata_before_any_job",
+        "ai_settings::local_environment::probe_admission_tests::probe_admission_legal_dual_cli_runs_only_owned_native_capability_probes",
+        "ai_settings::local_environment::reviewer_v2_tests::reviewer_v2_empty_model_and_hidden_incomplete_draft_allow_owned_capability_probe"
+      ],
+      "vendor_cli": false
+    },
+    "process_controllers": {
+      "catalog_rejections": 2,
+      "configured_descendants_released": 12,
+      "controller_suites_passed": 2,
+      "modes": {
+        "default": {
+          "abort": {
+            "claude_code": {
+              "connected_retries": 1,
+              "final_socket": "refused"
+            },
+            "codex": {
+              "connected_retries": 0,
+              "final_socket": "refused"
+            }
+          },
+          "raw_events": 662
+        },
+        "small_stack": {
+          "abort": {
+            "claude_code": {
+              "connected_retries": 0,
+              "final_socket": "refused"
+            },
+            "codex": {
+              "connected_retries": 0,
+              "final_socket": "refused"
+            }
+          },
+          "raw_events": 660
+        }
+      },
+      "normalized_events_per_mode": 660,
+      "observer_checked": true,
+      "readiness_checks_passed": 10
+    },
+    "repeat_checks": {
+      "basis": "independent invocations, script output, receipt identity and creation order; report content is deterministic",
+      "distinct_files": true,
+      "driver_output_sha256": [
+        "3b1a44fd6c74263143e337473bb2d6c76e976a729ed8f91089f3d1a1f0139dbc",
+        "3d8b127b1091f40ff29aefdb7cf44a5fc907fc07d4fa9ff5884ccf2ff57b0bf9",
+        "a908f742cdb8aaf9212f821c0a084b177edaebbd97a2671f47d0aafef3fc8a6d"
+      ],
+      "order": [
+        "companion",
+        "probe",
+        "staged_companion"
+      ],
+      "ordered_receipts_after_workspace": 9,
+      "passes_each": 3,
+      "trigger_scripts_sha256": [
+        "1382ad065d56105162cc99c86d3febe955beaacd7a793b447d29f835a9bb09b8",
+        "ddabacb836ddf9a0d7ab42e5ac1c185fa355bcacde797ead28c0c27cebf28f8d",
+        "c1d0ab86df374884a06daac2eb823fcf13d8fe88bb2df4fae64f7f99bf73d927"
+      ]
+    },
+    "run_companion": {
+      "app_is_test_program": true,
+      "executables_sha256": {
+        "keelshell-app": "a57be26506f2058ad1ce2dcf1bc2a7d91c855eeb61f87a26aaf87d0e7da7d432",
+        "keelshell-mcp": "ec894fbb3fa75489e4709ee1a3de36cc59ae784f6e48cf587629f8e3ce4f97ee"
+      },
+      "platform": "darwin",
+      "receipt_sha256": "44b8480efc038dbfdb9902dbd99a407d6f166c423f23748e9efbf15ca554ee4a",
+      "runs_after_workspace": 3,
+      "scope": "gpui_companion_owned_loopback",
+      "status": "passed",
+      "test": "workspace::tests::mcp::companion_process::mcp_companion_process_connects_to_granted_loopback_ssh"
+    },
+    "stage": {
+      "binary_inventory_sha256": "24cd509331683fef17611ef01caea91c4e6d8f927d1d036ce241c4206bcd09be",
+      "binary_sha256": "c86b099036fb7348503a07182eec4a03f1b6f066deb01a19c99d1d0fac6498c4",
+      "files_verified": 5,
+      "installed": false,
+      "manifest_sha256": "6f250aa1270b278980b2cdf2a50e7c74132105bdd6513b60dbb1017e66fa02e2",
+      "mcp_binary_sha256": "043a3723c849bdfe2292a93be548c05f101fae3f40c205b1729f19c419699406",
+      "signed_by_packaging_script": false,
+      "target": "aarch64-apple-darwin"
+    },
+    "staged_companion": {
+      "app_is_test_program": true,
+      "executables_sha256": {
+        "keelshell-app": "57ea23ebd6d099aebb92596d37afa9f648ae6671f15cf0e60b572e529ec2a3de",
+        "keelshell-mcp": "043a3723c849bdfe2292a93be548c05f101fae3f40c205b1729f19c419699406"
+      },
+      "platform": "darwin",
+      "receipt_sha256": "978741543853c87914202ef0de4e624776123198300343588184a02026614a18",
+      "runs_after_workspace": 3,
+      "scope": "workspace_test_app_staged_companion",
+      "status": "passed",
+      "test": "workspace::tests::mcp::companion_process::mcp_companion_process_connects_to_granted_loopback_ssh"
+    },
+    "targeted": {
+      "i": {
+        "filtered": 1614,
+        "ignored": 0,
+        "log_sha256": "8646161a67fca107726e590b23f1eef1c192d32324ec31f2b2861a497cf039bc",
+        "passed": 10
+      },
+      "j": {
+        "filtered": 1546,
+        "ignored": 1,
+        "log_sha256": "67c1bb7c53156cc4622528af82f88c5b86fb04e635a810c7188cd68fdac2222b",
+        "passed": 77
+      }
+    },
+    "workspace": {
+      "application": {
+        "binary_sha256": "57ea23ebd6d099aebb92596d37afa9f648ae6671f15cf0e60b572e529ec2a3de",
+        "ignored": 3,
+        "inventory": 1624,
+        "inventory_sha256": "77434e5a3a754aa966ae52a6134df00777be533f4b3411dc02ffae2a846e9640",
+        "passed": 1621
+      },
+      "controllers_separate": 3,
+      "failed": 0,
+      "ignored": 91,
+      "local_check_log": "04d3b1793db7a7f4c21e19fa89dc2e86b0aec4f88daac29e5253d6764693c268",
+      "passed": 3822,
+      "scripts": {
+        "registered": 582,
+        "skipped": 3
+      },
+      "suites": 107
+    },
+    "workspace_mcp_passed": {
+      "count": 60,
+      "sha256": "e1122c8fcc08bd144338c8627427c0fc9d17a33425dd9ca4877e81482caa33e0"
+    },
+    "workspace_sha256": "a17508b787321ee4d7ffd240153da54add187e4213093c903a8acb1d0d004fba"
+  },
+  "macos_extra_directory_preflight": {
+    "canonicalization_eperm": 5,
+    "child_exit": 31,
+    "child_reaped": true,
+    "client_launched": false,
+    "controller_exit": 1,
+    "cwd_matched": true,
+    "evidence_verified": true,
+    "forced": false,
+    "implementation": "Rust std::fs::canonicalize",
+    "inner_marker_readable": true,
+    "network": false,
+    "outer_marker_denied": true,
+    "plan_sha256": "d7be72257e8a928b842b823361bab20ef4529b5e832389856991f3fb93b36bf1",
+    "receipt_sha256": "ce8864943d8262b980e10ed18f89edbef000e842b21b38b184f4b19ec60de506",
+    "removed": true,
+    "status": "BLOCKED",
+    "worker_sha256": "3004d50561893a5380f27986f33f4729549224db8819a907eeeef59c06623a22"
+  },
+  "native_desktop_executed": true,
+  "parent": "a6a23df8bb6b526c5cefa6d664b49df7c4d00ceb",
+  "parent_ci": {
+    "additional_checks_sha256": {
+      "ui28-arm2": "3125ae7e01bd408d914e5f53dc92ad02922585f5a65585092976e9eea2dcf480",
+      "ui28-cli-arm64": "abfe057be66040848152484ae812f794a338c97875afb4a2ebe5d2475473626e",
+      "ui28-cli-pair": "af2f6fd5f34bb3a81b2e52a08080e0d0219d3b7689039d7517aa6acb5807a386",
+      "ui28-cli-x64": "46f97fdfa5a20691f19047fbf6be74cce7c350d1fb0726df89eb650a5843a9d9",
+      "ui28-listener-proof": "a39da4d06fdc819e9b1010c378c94178142e949ad731c04089ed842767e84a10",
+      "ui28-window-proof": "1fcf3eb65508a04b264b1aa9c7b8678260f53b819de3851ba70ccf722005dc60"
+    },
+    "approved_inputs": 50,
+    "arm64_only": {
+      "app_listener": 7,
+      "filtered": 1549,
+      "full_workspace": false,
+      "ipc_listener": 2,
+      "registered": 1590,
+      "window_tests": 41
+    },
+    "base": "2c3560c85c6ad3f3f944cb9c2d9504ad5e5197c7",
+    "combined_sha256": "d5f5cd75b2d62e095e43301e958e370cc881e47429869cc9f70507c40fabbdf5",
+    "head": "a6a23df8bb6b526c5cefa6d664b49df7c4d00ceb",
+    "inspected_sha256": "86dc778d10bfefb9080f10033b4a5dd79f04d3d91db6f2ca73e69fdb5a50691b",
+    "jobs_sha256": "2c7827add99a27a18e1e47e8cb99e1741bdba2397e224314969d22b2f35df563",
+    "local_evidence_sha256": "83f894fb4d6f5126dd51fa59781448d185b33cc4de7f4d03520359a140e9e38d",
+    "native_user_interaction_established": false,
+    "passed": true,
+    "release_executed": false,
+    "runs": {
+      "Quality": {
+        "attempt": 1,
+        "id": 52111801900,
+        "jobs": {
+          "native (macos-26)": {
+            "companion_passed": true,
+            "conclusion": "success",
+            "controllers": {
+              "catalog_rejections": 2,
+              "configured_descendants_released": 12,
+              "controller_suites_passed": 2,
+              "modes": {
+                "default": {
+                  "abort": {
+                    "claude_code": {
+                      "connected_retries": 1,
+                      "final_socket": "refused"
+                    },
+                    "codex": {
+                      "connected_retries": 0,
+                      "final_socket": "refused"
+                    }
+                  },
+                  "raw_events": 662
+                },
+                "small_stack": {
+                  "abort": {
+                    "claude_code": {
+                      "connected_retries": 0,
+                      "final_socket": "refused"
+                    },
+                    "codex": {
+                      "connected_retries": 0,
+                      "final_socket": "refused"
+                    }
+                  },
+                  "raw_events": 660
+                }
+              },
+              "normalized_events_per_mode": 660,
+              "observer_checked": true,
+              "readiness_checks_passed": 10
+            },
+            "cross_check_sha256": "84ceed6d16cfd3589704c47e6ca63076897bc4678dc9980e24347c03e193a3af",
+            "forced_abort_selected": 3,
+            "job": 161136311574,
+            "log_sha256": "0e1c90eb0ec580df283abee10276d5ff59837a68ef3f052b34b1ce94acd2eac8",
+            "openssh_steps_passed": 2,
+            "owned_probe_fixtures": 3,
+            "receipt_sha256": "f9ccbfc3c48af3688e7e5296e685f66135b6d5e1ecc5b1c6bb4e9af3bcc2bc23",
+            "url": "https://github.com/cyruss648/keelshell/actions/runs/52111801900/job/161136311574",
+            "workspace": {
+              "failed": 0,
+              "ignored": 91,
+              "passed": 3810,
+              "suites": 107
+            }
+          },
+          "native (ubuntu-24.04)": {
+            "companion_passed": true,
+            "conclusion": "success",
+            "controllers": {
+              "catalog_rejections": 2,
+              "configured_descendants_released": 12,
+              "controller_suites_passed": 2,
+              "modes": {
+                "default": {
+                  "abort": {
+                    "claude_code": {
+                      "connected_retries": 0,
+                      "final_socket": "refused"
+                    },
+                    "codex": {
+                      "connected_retries": 0,
+                      "final_socket": "refused"
+                    }
+                  },
+                  "raw_events": 660
+                },
+                "small_stack": {
+                  "abort": {
+                    "claude_code": {
+                      "connected_retries": 0,
+                      "final_socket": "refused"
+                    },
+                    "codex": {
+                      "connected_retries": 0,
+                      "final_socket": "refused"
+                    }
+                  },
+                  "raw_events": 660
+                }
+              },
+              "normalized_events_per_mode": 660,
+              "observer_checked": true,
+              "readiness_checks_passed": 10
+            },
+            "cross_check_sha256": "ef73d44d25b40d739d07e1a6ec90c57318864968f59a40b35e9143335277badd",
+            "forced_abort_selected": 3,
+            "job": 161136311473,
+            "log_sha256": "03d5524e329eb5ed2c3f33e2290e76b162fa8ecf6e91201d07112ee7683fcf10",
+            "openssh_steps_passed": 2,
+            "owned_probe_fixtures": 3,
+            "receipt_sha256": "1db6f06b56538bb9cd4a5baa8081bef27706d72a5191c8b2f098fad1f4ed4429",
+            "url": "https://github.com/cyruss648/keelshell/actions/runs/52111801900/job/161136311473",
+            "workspace": {
+              "failed": 0,
+              "ignored": 92,
+              "passed": 3800,
+              "suites": 107
+            }
+          },
+          "native (windows-2025)": {
+            "ai_library_passed": 150,
+            "companion_passed": true,
+            "conclusion": "success",
+            "controllers": {
+              "catalog_rejections": 2,
+              "configured_descendants_released": 12,
+              "controller_suites_passed": 2,
+              "modes": {
+                "default": {
+                  "abort": {
+                    "claude_code": {
+                      "connected_retries": 1,
+                      "final_socket": "refused"
+                    },
+                    "codex": {
+                      "connected_retries": 1,
+                      "final_socket": "refused"
+                    }
+                  },
+                  "raw_events": 664
+                },
+                "small_stack": {
+                  "abort": {
+                    "claude_code": {
+                      "connected_retries": 1,
+                      "final_socket": "refused"
+                    },
+                    "codex": {
+                      "connected_retries": 1,
+                      "final_socket": "refused"
+                    }
+                  },
+                  "raw_events": 664
+                }
+              },
+              "normalized_events_per_mode": 660,
+              "observer_checked": true,
+              "readiness_checks_passed": 10
+            },
+            "cross_check_sha256": "1219af3e5fd1a1ddd3086cf459a47c69bf7df0d5c97ad51f17ac69510d474f9d",
+            "forced_abort_selected": 4,
+            "installed_cli": {
+              "answers": 4,
+              "authenticated_rejection_exercised": true,
+              "before_headers": 2,
+              "denial_reviewed_inputs": 2,
+              "denials": [
+                {
+                  "kind": "Codex",
+                  "observed": {
+                    "additional_connection": false,
+                    "cancellation_requested": false,
+                    "classification": "InferenceFailed",
+                    "explicit_auth": true,
+                    "health_probes": 0,
+                    "posts": 1,
+                    "protocol_completed": false,
+                    "protocol_started": true,
+                    "result_and_close_confirmed": true,
+                    "reviewed_input": true,
+                    "scratch_empty": true,
+                    "stages_valid": true,
+                    "status_401_written": true,
+                    "text_absent": true
+                  },
+                  "outer_root_removed": true,
+                  "probe_version": "0.180.0",
+                  "receipt_sha256": "47431d13b3645b8438695968f006dabebd6be295a14d6d23b6dd643dd1bfabe6",
+                  "synthetic_login_unchanged": true,
+                  "temporary_empty": true
+                },
+                {
+                  "kind": "ClaudeCode",
+                  "observed": {
+                    "additional_connection": false,
+                    "cancellation_requested": false,
+                    "classification": "InferenceFailed",
+                    "explicit_auth": true,
+                    "health_probes": 0,
+                    "posts": 1,
+                    "protocol_completed": false,
+                    "protocol_started": true,
+                    "result_and_close_confirmed": true,
+                    "reviewed_input": true,
+                    "scratch_empty": true,
+                    "stages_valid": true,
+                    "status_401_written": true,
+                    "text_absent": true
+                  },
+                  "outer_root_removed": true,
+                  "probe_version": "2.1.358",
+                  "receipt_sha256": "34298ed8fcb00f9855da18125fddfee95021d073171f3fa7bd40bbcc7dc77859",
+                  "synthetic_login_unchanged": true,
+                  "temporary_empty": true
+                }
+              ],
+              "first_text_cancellations": 4,
+              "report_sha256": "b22203c6d5b093e25d1d1399fd78b957790b3515a7c56100c435ed25923cc7a3",
+              "reviewed_inputs": 10,
+              "versions": {
+                "ClaudeCode": "2.1.358",
+                "Codex": "0.180.0"
+              }
+            },
+            "job": 161136311515,
+            "log_sha256": "725e1f48438e8746c971ceca297f5f2f081a79b2d4d0eb60e27635690eb47ae7",
+            "owned_probe_fixtures": 3,
+            "receipt_sha256": "b6b1bbe0e25ed3276512923252601c2361f952ec42d93cead933a23593164dcb",
+            "url": "https://github.com/cyruss648/keelshell/actions/runs/52111801900/job/161136311515",
+            "workspace": {
+              "failed": 0,
+              "ignored": 89,
+              "passed": 3777,
+              "suites": 107
+            }
+          },
+          "windows-arm-cli": {
+            "ai_library_passed": 150,
+            "companion_passed": true,
+            "conclusion": "success",
+            "controllers": {
+              "catalog_rejections": 2,
+              "configured_descendants_released": 12,
+              "controller_suites_passed": 2,
+              "modes": {
+                "default": {
+                  "abort": {
+                    "claude_code": {
+                      "connected_retries": 1,
+                      "final_socket": "refused"
+                    },
+                    "codex": {
+                      "connected_retries": 1,
+                      "final_socket": "refused"
+                    }
+                  },
+                  "raw_events": 664
+                },
+                "small_stack": {
+                  "abort": {
+                    "claude_code": {
+                      "connected_retries": 1,
+                      "final_socket": "refused"
+                    },
+                    "codex": {
+                      "connected_retries": 1,
+                      "final_socket": "refused"
+                    }
+                  },
+                  "raw_events": 664
+                }
+              },
+              "normalized_events_per_mode": 660,
+              "observer_checked": true,
+              "readiness_checks_passed": 10
+            },
+            "cross_check_sha256": "3ba154184c244c992bc71a5bf449168b1ecc88d11cc6eb6b3dbc7265273add17",
+            "installed_cli": {
+              "answers": 4,
+              "authenticated_rejection_exercised": true,
+              "before_headers": 2,
+              "denial_reviewed_inputs": 2,
+              "denials": [
+                {
+                  "kind": "Codex",
+                  "observed": {
+                    "additional_connection": false,
+                    "cancellation_requested": false,
+                    "classification": "InferenceFailed",
+                    "explicit_auth": true,
+                    "health_probes": 0,
+                    "posts": 1,
+                    "protocol_completed": false,
+                    "protocol_started": true,
+                    "result_and_close_confirmed": true,
+                    "reviewed_input": true,
+                    "scratch_empty": true,
+                    "stages_valid": true,
+                    "status_401_written": true,
+                    "text_absent": true
+                  },
+                  "outer_root_removed": true,
+                  "probe_version": "0.180.0",
+                  "receipt_sha256": "47431d13b3645b8438695968f006dabebd6be295a14d6d23b6dd643dd1bfabe6",
+                  "synthetic_login_unchanged": true,
+                  "temporary_empty": true
+                },
+                {
+                  "kind": "ClaudeCode",
+                  "observed": {
+                    "additional_connection": false,
+                    "cancellation_requested": false,
+                    "classification": "InferenceFailed",
+                    "explicit_auth": true,
+                    "health_probes": 0,
+                    "posts": 1,
+                    "protocol_completed": false,
+                    "protocol_started": true,
+                    "result_and_close_confirmed": true,
+                    "reviewed_input": true,
+                    "scratch_empty": true,
+                    "stages_valid": true,
+                    "status_401_written": true,
+                    "text_absent": true
+                  },
+                  "outer_root_removed": true,
+                  "probe_version": "2.1.358",
+                  "receipt_sha256": "34298ed8fcb00f9855da18125fddfee95021d073171f3fa7bd40bbcc7dc77859",
+                  "synthetic_login_unchanged": true,
+                  "temporary_empty": true
+                }
+              ],
+              "first_text_cancellations": 4,
+              "report_sha256": "12f01a404d34cf606cdf95f74c326f002652927fe0c746548093b9a55472c0b1",
+              "reviewed_inputs": 10,
+              "versions": {
+                "ClaudeCode": "2.1.358",
+                "Codex": "0.180.0"
+              }
+            },
+            "job": 161136311324,
+            "log_sha256": "477747d889799d39ce3c0ae7efbe31eed82d6f0bdd3ab192aaa093f30fe9c9c7",
+            "owned_probe_fixtures": 3,
+            "receipt_sha256": "55a263f5f6cbd64bfaa37b17bad5a4a310d1be20de51ef17e80a1933a8ab7875",
+            "url": "https://github.com/cyruss648/keelshell/actions/runs/52111801900/job/161136311324"
+          }
+        },
+        "url": "https://github.com/cyruss648/keelshell/actions/runs/52111801900"
+      },
+      "Windows OpenSSH monitor integration": {
+        "attempt": 1,
+        "id": 52111801910,
+        "jobs": {
+          "Actual Windows OpenSSH and original remote processes": {
+            "conclusion": "success",
+            "job": 161136310439,
+            "log_sha256": "accf4202b38265c66c70ceb01b1533c826c80cc3f9c8df5a9707302d3a617f40",
+            "receipt_sha256": "265d715a3026d2abf17ab4845cfbb382582e0284ba62db542a6cb6f08c8590cd",
+            "url": "https://github.com/cyruss648/keelshell/actions/runs/52111801910/job/161136310439"
+          }
+        },
+        "url": "https://github.com/cyruss648/keelshell/actions/runs/52111801910"
+      },
+      "Windows monitor integration": {
+        "attempt": 1,
+        "id": 52111801913,
+        "jobs": {
+          "Actual collectors and independent Windows APIs": {
+            "conclusion": "success",
+            "job": 161136310338,
+            "log_sha256": "863f54ccecde9adacdc493fd3e9843889a3f79dc02957996893ddedefbe678ac",
+            "receipt_sha256": "21e482200ceda9dd5bde63fc04e2cde3641230088e9ae822a3ec0c269024934b",
+            "url": "https://github.com/cyruss648/keelshell/actions/runs/52111801913/job/161136310338"
+          },
+          "Isolated OpenSSH prerequisites (HOLD until terminal proof)": {
+            "conclusion": "skipped",
+            "job": 161136312369,
+            "url": "https://github.com/cyruss648/keelshell/actions/runs/52111801913/job/161136312369"
+          }
+        },
+        "url": "https://github.com/cyruss648/keelshell/actions/runs/52111801913"
+      }
+    },
+    "tree": "159212776c97f00d9686b6f82df4479505efd5ed"
+  },
+  "production_code_changed": true,
+  "registry": [
+    {
+      "completed_at_utc": "2026-12-27T12:58:25Z",
+      "counts": {
+        "local_packages": 6,
+        "registry_packages": 39,
+        "requirements": 127,
+        "workspace_members": 6
+      },
+      "report_sha256": "30b0ed299952d924ae813c2b154d2d3d7db822f3b360ad562800e4d2cc9c66b3",
+      "source_kind": "crates.io official sparse index",
+      "status": "passed"
+    },
+    {
+      "completed_at_utc": "2026-12-27T13:21:39Z",
+      "counts": {
+        "local_packages": 6,
+        "registry_packages": 39,
+        "requirements": 127,
+        "workspace_members": 6
+      },
+      "report_sha256": "62e7f51729325440d1bb9093befce843ce12500120f1dc88808b0f896436afc1",
+      "source_kind": "crates.io official sparse index",
+      "status": "passed"
+    }
+  ],
+  "release_executed": false,
+  "schema": 1,
+  "source_manifest": {
+    "count": 768,
+    "sha256": "62346d869fb60b451a18ba422f5d279c8f65cd320377fb6665dd1dd3870bccad"
+  },
+  "test_source_snapshot": {
+    "count": 710,
+    "sha256": "6e25702dcb3f5b07fb9ef9446ecbcd94fd9c1bebb96add940d489344fe114640"
+  }
+}

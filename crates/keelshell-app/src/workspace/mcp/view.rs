@@ -44,6 +44,59 @@ fn action_label(state: ActionState, cx: &App) -> &'static str {
     }
 }
 
+fn ending(bytes: &[u8], cx: &App) -> &'static str {
+    match bytes {
+        [] => t(cx, "内容为空", "empty"),
+        [.., b'\r', b'\n'] => "CRLF",
+        [.., b'\n'] => "LF",
+        [.., b'\r'] => t(cx, "仅 CR", "CR only"),
+        _ => t(cx, "无末尾换行", "no final newline"),
+    }
+}
+
+// Render separately from the scrollable proposal. Neither source text nor
+// any character it contains can append or suppress the two ending labels.
+pub(super) fn proposal_note(
+    id: impl Into<ElementId>,
+    proposal: &ReviewedProposal,
+    cx: &App,
+) -> AnyElement {
+    let status = match proposal {
+        ReviewedProposal::Command(command) => format!(
+            "{} · {}",
+            t(cx, "命令末尾", "Command ending"),
+            ending(command.command.as_bytes(), cx)
+        ),
+        ReviewedProposal::File {
+            proposal, baseline, ..
+        } => format!(
+            "- {} · {}    + {} · {}",
+            t(cx, "原文末尾", "Original ending"),
+            ending(&baseline.content, cx),
+            t(cx, "替换后末尾", "Replacement ending"),
+            ending(proposal.replacement.as_bytes(), cx)
+        ),
+    };
+    let key = t(
+        cx,
+        r"LF 换行，其他控制字符和部分不可见字符显示为 \u{…}。字面量 u{ 前的反斜杠显示为 \u{005c}。",
+        r"LF starts a new line. Other control characters and some invisible characters use \u{…}. A literal backslash before u{ appears as \u{005c}.",
+    );
+    let note = SharedString::from(format!("{status}\n{key}"));
+    div()
+        .id(id)
+        .test_support()
+        .role(accesskit::Role::Label)
+        .aria_label(note.clone())
+        .flex_shrink_0()
+        .min_w_0()
+        .whitespace_normal()
+        .text_xs()
+        .text_color(rgb(crate::design::palette(cx).muted))
+        .child(note)
+        .into_any_element()
+}
+
 impl Workspace {
     fn can_approve_mcp(&self, action: &Action, cx: &App) -> bool {
         matches!(action.state, ActionState::PendingReview)
@@ -155,6 +208,7 @@ impl Workspace {
         let ReviewedProposal::File { proposal, diff, .. } = &action.proposal else {
             return div().into_any_element();
         };
+        let diff = SharedString::from(diff.clone());
         let id = proposal.id;
         let visual = crate::design::palette(cx);
         let chrome = crate::design::chrome(cx);
@@ -262,7 +316,8 @@ impl Workspace {
                     .child(div().text_sm().text_color(rgb(visual.muted)).child(t(cx,
                         "下面显示原文全部删除、替换正文全部加入。写入前再次核对内容、大小、权限及时间；并发远端修改仍无法获得 SFTP 原子比较锁。关闭审阅保留待审提案；拒绝、到期或撤权不会写入。",
                         "The diff shows every original line removed and every replacement line added. Content, size, permissions and time are checked again before writing; SFTP cannot atomically lock out concurrent remote changes. Closing keeps the pending proposal. Rejection, expiry or revocation does not write.")))
-                    .child(div().id("mcp-file-review-diff").test_support().flex_shrink_0().overflow_x_scroll().font_family("monospace").text_sm().whitespace_normal().bg(rgb(visual.canvas)).p_2().child(diff.clone()))))
+                    .child(proposal_note("mcp-file-review-note", &action.proposal, cx))
+                    .child(div().id("mcp-file-review-diff").test_support().role(accesskit::Role::Label).aria_label(diff.clone()).flex_shrink_0().overflow_x_scroll().font_family("monospace").text_sm().whitespace_normal().bg(rgb(visual.canvas)).p_2().child(diff))))
                     .child(review_scrollbar("mcp-file-review-scrollbar", &self.mcp.file_review_scroll, t(cx, "完整文件审阅正文滚动条", "Complete file review scrollbar"), cx)))
                 .child(div().id("mcp-file-review-footer").test_support().flex_shrink_0().p_3().border_t_1().border_color(rgb(visual.border)).flex().flex_wrap().justify_end().gap_2()
                     .child(Button::new("mcp-file-review-close").ghost().label(t(cx, "暂不处理", "Keep pending"))
@@ -272,6 +327,23 @@ impl Workspace {
                     .child(Button::new("mcp-file-review-approve").primary().label(t(cx, "确认完整目标并替换文件", "Confirm exact target and replace file")).disabled(!can_approve)
                         .on_click(cx.listener(self.mcp_file_decision_listener(id, FileReviewDecision::Approve)))))
             ).into_any_element()
+    }
+
+    fn mcp_tool_label(tool: ToolKind, cx: &App) -> &'static str {
+        match tool {
+            ToolKind::ListSessions => t(cx, "枚举此会话", "List this session"),
+            ToolKind::ReadSelection => t(cx, "读取明确选区", "Read selected fragment"),
+            ToolKind::SftpList => t(cx, "列出授权目录", "List granted directory"),
+            ToolKind::SftpRead => t(cx, "读取常规 UTF-8 文件", "Read regular UTF-8 files"),
+            ToolKind::MonitorSnapshot => t(cx, "读取监控缓存", "Read monitor cache"),
+            ToolKind::ProposeCommand => t(cx, "提交待审命令", "Propose commands"),
+            ToolKind::ProposeFileChange => t(cx, "提交待审文件修改", "Propose file changes"),
+            ToolKind::GetActionStatus => t(cx, "查询提案状态", "Read proposal status"),
+        }
+    }
+
+    fn mcp_fragment_label(label: &str, id: uuid::Uuid, bytes: usize, cx: &App) -> String {
+        format!("{label} · {id} · {bytes} {}", t(cx, "字节", "bytes"))
     }
 
     pub(in crate::workspace) fn mcp_modal(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -285,7 +357,7 @@ impl Workspace {
             .draft_entity
             .and_then(|id| self.tabs.iter().find(|tab| tab.entity_id() == id));
         let target_name = target
-            .map(|tab| tab.read(cx).title.clone())
+            .map(|tab| review::visible_command(&tab.read(cx).title))
             .unwrap_or_else(|| t(cx, "无活动 SSH 会话", "No active SSH session").into());
         let endpoint = self
             .mcp
@@ -302,41 +374,34 @@ impl Workspace {
             .iter()
             .filter(|action| matches!(action.state, ActionState::PendingReview))
             .count();
+        // Editable input keeps its exact value. Show any escaped characters
+        // alongside it so a path never silently changes meaning on submission.
+        let root = self.mcp.root.read(cx).value().to_string();
+        let escaped = review::visible_command(&root);
+        let root_note = (escaped != root).then(|| {
+            format!(
+                "{} · {escaped}",
+                t(cx, "草案路径（转义显示）", "Draft path with escapes")
+            )
+        });
+        let draft_heading = format!("{} · {target_name}", t(cx, "授权草案", "Draft grant"));
+        let unlisted_draft = !self.mcp.draft_tools.is_empty()
+            && !self.mcp.draft_tools.contains(&ToolKind::ListSessions);
         let mut tools = div().flex().flex_wrap().gap_2();
-        for (tool, zh, en) in [
-            (ToolKind::ListSessions, "枚举此会话", "List this session"),
-            (
-                ToolKind::ReadSelection,
-                "读取明确选区",
-                "Read selected fragment",
-            ),
-            (ToolKind::SftpList, "列出授权目录", "List granted directory"),
-            (
-                ToolKind::SftpRead,
-                "读取常规 UTF-8 文件",
-                "Read regular UTF-8 files",
-            ),
-            (
-                ToolKind::MonitorSnapshot,
-                "读取监控缓存",
-                "Read monitor cache",
-            ),
-            (ToolKind::ProposeCommand, "提交待审命令", "Propose commands"),
-            (
-                ToolKind::ProposeFileChange,
-                "提交待审文件修改",
-                "Propose file changes",
-            ),
-            (
-                ToolKind::GetActionStatus,
-                "查询提案状态",
-                "Read proposal status",
-            ),
+        for tool in [
+            ToolKind::ListSessions,
+            ToolKind::ReadSelection,
+            ToolKind::SftpList,
+            ToolKind::SftpRead,
+            ToolKind::MonitorSnapshot,
+            ToolKind::ProposeCommand,
+            ToolKind::ProposeFileChange,
+            ToolKind::GetActionStatus,
         ] {
             tools = tools.child(
                 Button::new(tool.name())
                     .ghost()
-                    .label(t(cx, zh, en))
+                    .label(Self::mcp_tool_label(tool, cx))
                     .selected(self.mcp.draft_tools.contains(&tool))
                     .disabled(self.mcp.busy || target.is_none())
                     .on_click(cx.listener(move |view, _, _, cx| {
@@ -350,21 +415,109 @@ impl Workspace {
                     })),
             );
         }
+        // During a pending regrant the old listener still serves these tools.
+        // After replacement the new scope has no client access until bind succeeds.
+        let active = self
+            .mcp
+            .host
+            .as_ref()
+            .is_some_and(|host| !host.listener_stopped());
+        let (scope, fragment) = if active {
+            (
+                t(cx, "当前有效工具", "Active tools"),
+                t(cx, "当前授权片段", "Shared fragment"),
+            )
+        } else if self.mcp.host.is_none() && self.mcp.busy {
+            (
+                t(cx, "待启用工具", "Tools pending activation"),
+                t(cx, "待启用片段", "Fragment pending activation"),
+            )
+        } else {
+            (
+                t(cx, "未启用工具", "Inactive tools"),
+                t(cx, "未启用片段", "Inactive fragment"),
+            )
+        };
+        // Capturing even identical bytes creates a fresh, unshared identifier.
+        let draft_fragment = self.mcp.draft_selection.as_ref().map(|(id, text)| {
+            let shared = active
+                && self.mcp.targets.iter().any(|item| {
+                    Some(item.entity) == self.mcp.draft_entity
+                        && item
+                            .selection
+                            .as_ref()
+                            .is_some_and(|(shared_id, _)| shared_id == id)
+                });
+            let label = if shared {
+                t(cx, "草案片段（此编号已生效）", "Draft fragment (ID active)")
+            } else {
+                t(
+                    cx,
+                    "草案片段（此编号未生效）",
+                    "Draft fragment (ID not active)",
+                )
+            };
+            (
+                Self::mcp_fragment_label(label, *id, text.len(), cx),
+                review::visible_command(text),
+            )
+        });
         let mut grants = div().flex().flex_col().gap_2();
         for target in &self.mcp.targets {
             let entity = target.entity;
+            let names = target
+                .tools
+                .iter()
+                .map(|&tool| Self::mcp_tool_label(tool, cx))
+                .collect::<Vec<_>>()
+                .join(" · ");
+            let mut summary = format!("{scope} · {names}");
+            if !target.tools.contains(&ToolKind::ListSessions) {
+                summary.push_str(t(
+                    cx,
+                    "（不会出现在会话列表中）",
+                    " (not in the session list)",
+                ));
+            }
             grants = grants.child(
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().min_w_0().child(target.label.clone()).child(
-                        div().text_xs().text_color(rgb(visual.muted)).child(format!(
-                            "{} · {}",
-                            target.identity.session_id,
-                            target.roots.join(", ")
-                        )),
-                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(review::visible_command(&target.label))
+                            .child(div().text_xs().text_color(rgb(visual.muted)).child(format!(
+                                "{} · {}",
+                                target.identity.session_id,
+                                review::visible_command(&target.roots.join(", "))
+                            )))
+                            .child(
+                                div()
+                                    .id(("mcp-grant-tools", entity))
+                                    .test_support()
+                                    .role(accesskit::Role::Label)
+                                    .aria_label(summary.clone())
+                                    .text_sm()
+                                    .whitespace_normal()
+                                    .child(summary),
+                            )
+                            .when_some(target.selection.as_ref(), |row, (id, text)| {
+                                let label = Self::mcp_fragment_label(fragment, *id, text.len(), cx);
+                                row.child(
+                                    div()
+                                        .id(("mcp-grant-fragment", entity))
+                                        .test_support()
+                                        .role(accesskit::Role::Label)
+                                        .aria_label(label.clone())
+                                        .text_xs()
+                                        .whitespace_normal()
+                                        .child(label),
+                                )
+                            }),
+                    )
                     .child(
                         Button::new(("mcp-remove-grant", entity))
                             .ghost()
@@ -394,6 +547,15 @@ impl Workspace {
             let id = action.proposal.id();
             let pending = matches!(action.state, ActionState::PendingReview);
             let can_approve = self.can_approve_mcp(action, cx);
+            let preview = SharedString::from(match &action.proposal {
+                ReviewedProposal::Command(proposal) => review::visible_command(&proposal.command),
+                ReviewedProposal::File { proposal, .. } => format!(
+                    "{}\n{} → {}",
+                    review::visible_command(&proposal.path),
+                    proposal.expected_sha256,
+                    proposal.replacement_sha256
+                ),
+            });
             actions = actions.child(
                 div()
                     .border_1()
@@ -405,51 +567,76 @@ impl Workspace {
                     .gap_2()
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(format!(
                         "{} · {}",
-                        action.label,
+                        review::visible_command(&action.label),
                         action_label(action.state, cx)
                     )))
                     .child(
                         div()
                             .text_xs()
                             .text_color(rgb(visual.muted))
-                            .child(action.route.clone()),
+                            .child(review::visible_command(&action.route)),
                     )
                     .child(div().text_xs().text_color(rgb(visual.muted)).child(format!(
                         "{} · {}",
                         action.proposal.target().session_id,
                         action.proposal.digest()
                     )))
+                    .child(proposal_note(
+                        format!("mcp-review-note-{id}"),
+                        &action.proposal,
+                        cx,
+                    ))
                     .child(
                         div()
                             .id(format!("mcp-command-preview-{id}"))
                             .test_support()
+                            .role(accesskit::Role::Label)
+                            .aria_label(preview.clone())
+                            .flex_shrink_0()
                             .max_h(px(160.))
+                            .overflow_x_scroll()
                             .overflow_y_scroll()
                             .bg(rgb(visual.canvas))
                             .p_2()
                             .font_family("monospace")
                             .whitespace_normal()
-                            .child(match &action.proposal {
-                                ReviewedProposal::Command(proposal) => {
-                                    review::visible_command(&proposal.command)
-                                }
-                                ReviewedProposal::File { proposal, .. } => format!(
-                                    "{}\n{} → {}",
-                                    review::visible_command(&proposal.path),
-                                    proposal.expected_sha256,
-                                    proposal.replacement_sha256
-                                ),
-                            }),
+                            .child(preview),
                     )
-                    .when(!action.output.is_empty(), |card| {
+                    .when(action.output.truncated, |card| {
+                        let notice = t(
+                            cx,
+                            "输出已截断，仅显示原文前 4096 个字符（按 Unicode 标量值计）。",
+                            "Output truncated to 4096 Unicode scalar values before escaping.",
+                        );
+                        card.child(
+                            div()
+                                .id(format!("mcp-output-truncated-{id}"))
+                                .test_support()
+                                .role(accesskit::Role::Label)
+                                .aria_label(notice)
+                                .flex_shrink_0()
+                                .whitespace_normal()
+                                .text_xs()
+                                .text_color(rgb(visual.warning))
+                                .child(notice),
+                        )
+                    })
+                    .when(!action.output.visible.is_empty(), |card| {
+                        let output = SharedString::from(action.output.visible.clone());
                         card.child(
                             div()
                                 .id(format!("mcp-output-{id}"))
+                                .test_support()
+                                .role(accesskit::Role::Label)
+                                .aria_label(output.clone())
+                                .flex_shrink_0()
+                                .min_w_0()
                                 .max_h(px(100.))
+                                .overflow_x_scroll()
                                 .overflow_y_scroll()
                                 .font_family("monospace")
                                 .text_xs()
-                                .child(action.output.clone()),
+                                .child(output),
                         )
                     })
                     .when(
@@ -504,7 +691,9 @@ impl Workspace {
         }
         div().absolute().inset_0().occlude().bg(rgba(visual.overlay)).flex().items_center().justify_center()
             .child(div().id("mcp-dialog").test_support().track_focus(&self.overlay_focus)
-                .w(px(850.)).h(px(660.)).max_w(relative(0.96)).max_h(relative(0.94)).min_w_0().min_h_0()
+                // Keep a short first proposal and both decisions above the
+                // fixed feedback row. Smaller windows retain the scroll area.
+                .w(px(960.)).h(px(760.)).max_w(relative(0.96)).max_h(relative(0.94)).min_w_0().min_h_0()
                 .bg(rgb(visual.surface)).text_color(rgb(visual.text)).border_1().border_color(rgb(visual.border)).rounded_lg().shadow_lg().flex().flex_col().overflow_hidden()
                 .child(div().p_3().flex_shrink_0().flex().items_center().justify_between()
                     .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(t(cx, "对外 MCP 授权与审阅", "External MCP grants and review")))
@@ -522,24 +711,33 @@ impl Workspace {
                     .child(div().id("mcp-scroll").test_support().flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.mcp.content_scroll).px_4().pr(px(24.)).pb_4()
                     .child(div().id("mcp-scroll-content").test_support().flex().flex_col().gap_3()
                     .child(div().text_sm().text_color(rgb(visual.muted)).child(t(cx,
-                        "外部智能体只能读取勾选能力、所选文本和授权路径，或提交待审提案。不能直接执行、代登录或解锁凭据。临时配置可供多个客户端使用，直到授权变更、撤销或应用退出；授权不保存，变更后需重新复制。",
-                        "External agents may read only selected capabilities, fragments and paths, or propose commands for review. They cannot execute, log in or unlock credentials. Temporary settings may serve multiple clients until grants change, access is disabled or the app exits. Grants are not saved; changes require fresh settings.")))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(target_name))
-                    .child(div().text_xs().text_color(rgb(visual.muted)).child(endpoint))
+                        "修改草案不会改变当前授权。外部智能体只能按授权读取或提交待审提案，不能直接执行、代登录或解锁凭据。临时配置可供多个客户端使用，授权变更后需重新复制，撤销或退出后失效。授权不保存。",
+                        "Editing the draft does not change access. Agents can only read granted data or submit proposals for review. They cannot execute, log in or unlock credentials. Multiple clients can share temporary settings. Copy again after a grant change. Revoking access or quitting invalidates the settings. Grants are not saved.")))
+                    .child(div().id("mcp-grant-draft").test_support().role(accesskit::Role::Label)
+                        .aria_label(draft_heading.clone()).font_weight(FontWeight::SEMIBOLD).child(draft_heading))
+                    .child(div().text_xs().text_color(rgb(visual.muted)).child(review::visible_command(&endpoint)))
                     .child(tools)
-                    .child(crate::input_guard::exact(Input::new(&self.mcp.root)).id("mcp-remote-root").aria_label(t(cx, "授权的 canonical 远程目录", "Granted canonical remote directory")).disabled(self.mcp.busy))
-                    .child(div().flex().items_center().gap_2()
+                    .when(unlisted_draft, |body| {
+                        let hint = t(cx,
+                            "草案未勾选“枚举此会话”。按此草案授权后，客户端无法通过会话列表发现此会话。",
+                            "List this session is unchecked. With this draft, clients cannot discover this session through the session list.");
+                        body.child(div().id("mcp-draft-unlisted").test_support().role(accesskit::Role::Label)
+                            .aria_label(hint).text_sm().text_color(rgb(visual.warning)).whitespace_normal().child(hint))
+                    })
+                    .child(crate::input_guard::exact(Input::new(&self.mcp.root)).id("mcp-remote-root").aria_label(t(cx, "草案中的规范远程目录", "Canonical remote directory in the draft")).disabled(self.mcp.busy))
+                    .when_some(root_note, |body,label| body.child(div().id("mcp-draft-root-note").test_support()
+                        .role(accesskit::Role::Label).aria_label(label.clone()).text_xs().whitespace_normal().child(label)))
+                    .child(div().flex().flex_wrap().items_center().gap_2()
                         .child(Button::new("mcp-capture-selection").ghost().label(t(cx, "捕获当前所选文本", "Capture selected terminal text"))
                             .disabled(self.mcp.busy || target.is_none())
                             .on_click(cx.listener(move |view, _, _, cx| {
                                 if view.mcp.panel_current(painted) { view.mcp_capture_selection(cx); }
                             })))
-                        .child(div().text_xs().child(self.mcp.draft_selection.as_ref().map(|(_, text)| format!("{} {}", text.len(), t(cx, "字节", "bytes"))).unwrap_or_else(|| t(cx, "未选择片段", "No selected fragment").into()))))
-                    .when_some(self.mcp.draft_selection.as_ref(), |body, (id, text)| body.child(div().flex().flex_col()
-                        .child(div().text_xs().text_color(rgb(visual.muted)).child(id.to_string()))
-                        .child(div().id("mcp-selection-preview").max_h(px(110.)).overflow_y_scroll().bg(rgb(visual.canvas)).p_2().text_xs().font_family("monospace").child(text.clone()))))
-                    .child(div().id("mcp-status").test_support().role(accesskit::Role::Label)
-                        .aria_label(self.mcp.status.render(cx)).text_sm().child(self.mcp.status.render(cx)))
+                        .when(draft_fragment.is_none(), |row| row.child(div().text_xs().child(t(cx, "未选择片段", "No selected fragment")))))
+                    .when_some(draft_fragment, |body, (label, preview)| body.child(div().flex().flex_col()
+                        .child(div().id("mcp-draft-fragment").test_support().role(accesskit::Role::Label)
+                            .aria_label(label.clone()).text_xs().text_color(rgb(visual.muted)).whitespace_normal().child(label))
+                        .child(div().id("mcp-selection-preview").max_h(px(110.)).overflow_y_scroll().overflow_x_scroll().bg(rgb(visual.canvas)).p_2().text_xs().font_family("monospace").child(preview))))
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(t(cx, "已授权会话", "Granted sessions")))
                     .child(grants)
                     .child(div().flex().items_center().justify_between()
@@ -552,6 +750,10 @@ impl Workspace {
                     .child(actions)
                     .child(self.mcp_client_settings(cx))))
                     .child(review_scrollbar("mcp-scrollbar", &self.mcp.content_scroll, t(cx, "MCP 授权与提案正文滚动条", "MCP grants and proposals scrollbar"), cx)))
+                // Keep feedback visible when the client export controls are at the scroll end.
+                .child(div().id("mcp-status").test_support().role(accesskit::Role::Label)
+                    .aria_label(self.mcp.status.render(cx)).flex_shrink_0().min_w_0().px_3().py_1()
+                    .text_sm().whitespace_normal().child(self.mcp.status.render(cx)))
                 .child(div().p_3().flex_shrink_0().border_t_1().border_color(rgb(visual.border)).flex().flex_wrap().justify_end().gap_2()
                     .child(Button::new("mcp-disable").ghost().label(t(cx, "关闭并撤销全部授权", "Disable and revoke all"))
                         .on_click(cx.listener(move |view, _, _, cx| {

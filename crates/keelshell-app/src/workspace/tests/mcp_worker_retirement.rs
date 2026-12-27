@@ -359,15 +359,20 @@ async fn mcp_last_grant_removal_replaces_enabled_and_copied_status_in_both_langu
                 let viewport = window.find("mcp-scroll").bounds();
                 let button = window.find(row).bounds();
                 if button.bottom() > viewport.bottom() || button.origin.y < viewport.origin.y {
-                    let top = window.find("mcp-status").bounds().origin.y;
+                    // Status is fixed below the viewport. Bring the actual revoke row into view.
                     window.scroll(
                         "mcp-scroll",
-                        ScrollDelta::Pixels(point(px(0.), viewport.origin.y + px(8.) - top)),
+                        ScrollDelta::Pixels(point(px(0.), viewport.center().y - button.center().y)),
                         cx,
                     );
                     window.render_frame(cx);
                 }
                 assert!(window.find(row).visible());
+                let revealed = window.find(row).bounds();
+                assert!(
+                    revealed.origin.y >= viewport.origin.y
+                        && revealed.bottom() <= viewport.bottom()
+                );
                 assert_eq!(
                     window.find(row).label(),
                     Some(if zh {

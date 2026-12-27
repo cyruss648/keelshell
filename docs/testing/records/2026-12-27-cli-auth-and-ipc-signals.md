@@ -106,3 +106,25 @@ Windows 原生工作区没有 Unix 专有限定的三项信号测试。实装客
 原生窗口、真实用户确认和发行验收分别记录。本轮没有重新执行第 20 轮的 32 项真实网关观察，
 也没有启动桌面或安装应用。后续的授权可见性、审核原文辨识和外部客户端输入结束见
 [改造计划](../../REMEDIATION_PLAN.md#119-p1-04-外部客户端进程边界)。
+
+## 提交后的跨平台验收
+
+固定提交 `a6a23df8bb6b526c5cefa6d664b49df7c4d00ceb`。核对了 [Quality 的四个作业](https://github.com/cyruss648/keelshell/actions/runs/52111801900)、
+两项 Windows 监控流程、六份补充核对结果和提交树。
+[下轮回执的 `parent_ci` 字段](2026-12-27-mcp-review-and-grants-evidence.json)保存了本次读取的摘要。
+
+| 作业 | 已核实范围 |
+| --- | --- |
+| [macOS 26](https://github.com/cyruss648/keelshell/actions/runs/52111801900/job/161136311574) | 工作区 3,810 通过，0 失败，91 忽略 |
+| [Ubuntu 24.04](https://github.com/cyruss648/keelshell/actions/runs/52111801900/job/161136311473) | 工作区 3,800 通过，0 失败，92 忽略 |
+| [Windows 2025 x64](https://github.com/cyruss648/keelshell/actions/runs/52111801900/job/161136311515) | 工作区 3,777 通过，0 失败，89 忽略 |
+| [Windows ARM64](https://github.com/cyruss648/keelshell/actions/runs/52111801900/job/161136311324) | 应用登记 1,590 项，选取窗口 41 项、应用监听 7 项，分别过滤 1,549 和 1,583 项。另验 IPC 监听 2 项。未运行完整工作区 |
+
+Windows 两个架构均通过 150 项 AI 库测试。各自使用 Codex CLI 0.180.0 与 Claude Code 2.1.358，
+完成 8 项常规、2 项响应头前取消和 2 项认证拒绝。4 次拒绝均实际写出 HTTP 401，
+观察到协议开始，无正文、无协议完成、无额外连接，合成登录状态保持不变。
+各架构的默认栈和小栈均有 664 个原始事件，规范化后为 660 个。受控设置探测、测试伴随和退出清理均通过。
+
+[Windows OpenSSH 监控](https://github.com/cyruss648/keelshell/actions/runs/52111801910/job/161136310439)
+与 [Windows 系统采集](https://github.com/cyruss648/keelshell/actions/runs/52111801913/job/161136310338)
+通过。后一流程的隔离 OpenSSH 前置作业按条件跳过。保留真实网关、桌面交互、用户审批和发行的独立验收边界。

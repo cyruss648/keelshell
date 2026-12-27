@@ -13,14 +13,14 @@ impl Workspace {
             .unwrap_or_default();
         if text.is_empty() || text.len() > 16 * 1024 {
             self.mcp.status = Message::new(
-                "先在当前终端选择 1–16 KiB 的文本；不会读取整屏或历史。",
-                "Select 1–16 KiB of terminal text first; the screen and history are not shared.",
+                "请选择不超过 16 KiB 的非空终端文本。草案片段未更新，不会共享整屏或历史。",
+                "Select nonempty terminal text up to 16 KiB. The draft fragment is unchanged. The screen and history are not shared.",
             );
         } else {
             self.mcp.draft_selection = Some((uuid::Uuid::new_v4(), text));
             self.mcp.status = Message::new(
-                "已捕获所选文本；点击授权才会对外共享此快照。",
-                "Selection captured; only granting access shares this snapshot.",
+                "已捕获所选文本。仅在授予“读取明确选区”权限后共享此快照。",
+                "Selection captured. Grant “Read selected fragment” to share this snapshot.",
             );
         }
         cx.notify();
@@ -35,7 +35,7 @@ impl Workspace {
             .draft_entity
             .filter(|entity| self.mcp_target_current(*entity, cx))
         else {
-            self.mcp.status = Message::new(
+            self.mcp.status = self.mcp.grant_failure(
                 "需要一个已就绪的真实 SSH 会话。",
                 "A ready SSH session is required.",
             );
@@ -49,7 +49,7 @@ impl Workspace {
                 .iter()
                 .any(|target| target.entity == entity)
         {
-            self.mcp.status = Message::new(
+            self.mcp.status = self.mcp.grant_failure(
                 "最多授权 32 个会话；请先撤销一个现有授权。",
                 "At most 32 sessions may be granted; revoke an existing grant first.",
             );
@@ -74,7 +74,7 @@ impl Workspace {
             .then(|| self.mcp.draft_selection.clone())
             .flatten();
         if self.mcp.draft_tools.contains(&ToolKind::ReadSelection) && selection.is_none() {
-            self.mcp.status = Message::new(
+            self.mcp.status = self.mcp.grant_failure(
                 "读取所选文本需要先明确捕获一个片段。",
                 "Reading a selection requires explicitly capturing a fragment first.",
             );
@@ -96,7 +96,7 @@ impl Workspace {
         )
         .is_err()
         {
-            self.mcp.status = Message::new(
+            self.mcp.status = self.mcp.grant_failure(
                 "远程根目录必须是绝对 canonical POSIX 路径。",
                 "The remote root must be an absolute canonical POSIX path.",
             );
@@ -128,6 +128,14 @@ impl Workspace {
         };
         let root = target.roots.first().cloned();
         let lifecycle = target.lifecycle.clone();
+        self.mcp.status = if self.mcp.host.is_some() {
+            Message::new(
+                "正在核验授权变更，原有授权仍有效。",
+                "Checking the grant change. Existing grants remain active.",
+            )
+        } else {
+            Message::new("正在核验授权草案。", "Checking the draft grant.")
+        };
         self.mcp.pending_grant = Some(target);
         self.mcp.busy = true;
         self.mcp.revision = uuid::Uuid::new_v4();
@@ -246,8 +254,22 @@ fn companion_path() -> Option<std::path::PathBuf> {
     } else {
         "keelshell-mcp"
     });
-    std::fs::symlink_metadata(&path)
-        .ok()?
-        .is_file()
-        .then_some(path)
+    usable_companion(path)
+}
+
+// Only inspect the bundled file on the existing background lookup. This
+// filters obvious packaging mistakes without trying to execute the program.
+pub(super) fn usable_companion(path: std::path::PathBuf) -> Option<std::path::PathBuf> {
+    let metadata = std::fs::symlink_metadata(&path).ok()?;
+    if !metadata.is_file() || path.to_str().is_none_or(str::is_empty) {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o111 == 0 {
+            return None;
+        }
+    }
+    Some(path)
 }

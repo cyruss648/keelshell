@@ -8,7 +8,10 @@ async fn mcp_unknown_file_review_keeps_exact_diff_fixed_actions_and_modal_focus(
 ) {
     let h = Harness::new_with_file_mutations(cx);
     let target = grant_files(&h, true, cx).await;
-    let replacement = format!("{}最后一行\u{202e}", "replacement\n".repeat(5000));
+    let replacement = format!(
+        "{}最后一行\\u{{202e}}\u{202e}",
+        "replacement\n".repeat(5000)
+    );
     assert!(replacement.len() < 65536);
     let id = propose_file(
         &h,
@@ -70,7 +73,17 @@ async fn mcp_unknown_file_review_keeps_exact_diff_fixed_actions_and_modal_focus(
                             text.lines().filter(|line| *line == "+ replacement").count(),
                             5000
                         );
-                        assert!(text.ends_with("+ 最后一行\\u{202e} [no final newline]\n"));
+                        assert!(text.ends_with("+ 最后一行\\u{005c}u{202e}\\u{202e}\n"));
+                        let note = window.find("mcp-unknown-review-note");
+                        let label = note
+                            .label()
+                            .checked_option("independent original and new endings");
+                        assert!(label.starts_with(i18n::t(
+                            cx,
+                            "- 原文末尾 · LF    + 替换后末尾 · 无末尾换行\n",
+                            "- Original ending · LF    + Replacement ending · no final newline\n"
+                        )));
+                        assert!(label.contains(r"\u{005c}"));
                         let footer = window.find("mcp-unknown-review-footer").bounds();
                         for button in ["mcp-unknown-review-confirm", "mcp-unknown-review-cancel"] {
                             let node = window.find(button);
