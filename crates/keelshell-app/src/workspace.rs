@@ -909,13 +909,9 @@ impl Workspace {
                             view.focus_current_surface(window, cx);
                         }
                     }
-                    UpdatePanelEvent::ReviewInstall => {
+                    UpdatePanelEvent::ReviewInstall(review) => {
                         if view.app_windows.read(cx).update_owner == Some(view.window_id) {
-                            view.request_window_close(
-                                window_lifecycle::CloseIntent::Install,
-                                window,
-                                cx,
-                            );
+                            view.request_install_close(review, window, cx);
                         }
                     }
                     UpdatePanelEvent::Preferences {

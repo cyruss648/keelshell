@@ -588,7 +588,7 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.observe_shared_configuration_if_needed(window, cx);
-        if self.close_review.is_some() || self.closing.is_some() || self.cleanup_unknown.is_some() {
+        if self.window_close_visible() {
             self.synchronize_modal_focus(window, cx);
             return self.isolated_modal_surface(modal_scope::ModalKind::WindowClose, window, cx);
         }

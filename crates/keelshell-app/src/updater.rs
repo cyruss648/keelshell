@@ -6,8 +6,14 @@
 //! only manifest-listed files, rolls back partial changes, and leaves unsigned
 //! or unsupported installations reviewable instead of replacing them blindly.
 
+mod helper_image;
+mod parent_exit;
+mod placement;
 mod schedule;
+mod stage_cleanup;
 mod worker;
+
+use stage_cleanup::{StageCleanup, StageProof};
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -15,7 +21,7 @@ use std::{
     fs::{self, File},
     io::{self, Read, Write},
     path::{Component, Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     sync::Arc,
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -84,6 +90,7 @@ struct ReleaseInfo {
 struct StagedUpdate {
     release: ReleaseInfo,
     digest: String,
+    manifest_digest: String,
     archive: PathBuf,
     payload: PathBuf,
     cleanup: Option<StageCleanup>,
@@ -93,6 +100,7 @@ struct StagedUpdate {
 struct StagedIdentity {
     release: ReleaseInfo,
     digest: String,
+    manifest_digest: String,
     archive: PathBuf,
     payload: PathBuf,
 }
@@ -101,6 +109,7 @@ impl StagedIdentity {
     fn matches(&self, staged: &StagedUpdate) -> bool {
         self.release == staged.release
             && self.digest == staged.digest
+            && self.manifest_digest == staged.manifest_digest
             && self.archive == staged.archive
             && self.payload == staged.payload
     }
@@ -112,31 +121,10 @@ enum CancelIntent {
     Downloaded(Arc<StagedIdentity>),
 }
 
-/// Owns a downloaded staging root until the update is either abandoned or
-/// handed to the detached helper. Keeping this guard with the ready state
-/// keeps abandoned stages eligible for off-thread cleanup when the service ends.
-#[derive(Debug)]
-struct StageCleanup {
-    root: PathBuf,
-    armed: bool,
-    executor: tokio::runtime::Handle,
-}
-
-impl StageCleanup {
-    fn disarm(mut self) {
-        self.armed = false;
-    }
-}
-
-impl Drop for StageCleanup {
-    fn drop(&mut self) {
-        if self.armed {
-            let root = self.root.clone();
-            drop(self.executor.spawn_blocking(move || {
-                let _ = fs::remove_dir_all(root);
-            }));
-        }
-    }
+/// Keep the exact stage with its worker until ownership has been settled.
+pub(crate) struct HelperResult {
+    staged: StagedUpdate,
+    launch: Result<(), LaunchError>,
 }
 
 impl StagedUpdate {
@@ -144,6 +132,7 @@ impl StagedUpdate {
         StagedIdentity {
             release: self.release.clone(),
             digest: self.digest.clone(),
+            manifest_digest: self.manifest_digest.clone(),
             archive: self.archive.clone(),
             payload: self.payload.clone(),
         }
@@ -183,6 +172,7 @@ struct UpdateFile {
 #[derive(Debug, Clone)]
 struct UpdatePlan {
     files: Vec<UpdateFile>,
+    manifest_digest: String,
 }
 
 /// Classifies backups as disposable only after this exact staging payload has
@@ -204,8 +194,142 @@ enum PanelState {
     Installing,
     /// The user reviewed installation; the helper starts after every
     /// participating window confirms cleanup.
-    InstallPending(StagedUpdate),
+    InstallPending {
+        staged: StagedUpdate,
+        location: InstallLocation,
+        attempt: uuid::Uuid,
+    },
     Failed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct InstallLocation {
+    target: String,
+    current_exe: PathBuf,
+    install_root: PathBuf,
+}
+
+impl InstallLocation {
+    fn current(target: &str) -> Option<Self> {
+        Self::resolve(env::current_exe().ok()?, target)
+    }
+
+    fn resolve(current_exe: PathBuf, target: &str) -> Option<Self> {
+        let install_root = installation_root(&current_exe, target)?;
+        installed_layout_matches(&current_exe, &install_root, target).then(|| Self {
+            install_root,
+            target: target.to_owned(),
+            current_exe,
+        })
+    }
+
+    fn still_current(&self) -> bool {
+        Self::current(&self.target).as_ref() == Some(self)
+    }
+}
+
+/// Exact package and panel shown when the user requested installation.
+/// The workspace revalidates this snapshot after aggregate review.
+#[derive(Clone)]
+pub struct InstallReview {
+    staged: Arc<StagedIdentity>,
+    lease: StageProof,
+    location: InstallLocation,
+    window: WindowId,
+    updater: EntityId,
+    attempt: uuid::Uuid,
+}
+
+impl InstallReview {
+    pub(crate) fn package_details(&self) -> (&str, &str, &str) {
+        (
+            &self.staged.release.tag,
+            &self.location.target,
+            &self.staged.digest,
+        )
+    }
+
+    pub(crate) fn matches(&self, panel: &UpdatePanel, window: &Window, updater: EntityId) -> bool {
+        self.window == window.window_handle().window_id()
+            && self.updater == updater
+            && self.attempt == panel.next_install_attempt
+            && panel.install_location().as_ref() == Some(&self.location)
+            && panel.ready_matches(&self.staged)
+    }
+
+    /// The only way to authorize cleanup for installation. Filesystem work
+    /// completes on a worker before the foreground checks the windows again.
+    pub(crate) fn preflight(self) -> Result<CheckedInstall, InstallBlock> {
+        let location = &self.location;
+        let staged = &self.staged;
+        if !fs::symlink_metadata(&location.install_root).is_ok_and(|m| m.is_dir())
+            || !fs::symlink_metadata(&location.current_exe).is_ok_and(|m| m.is_file())
+            || ensure_no_symlink_ancestors(&location.install_root, &location.current_exe).is_err()
+        {
+            return Err(InstallBlock::Location);
+        }
+        self.lease
+            .check_directories(&staged.payload)
+            .map_err(|_| InstallBlock::Package)?;
+        let manifest = staged.reviewed_manifest()?;
+        let version = staged
+            .release
+            .tag
+            .strip_prefix('v')
+            .ok_or(InstallBlock::Package)?;
+        validate_manifest_snapshot(&staged.payload, &location.target, Some(version), manifest)
+            .map_err(|_| InstallBlock::Package)?;
+        Ok(CheckedInstall(self))
+    }
+}
+
+impl StagedIdentity {
+    fn reviewed_manifest(&self) -> Result<ManifestSnapshot, InstallBlock> {
+        if !self.payload.is_absolute()
+            || !self.archive.is_absolute()
+            || self.archive.parent() != self.payload.parent()
+            || !fs::symlink_metadata(&self.archive).is_ok_and(|metadata| {
+                metadata.is_file()
+                    && metadata.len() == self.release.archive_size
+                    && metadata.len() <= MAX_ARCHIVE_BYTES
+            })
+            || hex_file_digest(&self.archive).ok().as_ref() != Some(&self.digest)
+            || ensure_no_update_recovery(&self.payload).is_err()
+        {
+            return Err(InstallBlock::Package);
+        }
+        ManifestSnapshot::reviewed(&self.payload, &self.manifest_digest)
+            .map_err(|_| InstallBlock::Package)
+    }
+}
+
+/// Proof tied to the reviewed stage. It is consumed once in the foreground.
+pub(crate) struct CheckedInstall(InstallReview);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InstallBlock {
+    Location,
+    Package,
+}
+
+impl InstallBlock {
+    fn message(self) -> Message {
+        match self {
+            Self::Location => Message::new(
+                "安装位置不再可用，请核对当前程序后重新审核。",
+                "The installation location is unavailable. Check the current application and review again.",
+            ),
+            Self::Package => Message::new(
+                "下载内容已变化或存在恢复资料。已保留原目录，请核对后重新下载。",
+                "The download changed or contains recovery files. The directory was retained. Inspect it and download again.",
+            ),
+        }
+    }
+}
+
+enum LaunchError {
+    Stage,
+    Start(UpdateError),
 }
 
 /// Workspace-owned persistence and explicit restart requests from the service.
@@ -213,7 +337,7 @@ pub enum UpdatePanelEvent {
     /// Hide the panel while the background service keeps its ownership.
     Close,
     /// Request aggregate window review before the installer helper is started.
-    ReviewInstall,
+    ReviewInstall(InstallReview),
     /// Save the current policy draft through the workspace transaction.
     Preferences {
         /// Policy; the workspace supplies authoritative check metadata.
@@ -252,6 +376,7 @@ pub struct UpdatePanel {
     state: PanelState,
     retained_stage: Option<StagedUpdate>,
     current_target: Option<String>,
+    next_install_attempt: uuid::Uuid,
     status: Message,
     _job: Option<Task<()>>,
     focus: FocusHandle,
@@ -265,6 +390,8 @@ pub struct UpdatePanel {
     schedule: schedule::Schedule,
     background_suspended: bool,
     _poll: Task<()>,
+    #[cfg(test)]
+    installation_fixture: Option<PathBuf>,
     #[cfg(test)]
     release_endpoint: Option<String>,
     #[cfg(test)]
@@ -296,6 +423,7 @@ impl UpdatePanel {
             state: PanelState::Idle,
             retained_stage: None,
             current_target: target_triple(),
+            next_install_attempt: uuid::Uuid::new_v4(),
             status: Message::new(
                 format!("当前版本 {CURRENT_VERSION}；后台检查不会安装更新。"),
                 format!(
@@ -318,6 +446,8 @@ impl UpdatePanel {
             ),
             background_suspended: false,
             _poll: poll,
+            #[cfg(test)]
+            installation_fixture: None,
             #[cfg(test)]
             release_endpoint: None,
             #[cfg(test)]
@@ -355,7 +485,6 @@ impl UpdatePanel {
                     | PanelState::Available(_)
                     | PanelState::UpToDate(_)
                     | PanelState::Ready(_)
-                    | PanelState::InstallPending(_)
                     | PanelState::Failed
             )
         {
@@ -391,8 +520,17 @@ impl UpdatePanel {
         }
     }
 
+    fn installing(&self) -> bool {
+        matches!(
+            self.state,
+            PanelState::Installing | PanelState::InstallPending { .. }
+        )
+    }
+
     fn restore_ready(&mut self) {
-        if let Some(staged) = self.retained_stage.take() {
+        if !self.installing()
+            && let Some(staged) = self.retained_stage.take()
+        {
             self.state = PanelState::Ready(staged);
         }
     }
@@ -404,7 +542,7 @@ impl UpdatePanel {
 
     fn return_to_downloaded(&mut self, reviewed: &StagedIdentity, cx: &mut Context<Self>) {
         if self.request.is_none()
-            && !matches!(self.state, PanelState::Installing)
+            && !self.installing()
             && self
                 .retained_stage
                 .as_ref()
@@ -454,13 +592,11 @@ impl UpdatePanel {
     }
 
     fn begin_check(&mut self, origin: RequestOrigin, cx: &mut Context<Self>) {
-        if matches!(
-            self.state,
-            PanelState::Installing | PanelState::InstallPending(_)
-        ) || self
-            .request
-            .as_ref()
-            .is_some_and(|request| request.origin == RequestOrigin::Manual)
+        if self.installing()
+            || self
+                .request
+                .as_ref()
+                .is_some_and(|request| request.origin == RequestOrigin::Manual)
         {
             return;
         }
@@ -723,7 +859,7 @@ impl UpdatePanel {
                 PanelState::Ready(_)
                     | PanelState::Available(_)
                     | PanelState::Installing
-                    | PanelState::InstallPending(_)
+                    | PanelState::InstallPending { .. }
             ) {
                 self.clear_state();
                 self.status = if preferences.frequency == UpdateCheckFrequency::Disabled {
@@ -815,7 +951,7 @@ impl UpdatePanel {
                     (UpdateCheckFrequency::Daily, "updates-daily", "每天", "Daily"),
                     (UpdateCheckFrequency::Weekly, "updates-weekly", "每周", "Weekly"),
                 ].into_iter().map(|(frequency, id, zh, en)| Button::new(id).ghost().compact().label(t(cx, zh, en))
-                    .selected(self.draft.frequency == frequency).disabled(self.preferences_saving || matches!(self.state, PanelState::Installing))
+                    .selected(self.draft.frequency == frequency).disabled(self.preferences_saving || self.installing())
                     .on_click(cx.listener(move |panel, _, _, cx| {
                         panel.draft.frequency = frequency;
                         panel.draft_revision = panel.draft_revision.wrapping_add(1);
@@ -825,7 +961,7 @@ impl UpdatePanel {
                 .child(Button::new("updates-auto-download").ghost().compact().icon(IconName::Download)
                     .label(t(cx, "自动下载并校验", "Download and verify automatically"))
                     .selected(self.draft.auto_download)
-                    .disabled(self.preferences_saving || self.draft.frequency == UpdateCheckFrequency::Disabled || matches!(self.state, PanelState::Installing))
+                    .disabled(self.preferences_saving || self.draft.frequency == UpdateCheckFrequency::Disabled || self.installing())
                     .on_click(cx.listener(|panel, _, _, cx| {
                         panel.draft.auto_download = !panel.draft.auto_download;
                         panel.draft_revision = panel.draft_revision.wrapping_add(1);
@@ -833,7 +969,7 @@ impl UpdatePanel {
                         cx.notify();
                     })))
                 .child(Button::new("save-update-preferences").primary().compact().label(t(cx, "保存设置", "Save settings"))
-                    .disabled(!dirty || self.preferences_saving || matches!(self.state, PanelState::Installing))
+                    .disabled(!dirty || self.preferences_saving || self.installing())
                     .on_click(cx.listener(|panel, _, _, cx| {
                         panel.preferences_saving = true;
                         panel.preferences_status = Message::new("正在保存…", "Saving…");
@@ -855,10 +991,7 @@ impl UpdatePanel {
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
-        if matches!(
-            self.state,
-            PanelState::Installing | PanelState::InstallPending(_)
-        ) {
+        if self.installing() {
             return;
         }
         let active_request = self.request.is_some();
@@ -891,121 +1024,175 @@ impl UpdatePanel {
         cx.notify();
     }
 
-    fn install(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let _ = window;
+    /// The update panel obscures the workspace status when a peer prevents
+    /// aggregate review. Keep the package available for a fresh request.
+    pub(crate) fn report_cleanup_status(&mut self, reason: Message, cx: &mut Context<Self>) {
         if matches!(self.state, PanelState::Ready(_)) {
-            // A package can outlive the platform target used when it was
-            // downloaded. Fail closed before asking the workspace to close
-            // windows or start the installer when that target is no longer
-            // available.
-            if self.current_target.is_none() {
-                self.fail(
-                    "当前平台没有匹配的发布产物，无法自动安装。",
-                    "No release asset matches this platform, so automatic installation is unavailable.",
-                    cx,
-                );
-            } else {
-                cx.emit(UpdatePanelEvent::ReviewInstall);
-            }
+            self.status = reason;
+            cx.notify();
         }
     }
 
-    /// Record aggregate window consent. The helper must not start until every
-    /// participating window has confirmed cleanup.
-    pub(crate) fn install_reviewed(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn install_location(&self) -> Option<InstallLocation> {
+        let target = self.current_target.as_deref()?;
+        #[cfg(test)]
+        if let Some(executable) = self.installation_fixture.clone() {
+            return InstallLocation::resolve(executable, target);
+        }
+        InstallLocation::current(target)
+    }
+
+    fn install_review(&self, window: &Window, cx: &Context<Self>) -> Option<InstallReview> {
+        let PanelState::Ready(staged) = &self.state else {
+            return None;
+        };
+        if self.request.is_some() {
+            return None;
+        }
+        Some(InstallReview {
+            staged: Arc::new(staged.identity()),
+            lease: staged.cleanup.as_ref()?.proof()?,
+            location: self.install_location()?,
+            window: window.window_handle().window_id(),
+            updater: cx.entity_id(),
+            attempt: self.next_install_attempt,
+        })
+    }
+
+    fn install(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(review) = self.install_review(window, cx) {
+            cx.emit(UpdatePanelEvent::ReviewInstall(review));
+        } else if matches!(self.state, PanelState::Ready(_)) && self.request.is_none() {
+            self.fail(
+                "未找到可替换的安装位置，请从发布页手动安装。",
+                "No replaceable installation was found. Install manually from the release page.",
+                cx,
+            );
+        }
+    }
+
+    pub(crate) fn reject_install(
+        &mut self,
+        reason: InstallBlock,
+        cx: &mut Context<Self>,
+    ) -> Message {
+        if reason == InstallBlock::Package
+            && let PanelState::Ready(staged) = &mut self.state
+        {
+            staged.disarm_cleanup();
+            self.state = PanelState::Failed;
+        }
+        self.status = reason.message();
+        cx.notify();
+        self.status.clone()
+    }
+
+    /// Consume consent in one foreground turn, before stopping any window.
+    pub(crate) fn confirm_install_review(
+        &mut self,
+        CheckedInstall(review): CheckedInstall,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<uuid::Uuid> {
+        if !review.matches(self, window, cx.entity_id()) {
+            return None;
+        }
         let staged = match std::mem::replace(&mut self.state, PanelState::Installing) {
             PanelState::Ready(staged) => staged,
-            state => {
-                self.state = state;
-                return false;
+            previous => {
+                self.state = previous;
+                return None;
             }
-        };
-        let Some(target) = self.current_target.clone() else {
-            self.fail(
-                "当前平台没有匹配的发布产物，无法自动安装。",
-                "No release asset matches this platform, so automatic installation is unavailable.",
-                cx,
-            );
-            return false;
-        };
-        let Ok(current_exe) = env::current_exe() else {
-            self.fail(
-                "无法定位当前程序，自动安装已停止。",
-                "The current executable could not be located; automatic installation stopped.",
-                cx,
-            );
-            return false;
-        };
-        let Some(_install_root) = installation_root(&current_exe, &target) else {
-            self.fail(
-                "当前程序不是可替换的已安装版本，请从发布页手动安装。",
-                "This executable is not a replaceable installed package. Install manually from the release page.",
-                cx,
-            );
-            return false;
         };
         self.status = Message::new(
             "安装已审核；等待所有窗口完成清理后启动安装助手。",
             "Installation reviewed. The installer helper starts after every window finishes cleanup.",
         );
-        self.state = PanelState::InstallPending(staged);
+        // Rotate before releasing the UI turn. Even if the same package is
+        // returned to Ready, the old review cannot authorize another attempt.
+        self.state = PanelState::InstallPending {
+            staged,
+            location: review.location,
+            attempt: std::mem::replace(&mut self.next_install_attempt, uuid::Uuid::new_v4()),
+        };
         cx.notify();
-        let _ = window;
-        true
+        Some(review.attempt)
     }
 
-    /// Start the reviewed helper after cleanup. The helper waits for this
-    /// process to exit before changing any destination file. A failed start
-    /// restores the reviewed state and leaves the staged package intact for
-    /// explicit retry.
-    pub(crate) fn start_reviewed_helper(&mut self, cx: &mut Context<Self>) -> bool {
-        let payload = match &self.state {
-            PanelState::InstallPending(staged) => staged.payload.clone(),
-            _ => {
-                return false;
+    // An old cleanup callback cannot release or launch a newer installation.
+    fn take_install(&mut self, attempt: uuid::Uuid) -> Option<(StagedUpdate, InstallLocation)> {
+        match std::mem::replace(&mut self.state, PanelState::Installing) {
+            PanelState::InstallPending {
+                staged,
+                location,
+                attempt: pending,
+            } if pending == attempt => Some((staged, location)),
+            state => {
+                self.state = state;
+                None
             }
-        };
-        let Some(target) = self.current_target.clone() else {
+        }
+    }
+
+    pub(crate) fn abort_reviewed_install(&mut self, attempt: uuid::Uuid, cx: &mut Context<Self>) {
+        if let Some((staged, _)) = self.take_install(attempt) {
+            self.state = PanelState::Ready(staged);
             self.status = Message::new(
-                "当前平台没有匹配的发布产物，无法自动安装；请重新审核。",
-                "No release asset matches this platform. Automatic installation is unavailable; review again.",
+                "窗口清理结果未知，安装已暂停。核对原连接后请重新审核安装包。",
+                "Installation paused because window cleanup is unconfirmed. Check the original connections and review the package again.",
             );
-            return false;
-        };
-        let Ok(current_exe) = env::current_exe() else {
+            cx.notify();
+        }
+    }
+
+    /// Only the callback for the last cleaned window can submit this job.
+    /// Keep the group locked until the background copy and launch settle.
+    pub(crate) fn start_reviewed_helper(
+        &mut self,
+        attempt: uuid::Uuid,
+        cx: &mut Context<Self>,
+    ) -> Option<Task<HelperResult>> {
+        let (mut staged, location) = self.take_install(attempt)?;
+        if self.install_location().as_ref() != Some(&location) {
+            self.state = PanelState::Ready(staged);
             self.status = Message::new(
-                "无法定位当前程序，自动安装已停止；请重新审核。",
-                "The current executable could not be located. Automatic installation stopped; review again.",
+                "安装目标已变化，请重新审核安装包。",
+                "The installation target changed. Review the package again.",
             );
-            return false;
-        };
-        let Some(install_root) = installation_root(&current_exe, &target) else {
-            self.status = Message::new(
-                "当前程序不是可替换的已安装版本，请从发布页手动安装。",
-                "This executable is not a replaceable installed package. Install manually from the release page.",
-            );
-            return false;
-        };
+            cx.notify();
+            return None;
+        }
         self.status = Message::new(
-            "正在启动安全安装助手；程序将关闭并在成功后重启。",
-            "Starting the safe installer helper. The app will close and restart after a successful update.",
+            "正在准备安装助手，所有窗口保持关闭审核状态。",
+            "Preparing the installer helper. All windows remain in the reviewed close state.",
         );
-        match spawn_update_helper(payload, install_root, current_exe, target) {
-            Ok(()) => {
-                // All windows completed cleanup; the helper now owns the
-                // payload and delays writes until this process exits.
-                let mut staged = match std::mem::replace(&mut self.state, PanelState::Installing) {
-                    PanelState::InstallPending(staged) => staged,
-                    state => {
-                        self.state = state;
-                        return false;
-                    }
-                };
+        cx.notify();
+        Some(cx.background_executor().spawn(async move {
+            let launch = spawn_update_helper(&staged, &location);
+            if matches!(launch, Ok(()) | Err(LaunchError::Stage)) {
+                // The child owns an accepted stage. Unrecognized contents
+                // must also survive loss of the observer, for manual recovery.
                 staged.disarm_cleanup();
-                cx.notify();
-                true
             }
-            Err(error) => {
+            HelperResult { staged, launch }
+        }))
+    }
+
+    pub(crate) fn finish_reviewed_helper(
+        &mut self,
+        result: HelperResult,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match result.launch {
+            Ok(()) => true,
+            Err(LaunchError::Stage) => {
+                self.state = PanelState::Failed;
+                self.status = InstallBlock::Package.message();
+                cx.notify();
+                false
+            }
+            Err(LaunchError::Start(error)) => {
+                self.state = PanelState::Ready(result.staged);
                 self.status = error.message();
                 cx.notify();
                 false
@@ -1068,6 +1255,8 @@ impl Render for UpdatePanel {
             }
             _ => None,
         };
+        let install_target = self.current_target.clone();
+        let install_attempt = self.next_install_attempt;
         let retained_review = self
             .retained_stage
             .as_ref()
@@ -1185,7 +1374,7 @@ impl Render for UpdatePanel {
                                     .compact()
                                     .label(t(cx, "检查更新", "Check for updates"))
                                     .disabled(
-                                        matches!(self.state, PanelState::Installing)
+                                        self.installing()
                                             || self.request.as_ref().is_some_and(|request| {
                                                 request.origin == RequestOrigin::Manual
                                             }),
@@ -1230,13 +1419,20 @@ impl Render for UpdatePanel {
                                 .label(t(cx, "在 GitHub 查看此版本", "View this release on GitHub"))
                                 .on_click(move |_, _, cx| cx.open_url(&url)),
                         )
-                    })
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(visual.accent))
-                            .child(self.status.render(cx)),
-                    ),
+                    }),
+            )
+            .child(
+                div()
+                    .id("update-status")
+                    .test_support()
+                    .role(accesskit::Role::Group)
+                    .aria_label(self.status.render(cx))
+                    .flex_shrink_0()
+                    .px_3()
+                    .pb_2()
+                    .text_xs()
+                    .text_color(rgb(visual.accent))
+                    .child(self.status.render(cx)),
             )
             .child(
                 div()
@@ -1289,7 +1485,10 @@ impl Render for UpdatePanel {
                                 .primary()
                                 .label(t(cx, "确认安装并重启", "Install and restart"))
                                 .on_click(cx.listener(move |panel, _, window, cx| {
-                                    if panel.ready_matches(&reviewed) {
+                                    if panel.next_install_attempt == install_attempt
+                                        && panel.current_target == install_target
+                                        && panel.ready_matches(&reviewed)
+                                    {
                                         panel.install(window, cx)
                                     }
                                 })),
@@ -1413,43 +1612,54 @@ async fn download_and_stage_from(
             std::process::id(),
             uuid::Uuid::new_v4()
         ));
-        let result = (|| {
-            if cancelled.load(Ordering::Acquire) {
-                return Err(UpdateError::Cancelled);
-            }
-            fs::create_dir(&directory).map_err(|_| UpdateError::Storage)?;
-            let cleanup = StageCleanup {
-                root: directory.clone(),
-                armed: true,
-                executor: cleanup_executor,
-            };
-            let archive = directory.join(&release.archive_name);
-            fs::write(&archive, &bytes).map_err(|_| UpdateError::Storage)?;
-            let payload = directory.join("payload");
-            fs::create_dir(&payload).map_err(|_| UpdateError::Storage)?;
-            extract_archive(&archive, &payload)?;
-            let plan = validate_payload(&payload, &release)?;
-            if plan.files.is_empty() {
-                return Err(UpdateError::Invalid);
-            }
-            if cancelled.load(Ordering::Acquire) {
-                return Err(UpdateError::Cancelled);
-            }
-            Ok(StagedUpdate {
-                release,
-                archive,
-                payload,
-                digest: actual,
-                cleanup: Some(cleanup),
-            })
-        })();
-        if result.is_err() {
-            let _ = fs::remove_dir_all(&directory);
-        }
-        result
+        stage_download(
+            directory,
+            release,
+            &bytes,
+            actual,
+            &cancelled,
+            cleanup_executor,
+        )
     })
     .await
     .map_err(|_| UpdateError::Storage)?
+}
+
+fn stage_download(
+    directory: PathBuf,
+    release: ReleaseInfo,
+    bytes: &[u8],
+    digest: String,
+    cancelled: &AtomicBool,
+    executor: tokio::runtime::Handle,
+) -> Result<StagedUpdate, UpdateError> {
+    if cancelled.load(Ordering::Acquire) {
+        return Err(UpdateError::Cancelled);
+    }
+    let mut cleanup = StageCleanup::create(directory, executor)?;
+    let archive = cleanup.root.join(&release.archive_name);
+    File::create_new(&archive)
+        .and_then(|mut file| file.write_all(bytes))
+        .map_err(|_| UpdateError::Storage)?;
+    cleanup.bind_archive(&archive, &digest)?;
+    let payload = cleanup.create_payload()?;
+    extract_archive(&archive, &payload)?;
+    let plan = validate_payload(&payload, &release)?;
+    cleanup.bind_manifest(&plan.manifest_digest)?;
+    if plan.files.is_empty() {
+        return Err(UpdateError::Invalid);
+    }
+    if cancelled.load(Ordering::Acquire) {
+        return Err(UpdateError::Cancelled);
+    }
+    Ok(StagedUpdate {
+        release,
+        archive,
+        payload,
+        digest,
+        manifest_digest: plan.manifest_digest,
+        cleanup: Some(cleanup),
+    })
 }
 
 /// Runs the private helper mode used by an already spawned update process.
@@ -1460,8 +1670,10 @@ async fn download_and_stage_from(
 /// operation. It is intentionally a command-line entry point rather than a
 /// shell script so paths are passed as native arguments on every platform.
 pub fn run_update_helper() -> bool {
-    let helper_path = env::current_exe().ok();
+    // The parent keeps the copied executable in place until we acknowledge
+    // this name. The child never uses a command-line path for self-deletion.
     let mut args = env::args_os().skip(1);
+    let helper_path = env::current_exe().ok();
     let Some(mode) = args.next() else {
         return false;
     };
@@ -1472,44 +1684,69 @@ pub fn run_update_helper() -> bool {
     let install_root = args.next().map(PathBuf::from);
     let current_exe = args.next().map(PathBuf::from);
     let target = args.next().and_then(|value| value.into_string().ok());
-    if args.next().is_some() {
-        return true;
-    }
-    let (Some(source), Some(install_root), Some(current_exe), Some(target)) =
-        (source, install_root, current_exe, target)
+    let digest = args.next().and_then(|value| value.into_string().ok());
+    let (
+        Some(source),
+        Some(install_root),
+        Some(current_exe),
+        Some(target),
+        Some(digest),
+        Some(helper_path),
+    ) = (
+        source,
+        install_root,
+        current_exe,
+        target,
+        digest,
+        helper_path,
+    )
     else {
         return true;
     };
+    if args.next().is_some()
+        || !parent_exit::wait(&helper_path, Duration::from_secs(30))
+        || !source.is_absolute()
+        || !installed_layout_matches(&current_exe, &install_root, &target)
+    {
+        // Do not write, erase staging or restart while the parent may be live.
+        return true;
+    }
+    let Ok(stage) = stage_cleanup::HelperStage::acquire(&source) else {
+        return true;
+    };
+    let Ok(manifest) = ManifestSnapshot::reviewed(&source, &digest) else {
+        // Unclassified staging may contain files from another attempt.
+        // Leave it untouched, including any existing recovery material.
+        return true;
+    };
     let relaunch = current_exe.clone();
-    // Wait until the reviewed process has actually exited. Its windows have
-    // already confirmed cleanup, so no user-owned work is aborted here.
-    let parent_pid = std::process::id();
-    wait_for_parent_exit(parent_pid, &current_exe);
-    let result = apply_update(&source, &install_root, &current_exe, &target);
+    let result = apply_update(&source, &install_root, &current_exe, &target, manifest);
     let restart = result
         .as_ref()
         .map(|committed| committed.executable.clone())
         .unwrap_or(relaunch);
-    if finish_update_staging(&source, result) {
+    if stage.release(&source, &digest).is_ok() && finish_update_staging(&source, result) {
         // Ordinary failures have restored all old images before returning.
-        let _ = Command::new(restart).spawn();
-    }
-    if helper_path
-        .as_deref()
-        .and_then(Path::file_name)
-        .is_some_and(|name| {
-            name.to_string_lossy()
-                .starts_with("keelshell-update-helper-")
-        })
-    {
-        let _ = helper_path.as_deref().map(fs::remove_file);
+        let _ = Command::new(restart)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn();
     }
     true
 }
 
 fn finish_update_staging(payload: &Path, result: Result<CommittedUpdate, UpdateError>) -> bool {
+    if payload
+        .parent()
+        .is_none_or(|root| ensure_no_update_recovery(root).is_err())
+    {
+        return false;
+    }
     let recovery_required = match result {
-        Ok(committed) => committed.payload != payload,
+        Ok(committed) => {
+            committed.payload != payload
+                || !definitely_absent(&payload.join("recovery-required.txt"))
+        }
         Err(UpdateError::RecoveryRequired) => true,
         // Preflight failures must not erase unclassified old files even when
         // their error did not originate from the installation loop.
@@ -1551,17 +1788,24 @@ fn ensure_no_update_recovery(payload: &Path) -> Result<(), UpdateError> {
     Ok(())
 }
 
-fn cleanup_staging_root(payload: &Path) {
+fn expected_staging_root(payload: &Path) -> bool {
     let Some(root) = payload.parent() else {
-        return;
+        return false;
     };
     let temp = env::temp_dir();
-    let is_expected_root = payload.file_name().is_some_and(|name| name == "payload")
+    payload.file_name().is_some_and(|name| name == "payload")
         && root.parent().is_some_and(|parent| parent == temp)
         && root
             .file_name()
-            .is_some_and(|name| name.to_string_lossy().starts_with("keelshell-update-"));
-    if is_expected_root {
+            .is_some_and(|name| name.to_string_lossy().starts_with("keelshell-update-"))
+}
+
+fn cleanup_staging_root(payload: &Path) {
+    if let Some(root) = payload.parent()
+        && expected_staging_root(payload)
+        && ensure_no_update_recovery(root).is_ok()
+        && definitely_absent(&payload.join("recovery-required.txt"))
+    {
         let _ = fs::remove_dir_all(root);
     }
 }
@@ -1705,22 +1949,77 @@ fn set_extracted_mode(path: &Path, mode: Option<u32>) {
     let _ = (path, mode);
 }
 
-fn validate_payload(payload: &Path, release: &ReleaseInfo) -> Result<UpdatePlan, UpdateError> {
-    let manifest_path = payload.join("package-manifest.json");
-    let metadata = fs::symlink_metadata(&manifest_path).map_err(|_| UpdateError::Invalid)?;
-    if !metadata.file_type().is_file() || metadata.len() > 16 * 1024 * 1024 {
-        return Err(UpdateError::Invalid);
+/// The checksum and parser must see exactly the same bytes. Keep this on
+/// the blocking worker and retain only the digest in foreground state.
+struct ManifestSnapshot {
+    bytes: Vec<u8>,
+    digest: String,
+}
+
+impl ManifestSnapshot {
+    fn from_bytes(bytes: Vec<u8>) -> Self {
+        Self {
+            digest: hex_digest(&Sha256::digest(&bytes)),
+            bytes,
+        }
     }
-    let manifest: PackageManifest =
-        serde_json::from_slice(&fs::read(&manifest_path).map_err(|_| UpdateError::Storage)?)
-            .map_err(|_| UpdateError::Invalid)?;
-    let binaries = validate_manifest_receipt(&manifest)?;
+
+    fn read(payload: &Path) -> Result<Self, UpdateError> {
+        const LIMIT: u64 = 16 * 1024 * 1024;
+        let path = payload.join("package-manifest.json");
+        let root = fs::symlink_metadata(payload).map_err(|_| UpdateError::Invalid)?;
+        let metadata = fs::symlink_metadata(&path).map_err(|_| UpdateError::Invalid)?;
+        if !root.is_dir() || !metadata.is_file() || metadata.len() > LIMIT {
+            return Err(UpdateError::Invalid);
+        }
+        let file = File::open(path).map_err(|_| UpdateError::Storage)?;
+        let mut bytes = Vec::new();
+        file.take(LIMIT + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| UpdateError::Storage)?;
+        if bytes.is_empty() || bytes.len() as u64 > LIMIT {
+            return Err(UpdateError::Invalid);
+        }
+        Ok(Self::from_bytes(bytes))
+    }
+
+    fn reviewed(payload: &Path, expected: &str) -> Result<Self, UpdateError> {
+        if !is_sha256(expected) {
+            return Err(UpdateError::Invalid);
+        }
+        let snapshot = Self::read(payload)?;
+        if snapshot.digest != expected {
+            return Err(UpdateError::Checksum);
+        }
+        Ok(snapshot)
+    }
+}
+
+fn validate_payload(payload: &Path, release: &ReleaseInfo) -> Result<UpdatePlan, UpdateError> {
     let version = release.tag.strip_prefix('v').ok_or(UpdateError::Invalid)?;
+    validate_manifest_snapshot(
+        payload,
+        release_target(&release.archive_name)?,
+        Some(version),
+        ManifestSnapshot::read(payload)?,
+    )
+}
+
+fn validate_manifest_snapshot(
+    payload: &Path,
+    target: &str,
+    version: Option<&str>,
+    snapshot: ManifestSnapshot,
+) -> Result<UpdatePlan, UpdateError> {
+    let manifest: PackageManifest =
+        serde_json::from_slice(&snapshot.bytes).map_err(|_| UpdateError::Invalid)?;
+    let binaries = validate_manifest_receipt(&manifest)?;
     if manifest.schema_version != 1
         || manifest.platform != platform_name()
-        || manifest.version != version
-        || manifest.target.as_deref() != Some(release_target(&release.archive_name)?)
-        || !is_newer(&release.tag, CURRENT_VERSION)
+        || version.is_some_and(|reviewed| reviewed != manifest.version)
+        || !target_triples().contains(&target)
+        || manifest.target.as_deref() != Some(target)
+        || !is_newer(&format!("v{}", manifest.version), CURRENT_VERSION)
         || manifest.files.len() > MAX_ARCHIVE_ENTRIES
     {
         return Err(UpdateError::Invalid);
@@ -1752,7 +2051,10 @@ fn validate_payload(payload: &Path, release: &ReleaseInfo) -> Result<UpdatePlan,
         });
     }
     files.sort_by(|left, right| left.relative.cmp(&right.relative));
-    Ok(UpdatePlan { files })
+    Ok(UpdatePlan {
+        files,
+        manifest_digest: snapshot.digest,
+    })
 }
 
 fn release_target(archive_name: &str) -> Result<&str, UpdateError> {
@@ -1799,7 +2101,7 @@ fn validate_executable_mode(metadata: &fs::Metadata, executable: bool) -> Result
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        if executable && metadata.permissions().mode() & 0o111 == 0 {
+        if executable && metadata.permissions().mode() & 0o100 == 0 {
             return Err(UpdateError::Invalid);
         }
     }
@@ -1845,7 +2147,9 @@ fn validate_manifest_receipt(manifest: &PackageManifest) -> Result<[&'static str
 }
 
 fn hex_file_digest(path: &Path) -> Result<String, UpdateError> {
-    let mut file = File::open(path).map_err(|_| UpdateError::Storage)?;
+    let mut file = File::open(path)
+        .map_err(|_| UpdateError::Storage)?
+        .take(MAX_FILE_BYTES + 1);
     let mut digest = Sha256::new();
     let mut buffer = [0_u8; 64 * 1024];
     loop {
@@ -1854,6 +2158,9 @@ fn hex_file_digest(path: &Path) -> Result<String, UpdateError> {
             break;
         }
         digest.update(&buffer[..count]);
+    }
+    if file.limit() == 0 {
+        return Err(UpdateError::TooLarge);
     }
     Ok(hex_digest(&digest.finalize()))
 }
@@ -1909,104 +2216,60 @@ fn installation_root(current_exe: &Path, target: &str) -> Option<PathBuf> {
     }
 }
 
+fn installed_layout_matches(current_exe: &Path, install_root: &Path, target: &str) -> bool {
+    target_triple().as_deref() == Some(target)
+        && installation_root(current_exe, target).as_deref() == Some(install_root)
+        && packaged_binary_path(platform_name())
+            .is_some_and(|name| current_exe == install_root.join(name))
+}
+
 fn spawn_update_helper(
-    payload: PathBuf,
-    install_root: PathBuf,
-    current_exe: PathBuf,
-    target: String,
-) -> Result<(), UpdateError> {
-    if !payload.is_absolute() || !install_root.is_absolute() || !current_exe.is_absolute() {
-        return Err(UpdateError::Install);
+    staged: &StagedUpdate,
+    location: &InstallLocation,
+) -> Result<(), LaunchError> {
+    let InstallLocation {
+        install_root,
+        current_exe,
+        target,
+    } = location;
+    if !staged.payload.is_absolute()
+        || !location.still_current()
+        || !installed_layout_matches(current_exe, install_root, target)
+    {
+        return Err(LaunchError::Start(UpdateError::Install));
     }
+    // Detect a changed download before handing off. The helper repeats the
+    // check after the parent exits and parses only the verified bytes.
+    staged
+        .cleanup
+        .as_ref()
+        .ok_or(LaunchError::Stage)?
+        .ready_to_handoff(&staged.payload, &staged.manifest_digest)
+        .map_err(|_| LaunchError::Stage)?;
     // Keep the helper executable outside the installation tree. Windows keeps
     // the running image locked, so launching the same path would prevent the
     // helper from replacing the old executable. A private copy also avoids
     // changing the image that is still serving the UI until the UI exits.
-    let helper_name = format!(
-        "keelshell-update-helper-{}-{}{}",
-        std::process::id(),
-        uuid::Uuid::new_v4(),
-        if cfg!(windows) { ".exe" } else { "" }
-    );
-    let helper = env::temp_dir().join(helper_name);
-    fs::copy(&current_exe, &helper).map_err(|_| UpdateError::Install)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = match fs::metadata(&current_exe) {
-            Ok(metadata) => metadata.permissions().mode(),
-            Err(_) => {
-                let _ = fs::remove_file(&helper);
-                return Err(UpdateError::Install);
-            }
-        };
-        if fs::set_permissions(&helper, fs::Permissions::from_mode(mode & 0o777)).is_err() {
-            let _ = fs::remove_file(&helper);
-            return Err(UpdateError::Install);
-        }
-    }
-    let result = Command::new(&helper)
-        .arg(UPDATE_HELPER_ARG)
-        .arg(payload)
-        .arg(install_root)
-        .arg(current_exe)
-        .arg(target)
-        .spawn()
-        .map(|_| ())
-        .map_err(|_| UpdateError::Install);
-    if result.is_err() {
-        let _ = fs::remove_file(helper);
-    }
-    result
+    helper_image::with_helper_image(current_exe, |helper| {
+        let mut command = Command::new(helper);
+        command
+            .arg(UPDATE_HELPER_ARG)
+            .arg(&staged.payload)
+            .arg(install_root)
+            .arg(current_exe)
+            .arg(target)
+            .arg(&staged.manifest_digest);
+        parent_exit::launch(&mut command, helper)
+    })
+    .map_err(|_| LaunchError::Start(UpdateError::Install))
 }
-
-/// Wait until the reviewed parent process has exited before replacing files.
-#[cfg(unix)]
-fn wait_for_parent_exit(parent_pid: u32, parent_executable: &Path) {
-    if parent_pid == 0 || parent_executable.as_os_str().is_empty() {
-        return;
-    }
-    let helper_name = env::current_exe()
-        .ok()
-        .and_then(|path| {
-            path.file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-        })
-        .unwrap_or_default();
-    let marker = format!("keelshell-update-helper-{parent_pid}-");
-    if !helper_name.starts_with(&marker) {
-        return;
-    }
-    // Wait until the old image is no longer held open by the reviewed
-    // process. The helper itself runs from a private copy outside the
-    // installation tree, so opening the target for write is a safe gate.
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while Instant::now() < deadline {
-        if fs::OpenOptions::new()
-            .write(true)
-            .open(parent_executable)
-            .is_ok()
-        {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-}
-
-#[cfg(windows)]
-fn wait_for_parent_exit(_parent_pid: u32, _parent_executable: &Path) {
-    // Windows denies exclusive replacement of a running executable. The
-    // existing bounded `Busy` retry in `apply_update` is the platform gate.
-}
-
-#[cfg(not(any(unix, windows)))]
-fn wait_for_parent_exit(_parent_pid: u32, _parent_executable: &Path) {}
 
 fn apply_update(
     payload: &Path,
     install_root: &Path,
     current_exe: &Path,
     target: &str,
+    manifest: ManifestSnapshot,
 ) -> Result<CommittedUpdate, UpdateError> {
     // Check before executable, manifest, or other ordinary preflight errors:
     // a prior failed restore can legitimately leave the executable absent.
@@ -2025,9 +2288,7 @@ fn apply_update(
     {
         return Err(UpdateError::Install);
     }
-    // Helper mode does not receive the release API object. Read and validate
-    // the manifest directly while retaining the target and version checks.
-    let plan = validate_payload_for_helper(payload, target)?;
+    let plan = validate_manifest_snapshot(payload, target, None, manifest)?;
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         match install_plan(payload, install_root, &plan) {
@@ -2045,57 +2306,17 @@ fn apply_update(
     }
 }
 
-fn validate_payload_for_helper(payload: &Path, target: &str) -> Result<UpdatePlan, UpdateError> {
-    let path = payload.join("package-manifest.json");
-    let metadata = fs::symlink_metadata(&path).map_err(|_| UpdateError::Invalid)?;
-    if !metadata.file_type().is_file() || metadata.len() > 16 * 1024 * 1024 {
-        return Err(UpdateError::Invalid);
-    }
-    let manifest: PackageManifest =
-        serde_json::from_slice(&fs::read(&path).map_err(|_| UpdateError::Storage)?)
-            .map_err(|_| UpdateError::Invalid)?;
-    let binaries = validate_manifest_receipt(&manifest)?;
-    let expected_target = target_triples()
-        .into_iter()
-        .find(|candidate| *candidate == target)
-        .ok_or(UpdateError::Invalid)?;
-    if manifest.schema_version != 1
-        || manifest.platform != platform_name()
-        || manifest.target.as_deref() != Some(expected_target)
-        || !is_newer(&format!("v{}", manifest.version), CURRENT_VERSION)
-        || manifest.files.len() > MAX_ARCHIVE_ENTRIES
-    {
-        return Err(UpdateError::Invalid);
-    }
-    let mut total = 0_u64;
-    let mut files = Vec::with_capacity(manifest.files.len());
-    for (name, digest) in manifest.files {
-        let relative = safe_relative(&name).ok_or(UpdateError::Invalid)?;
-        if digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(UpdateError::Invalid);
-        }
-        let source = payload.join(&relative);
-        ensure_no_symlink_ancestors(payload, &source)?;
-        let metadata = fs::symlink_metadata(&source).map_err(|_| UpdateError::Invalid)?;
-        if !metadata.file_type().is_file() || metadata.len() > MAX_FILE_BYTES {
-            return Err(UpdateError::Invalid);
-        }
-        validate_executable_mode(&metadata, binaries.contains(&name.as_str()))?;
-        total = total.saturating_add(metadata.len());
-        if total > MAX_UNPACKED_BYTES || hex_file_digest(&source)? != digest.to_ascii_lowercase() {
-            return Err(UpdateError::Invalid);
-        }
-        files.push(UpdateFile {
-            relative,
-            digest: digest.to_ascii_lowercase(),
-            executable: binaries.contains(&name.as_str()),
-        });
-    }
-    files.sort_by(|left, right| left.relative.cmp(&right.relative));
-    Ok(UpdatePlan { files })
+fn install_plan(payload: &Path, install_root: &Path, plan: &UpdatePlan) -> Result<(), UpdateError> {
+    install_files(payload, install_root, plan, placement::copy_new_file)
 }
 
-fn install_plan(payload: &Path, install_root: &Path, plan: &UpdatePlan) -> Result<(), UpdateError> {
+fn install_files(
+    payload: &Path,
+    install_root: &Path,
+    plan: &UpdatePlan,
+    place: impl Fn(&Path, &Path, &UpdateFile) -> Result<(), UpdateError>,
+) -> Result<(), UpdateError> {
+    ensure_no_update_recovery(payload.parent().ok_or(UpdateError::Invalid)?)?;
     let backup_root = claim_update_backup(payload, |path| fs::create_dir(path))?;
     let mut installed = Vec::new();
     let mut backups = Vec::new();
@@ -2120,8 +2341,12 @@ fn install_plan(payload: &Path, install_root: &Path, plan: &UpdatePlan) -> Resul
             if let Some(parent) = destination.parent() {
                 fs::create_dir_all(parent).map_err(|_| UpdateError::Storage)?;
             }
-            if fs::symlink_metadata(&destination).is_ok() {
-                let metadata = fs::symlink_metadata(&destination).map_err(|_| UpdateError::Busy)?;
+            let existing = match fs::symlink_metadata(&destination) {
+                Ok(metadata) => Some(metadata),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+                Err(_) => return Err(UpdateError::Busy),
+            };
+            if let Some(metadata) = existing {
                 if !metadata.file_type().is_file() {
                     return Err(UpdateError::Install);
                 }
@@ -2129,16 +2354,27 @@ fn install_plan(payload: &Path, install_root: &Path, plan: &UpdatePlan) -> Resul
                 if let Some(parent) = backup.parent() {
                     fs::create_dir_all(parent).map_err(|_| UpdateError::Storage)?;
                 }
-                fs::rename(&destination, &backup).map_err(|_| UpdateError::Busy)?;
+                retain_original(&destination, &backup, |from, to| fs::hard_link(from, to))?;
                 backups.push((destination.clone(), backup));
             }
-            copy_new_file(&source, &destination)?;
-            Ok(destination)
+            if let Err(error) = place(&source, &destination, file) {
+                // If a new occupant appeared, retrying Busy would adopt it
+                // as an old installation. Keep it and every backup intact.
+                return Err(if definitely_absent(&destination) {
+                    error
+                } else {
+                    UpdateError::RecoveryRequired
+                });
+            }
+            InstalledFile::record(destination, &file.digest)
         })();
         match result {
-            Ok(destination) => installed.push(destination),
+            Ok(placement) => installed.push(placement),
             Err(error) => {
                 rollback_install(&installed, &backups)?;
+                if error == UpdateError::RecoveryRequired {
+                    return Err(error);
+                }
                 fs::remove_dir_all(&backup_root).map_err(|_| UpdateError::RecoveryRequired)?;
                 return Err(error);
             }
@@ -2178,73 +2414,95 @@ fn ensure_no_symlink_ancestors(root: &Path, destination: &Path) -> Result<(), Up
     Ok(())
 }
 
-fn copy_new_file(source: &Path, destination: &Path) -> Result<(), UpdateError> {
-    let parent = destination.parent().ok_or(UpdateError::Install)?;
-    let name = destination
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or(UpdateError::Install)?;
-    let temporary = parent.join(format!(
-        ".{name}.keelshell-update-{}-{}",
-        std::process::id(),
-        uuid::Uuid::new_v4()
-    ));
-    let result = (|| {
-        let mut input = File::open(source).map_err(|_| UpdateError::Storage)?;
-        let mut output = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)
-            .map_err(|error| {
-                if error.kind() == io::ErrorKind::AlreadyExists {
-                    UpdateError::Busy
-                } else {
-                    UpdateError::Storage
-                }
-            })?;
-        io::copy(&mut input, &mut output).map_err(|_| UpdateError::Storage)?;
-        output.sync_all().map_err(|_| UpdateError::Storage)?;
+// Acquire the backup exclusively *before* removing the installed name.
+// This exercises the same filesystem capability that rollback depends on.
+// Unsupported or cross-device links leave the original in place.
+fn retain_original(
+    destination: &Path,
+    backup: &Path,
+    link: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> Result<(), UpdateError> {
+    if link(destination, backup).is_err() {
+        return Err(if definitely_absent(backup) {
+            UpdateError::Install
+        } else {
+            UpdateError::RecoveryRequired
+        });
+    }
+    if fs::remove_file(destination).is_err() {
+        // A locked original remains installed. The extra link is ours.
+        fs::remove_file(backup).map_err(|_| UpdateError::RecoveryRequired)?;
+        return Err(UpdateError::Busy);
+    }
+    Ok(())
+}
+
+fn definitely_absent(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+}
+
+struct InstalledFile {
+    path: PathBuf,
+    original: fs::Metadata,
+    digest: String,
+}
+
+impl InstalledFile {
+    fn record(path: PathBuf, digest: &str) -> Result<Self, UpdateError> {
+        let original = fs::symlink_metadata(&path).map_err(|_| UpdateError::RecoveryRequired)?;
+        if !original.is_file() {
+            return Err(UpdateError::RecoveryRequired);
+        }
+        Ok(Self {
+            path,
+            original,
+            digest: digest.to_owned(),
+        })
+    }
+
+    fn undo(&self) -> bool {
+        let current = match fs::symlink_metadata(&self.path) {
+            Ok(current) => current,
+            Err(error) => return error.kind() == io::ErrorKind::NotFound,
+        };
+        if !current.is_file() || current.len() != self.original.len() {
+            return false;
+        }
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = input
-                .metadata()
-                .map(|metadata| metadata.permissions().mode())
-                .map_err(|_| UpdateError::Storage)?;
-            fs::set_permissions(&temporary, fs::Permissions::from_mode(mode & 0o777))
-                .map_err(|_| UpdateError::Storage)?;
-        }
-        // The destination was moved to the backup before this function is
-        // called. Renaming a fully written and synced temporary file avoids
-        // exposing a partially copied executable if the helper is stopped
-        // during the copy.
-        fs::rename(&temporary, destination).map_err(|error| {
-            if error.kind() == io::ErrorKind::AlreadyExists {
-                UpdateError::Busy
-            } else {
-                UpdateError::Storage
+            use std::os::unix::fs::MetadataExt;
+            if (current.dev(), current.ino()) != (self.original.dev(), self.original.ino()) {
+                return false;
             }
-        })?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temporary);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if current.creation_time() != self.original.creation_time()
+                || current.file_attributes() & 0x400 != 0
+            {
+                return false;
+            }
+        }
+        hex_file_digest(&self.path).is_ok_and(|digest| digest == self.digest)
+            && fs::remove_file(&self.path).is_ok()
     }
-    result
 }
 
 fn rollback_install(
-    installed: &[PathBuf],
+    installed: &[InstalledFile],
     backups: &[(PathBuf, PathBuf)],
 ) -> Result<(), UpdateError> {
     let mut failed = false;
-    for path in installed.iter().rev() {
-        if let Err(error) = fs::remove_file(path) {
-            failed |= error.kind() != io::ErrorKind::NotFound;
-        }
+    for placement in installed.iter().rev() {
+        failed |= !placement.undo();
     }
     for (destination, backup) in backups.iter().rev() {
-        failed |= fs::rename(backup, destination).is_err();
+        // Restore with the same exclusive operation used to acquire the
+        // backup, so a new occupant can never be overwritten.
+        // If unavailable, retain the old image for explicit recovery.
+        failed |= !fs::symlink_metadata(backup).is_ok_and(|entry| entry.is_file())
+            || fs::hard_link(backup, destination).is_err();
     }
     if failed {
         Err(UpdateError::RecoveryRequired)
@@ -2495,6 +2753,9 @@ mod tests {
     use super::*;
 
     mod automatic;
+    mod installer;
+    mod manifest;
+    mod ownership;
 
     fn set_test_executable(path: &Path) {
         #[cfg(unix)]
@@ -2556,6 +2817,28 @@ mod tests {
         (directory, payload, target)
     }
 
+    // Exercise the lower-level recovery guard independently from the
+    // process entry point. Missing or invalid bytes must never override it.
+    fn apply_fixture(
+        payload: &Path,
+        root: &Path,
+        exe: &Path,
+        target: &str,
+    ) -> Result<CommittedUpdate, UpdateError> {
+        let bytes = fs::read(payload.join("package-manifest.json")).unwrap_or_default();
+        apply_update(
+            payload,
+            root,
+            exe,
+            target,
+            ManifestSnapshot::from_bytes(bytes),
+        )
+    }
+
+    fn validate_helper_fixture(payload: &Path, target: &str) -> Result<UpdatePlan, UpdateError> {
+        validate_manifest_snapshot(payload, target, None, ManifestSnapshot::read(payload)?)
+    }
+
     fn assert_repeated_recovery_entry_preserves_backup(scenario: &str) {
         let (directory, payload, target) = owned_companion_payload();
         let install = tempfile::tempdir().expect("isolated installation");
@@ -2566,7 +2849,7 @@ mod tests {
         let backup = payload.join(".backup").join(binary_name);
         fs::create_dir_all(backup.parent().expect("parent")).expect("backup parent");
         fs::write(&backup, b"only recoverable old image").expect("old backup");
-        let first_result = apply_update(&payload, install.path(), &binary, &target);
+        let first_result = apply_fixture(&payload, install.path(), &binary, &target);
         assert_eq!(
             first_result.as_ref().err().copied(),
             Some(UpdateError::RecoveryRequired)
@@ -2581,7 +2864,7 @@ mod tests {
             "missing-executable" => fs::remove_file(&binary).expect("remove executable"),
             _ => panic!("unknown recovery fixture scenario"),
         }
-        let result = apply_update(&payload, install.path(), &binary, &target);
+        let result = apply_fixture(&payload, install.path(), &binary, &target);
         let error = result.as_ref().err().copied();
         let restart = finish_update_staging(&payload, result);
         eprintln!(
@@ -2633,7 +2916,7 @@ mod tests {
             .join(packaged_binary_path(platform_name()).expect("binary"));
         fs::create_dir_all(binary.parent().expect("parent")).expect("binary parent");
         fs::write(&binary, b"old application").expect("old application");
-        let committed = apply_update(&payload, install.path(), &binary, &target)
+        let committed = apply_fixture(&payload, install.path(), &binary, &target)
             .expect("committed isolated update");
         let (other_directory, other_payload, _target) = owned_companion_payload();
         let backup = other_payload.join(".backup/old-image");
@@ -2676,7 +2959,7 @@ mod tests {
             .path()
             .join(packaged_binary_path(platform_name()).expect("binary"));
         assert_eq!(
-            apply_update(&payload, install.path(), &binary, &target).err(),
+            apply_fixture(&payload, install.path(), &binary, &target).err(),
             Some(UpdateError::RecoveryRequired)
         );
         assert!(!finish_update_staging(&payload, Err(UpdateError::Invalid)));
@@ -2702,7 +2985,7 @@ mod tests {
         let binary = install.path().join("missing-executable");
         let target = target_triple().expect("target");
         assert_eq!(
-            apply_update(&payload, install.path(), &binary, &target).err(),
+            apply_fixture(&payload, install.path(), &binary, &target).err(),
             Some(UpdateError::RecoveryRequired)
         );
         assert!(!finish_update_staging(&payload, Err(UpdateError::Install)));
@@ -2725,7 +3008,7 @@ mod tests {
             .expect("marker link");
         let install = tempfile::tempdir().expect("isolated installation");
         let binary = install.path().join("missing-executable");
-        let result = apply_update(&payload, install.path(), &binary, &target);
+        let result = apply_fixture(&payload, install.path(), &binary, &target);
         assert_eq!(
             result.as_ref().err().copied(),
             Some(UpdateError::RecoveryRequired)
@@ -2757,10 +3040,7 @@ mod tests {
             validate_payload(payload, &test_release(target)).err(),
             Some(error)
         );
-        assert_eq!(
-            validate_payload_for_helper(payload, target).err(),
-            Some(error)
-        );
+        assert_eq!(validate_helper_fixture(payload, target).err(), Some(error));
     }
 
     #[::core::prelude::v1::test]
@@ -2923,11 +3203,11 @@ mod tests {
             serde_json::to_vec(&manifest).expect("manifest JSON"),
         )
         .expect("manifest");
-        let plan = validate_payload_for_helper(&payload, &target).expect("valid manifest");
+        let plan = validate_helper_fixture(&payload, &target).expect("valid manifest");
         assert_eq!(plan.files.len(), 2);
         std::fs::write(&binary, b"tampered").expect("tamper");
         assert!(matches!(
-            validate_payload_for_helper(&payload, &target),
+            validate_helper_fixture(&payload, &target),
             Err(UpdateError::Invalid)
         ));
     }
@@ -2956,7 +3236,7 @@ mod tests {
         )
         .expect("manifest");
         assert!(matches!(
-            validate_payload_for_helper(&payload, &target),
+            validate_helper_fixture(&payload, &target),
             Err(UpdateError::Invalid)
         ));
     }
@@ -2973,6 +3253,7 @@ mod tests {
         std::fs::write(&source, b"new").expect("source");
         std::fs::write(&destination, b"old").expect("destination");
         let plan = UpdatePlan {
+            manifest_digest: "0".repeat(64),
             files: vec![UpdateFile {
                 relative: PathBuf::from("keelshell-app.exe"),
                 digest: hex_file_digest(&source).expect("source digest"),
@@ -3030,7 +3311,7 @@ mod tests {
     fn both_executable_modes_are_required_by_download_helper_and_install() {
         use std::os::unix::fs::PermissionsExt;
         let (directory, payload, target, _manifest) = companion_payload();
-        let plan = validate_payload_for_helper(&payload, &target).expect("validated plan");
+        let plan = validate_helper_fixture(&payload, &target).expect("validated plan");
         let install = directory.path().join("install");
         fs::create_dir(&install).expect("install directory");
         for name in [
@@ -3087,7 +3368,7 @@ mod tests {
         let unlisted = install.join("personal-file");
         fs::write(&unlisted, b"preserve").expect("unlisted file");
         let binary = install.join(binary_name);
-        let committed = apply_update(&payload, install, &binary, &target).expect("apply update");
+        let committed = apply_fixture(&payload, install, &binary, &target).expect("apply update");
         assert_eq!(committed.executable, binary);
         assert_eq!(
             fs::read(install.join(binary_name)).expect("updated app"),
@@ -3140,7 +3421,7 @@ mod tests {
             manifest["files"][failure_name] =
                 serde_json::json!(hex_file_digest(&failure).expect("resource digest"));
             write_test_manifest(&payload, &manifest);
-            let plan = validate_payload_for_helper(&payload, &target).expect("valid plan");
+            let plan = validate_helper_fixture(&payload, &target).expect("valid plan");
             fs::write(&failure, b"changed after validation").expect("late corruption");
             let install = directory.path().join("install");
             let binary_name = packaged_binary_path(platform_name()).expect("binary");
@@ -3181,7 +3462,7 @@ mod tests {
             rollback_install(&[], &[(binary, backup.clone())]).err(),
             Some(UpdateError::RecoveryRequired)
         );
-        let plan = validate_payload_for_helper(&payload, &target).expect("valid plan");
+        let plan = validate_helper_fixture(&payload, &target).expect("valid plan");
         assert_eq!(
             install_plan(&payload, &install, &plan).err(),
             Some(UpdateError::RecoveryRequired)
@@ -3240,11 +3521,8 @@ mod tests {
         let root = directory.path().join("staging");
         std::fs::create_dir(&root).expect("staging root");
         {
-            let _cleanup = StageCleanup {
-                root: root.clone(),
-                armed: true,
-                executor: runtime.handle().clone(),
-            };
+            let _cleanup =
+                StageCleanup::fixture(root.clone(), runtime.handle().clone()).expect("owned stage");
         }
         let deadline = Instant::now() + Duration::from_secs(5);
         while root.exists() && Instant::now() < deadline {
@@ -3257,11 +3535,8 @@ mod tests {
 
         let root = directory.path().join("handed-off");
         std::fs::create_dir(&root).expect("handed-off root");
-        let cleanup = StageCleanup {
-            root: root.clone(),
-            armed: true,
-            executor: runtime.handle().clone(),
-        };
+        let cleanup =
+            StageCleanup::fixture(root.clone(), runtime.handle().clone()).expect("owned stage");
         cleanup.disarm();
         assert!(root.exists());
     }

@@ -10,13 +10,12 @@ fn staged(panel: &UpdatePanel, parent: &std::path::Path, name: &str) -> StagedUp
     StagedUpdate {
         release: test_release(panel.current_target.as_deref().expect("test platform")),
         digest: hex_digest(&Sha256::digest(b"owned staged-action fixture")),
+        manifest_digest: hex_digest(&Sha256::digest(b"owned staged manifest")),
         archive,
         payload: root.join("payload"),
-        cleanup: Some(StageCleanup {
-            root,
-            armed: true,
-            executor: panel.runtime.handle().clone(),
-        }),
+        cleanup: Some(
+            StageCleanup::fixture(root, panel.runtime.handle().clone()).expect("owned stage"),
+        ),
     }
 }
 
@@ -74,7 +73,8 @@ fn reviewed_install_waits_for_helper_until_all_windows_finish_cleanup(cx: &mut T
             panel.state = PanelState::Ready(staged);
             // The production gate must refuse consent for an unsupported
             // target without starting the helper.
-            assert!(!panel.install_reviewed(window, cx));
+            assert!(panel.install_review(window, cx).is_none());
+            panel.install(window, cx);
         });
     })
     .expect("refuse review for an unsupported target");

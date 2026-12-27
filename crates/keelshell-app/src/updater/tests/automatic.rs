@@ -797,13 +797,13 @@ async fn stale_download_cannot_replace_state_and_cleanup_stays_off_foreground(
             Ok(StagedUpdate {
                 release,
                 digest: "0".repeat(64),
+                manifest_digest: "1".repeat(64),
                 archive: root.join("archive.zip"),
                 payload: root.join("payload"),
-                cleanup: Some(StageCleanup {
-                    root: root.clone(),
-                    armed: true,
-                    executor: panel.runtime.handle().clone(),
-                }),
+                cleanup: Some(
+                    StageCleanup::fixture(root.clone(), panel.runtime.handle().clone())
+                        .expect("owned stage"),
+                ),
             }),
             cx,
         );
@@ -937,11 +937,8 @@ async fn worker_drop_aborts_actual_future_and_late_blocking_stage_is_cleaned(
     let (owner, completion) = worker::spawn(&runtime, executor, cancellation.clone(), async move {
         tokio::task::spawn_blocking(move || {
             fs::create_dir(&blocking_root).expect("owned stage creation");
-            let cleanup = StageCleanup {
-                root: blocking_root,
-                armed: true,
-                executor: cleanup_executor,
-            };
+            let cleanup =
+                StageCleanup::fixture(blocking_root, cleanup_executor).expect("owned stage");
             entered.try_send(()).expect("blocking stage entered");
             gate.recv_timeout(Duration::from_secs(3))
                 .expect("bounded blocking release");

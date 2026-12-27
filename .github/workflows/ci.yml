@@ -76,6 +76,15 @@ jobs:
       # loopback SSH peers. This step never starts a vendor CLI.
       - name: Desktop MCP companion over owned SSH
         run: python -B scripts/check_mcp_companion.py
+      # The regular test profile uses the console subsystem. Rebuild just
+      # this package with its GUI entry point and verify the actual PE header.
+      - name: Windows GUI installer handoff
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo --config 'profile.test.package.keelshell-app.debug-assertions=false' test --locked -p keelshell-app --test update_helper -- --test-threads=1 | tee gui-installer.txt
+          grep -Fqx 'test copied_windows_gui_helper_requires_reviewed_manifest_and_owner_eof ... ok' gui-installer.txt
       # The signed CLI downloads are opt-in. A normal CI run or a pull
       # request must not fetch or launch either vendor's distribution.
       - name: Windows installed CLI loopback
@@ -117,7 +126,7 @@ jobs:
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
       contains(github.event.head_commit.message, '[verify-windows-cli]')
     runs-on: windows-11-arm
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -171,3 +180,13 @@ jobs:
           do
             grep -Fq "test ${case} ... ok" shell-tests.txt
           done
+      - name: Windows GUI installer handoff
+        if: >-
+          !cancelled() && steps.host.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p keelshell-app --test update_helper -- --test-threads=1 | tee console-installer.txt
+          grep -Fqx 'test copied_helper_requires_reviewed_manifest_and_owner_eof ... ok' console-installer.txt
+          cargo --config 'profile.test.package.keelshell-app.debug-assertions=false' test --locked -p keelshell-app --test update_helper -- --test-threads=1 | tee gui-installer.txt
+          grep -Fqx 'test copied_windows_gui_helper_requires_reviewed_manifest_and_owner_eof ... ok' gui-installer.txt

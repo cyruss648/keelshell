@@ -215,6 +215,9 @@ impl Workspace {
     }
 
     fn surface_challenge(&self) -> Option<uuid::Uuid> {
+        if self.window_close_visible() {
+            return self.window_close_ticket();
+        }
         self.keyboard_interactive
             .as_ref()
             .map(|prompt| prompt.identity)
@@ -260,12 +263,7 @@ impl Workspace {
         // Authentication can arrive asynchronously. It must interrupt a settings
         // draft rather than leave a security decision hidden behind that draft.
         [
-            (
-                self.close_review.is_some()
-                    || self.closing.is_some()
-                    || self.cleanup_unknown.is_some(),
-                ModalKind::WindowClose,
-            ),
+            (self.window_close_visible(), ModalKind::WindowClose),
             (
                 self.keyboard_interactive.is_some(),
                 ModalKind::KeyboardInteractive,
@@ -345,7 +343,10 @@ impl Workspace {
     }
 
     pub(super) fn capture_surface_input(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.active_modal() != self.modal_scope.current {
+        if self.active_modal() != self.modal_scope.current
+            || (self.window_close_visible()
+                && self.window_close_ticket() != self.modal_scope.current_challenge)
+        {
             // An asynchronous transition can invalidate the previous frame
             // before the replacement is painted. Do not activate its controls.
             cx.stop_propagation();

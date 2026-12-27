@@ -5,6 +5,28 @@
 本页记录随后修复的源码和实测结果。[脱敏回执](2026-12-27-quit-and-mcp-evidence.json)
 按构建、平台和程序分组。父提交结果、局部原生观察和新提交的 CI 分别签收。
 
+## 源码提交后的原生门禁
+
+[b853ade5](https://github.com/cyruss648/keelshell/commit/b853ade5a35081f44da92fd90cfa9bb931a9cb8b)
+的 [Quality 首次运行](https://github.com/cyruss648/keelshell/actions/runs/52029280342) 已通过。
+下表只绑定这一提交。旧 Ubuntu 失败记录保留。安装审核的后续改动见
+[下一轮记录](2026-12-27-installation-review-and-handoff.md)。
+
+| 作业 | 本次日志核对 |
+| --- | --- |
+| [macOS](https://github.com/cyruss648/keelshell/actions/runs/52029280342/job/160871547071) | 106 套，3,658 通过，89 忽略。独立伴随进程和两步 OpenSSH 通过 |
+| [Ubuntu x64](https://github.com/cyruss648/keelshell/actions/runs/52029280342/job/160871547113) | 106 套，3,648 通过，90 忽略。包含之前失败的初始化场景，独立伴随进程和两步 OpenSSH 通过 |
+| [Windows x64](https://github.com/cyruss648/keelshell/actions/runs/52029280342/job/160871547296) | 106 套，3,636 通过，87 忽略。独立伴随进程通过，实装 CLI 回环 8 项及认证拒绝 1 项通过 |
+| [Windows ARM64](https://github.com/cyruss648/keelshell/actions/runs/52029280342/job/160871547056) | 原生 AI、进程及会话专项，实装 CLI 回环 8 项及认证拒绝 1 项通过。未执行完整桌面套件 |
+
+四个作业分别核对两种栈的控制器、10 项就绪异常、观察器错误和 12 次后代回收。
+两次 Windows 实装回环均使用 Codex 0.180.0 和 Claude Code 2.1.358。
+[Windows API 与监控](https://github.com/cyruss648/keelshell/actions/runs/52029280339)
+和 [Windows OpenSSH 监控](https://github.com/cyruss648/keelshell/actions/runs/52029280376) 的实际作业通过。
+另一个隔离 OpenSSH 前置检查按条件跳过。合计 6 个成功作业和 1 个跳过作业。
+
+## 证据范围
+
 | 本轮范围 | 验收结果 | 保留边界 |
 | --- | --- | --- |
 | 普通系统退出 | macOS arm64 复现两次未确认退出。修复后草稿进入审核，问答接收中阻止退出 | 强制退出、崩溃、其他系统桌面和安装助手失败另计 |

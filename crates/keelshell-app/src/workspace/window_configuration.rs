@@ -171,7 +171,10 @@ impl Workspace {
     }
 
     pub(super) fn begin_window_maintenance(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.configuration_current(cx) || self.close_review.is_some() {
+        if !self.configuration_current(cx)
+            || self.close_review.is_some()
+            || self.cleanup_unknown.is_some()
+        {
             return false;
         }
         let shared = self.app_windows.read(cx);
@@ -209,6 +212,7 @@ impl Workspace {
             && self.connect_route.is_none()
             && self.closing.is_none()
             && self.close_review.is_none()
+            && self.cleanup_unknown.is_none()
             && self.assistant.read(cx).config_recovery_idle()
             && !self.window_agent_busy(cx)
             && self.mcp.config_recovery_idle()

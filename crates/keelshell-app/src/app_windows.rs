@@ -491,6 +491,16 @@ impl AppWindows {
 
     pub(crate) fn begin_aggregate_cleanup(&mut self, ids: &[Uuid], intent: CloseIntent) -> Uuid {
         let attempt = Uuid::new_v4();
+        self.begin_aggregate_cleanup_for_attempt(ids, intent, attempt);
+        attempt
+    }
+
+    pub(crate) fn begin_aggregate_cleanup_for_attempt(
+        &mut self,
+        ids: &[Uuid],
+        intent: CloseIntent,
+        attempt: Uuid,
+    ) {
         self.quitting = true;
         self.quit_install = intent == CloseIntent::Install;
         self.cleaned.clear();
@@ -501,7 +511,32 @@ impl AppWindows {
         for id in ids {
             self.cleanup_attempts.insert(*id, attempt);
         }
-        attempt
+    }
+
+    /// All participants have completed. Retire their callbacks before making
+    /// the windows available for an independent review.
+    pub(crate) fn retire_failed_install(&mut self, attempt: Uuid) -> Vec<Registration> {
+        if !self.quitting || !self.quit_install || self.cleanup_attempt != Some(attempt) {
+            return Vec::new();
+        }
+        let owners = self
+            .windows
+            .iter()
+            .filter(|entry| {
+                self.cleanup_participants.contains(&entry.id)
+                    && self.cleanup_attempt_for(entry.id) == Some(attempt)
+            })
+            .cloned()
+            .collect();
+        self.cleanup_attempts.retain(|_, active| *active != attempt);
+        self.quitting = false;
+        self.quit_install = false;
+        self.cleanup_attempt = None;
+        self.cleanup_intent = None;
+        self.cleanup_participants.clear();
+        self.cleaned.clear();
+        self.cleanup_aborted = false;
+        owners
     }
 
     pub(crate) fn begin_window_cleanup(&mut self, id: Uuid) -> Uuid {
@@ -522,20 +557,35 @@ impl AppWindows {
         &mut self,
         attempt: Option<Uuid>,
         failed_id: Uuid,
+        cx: &mut Context<Self>,
     ) -> Vec<Uuid> {
-        let matches_attempt = attempt.is_none_or(|attempt| self.cleanup_attempt == Some(attempt));
-        if !matches_attempt || self.cleanup_aborted {
+        if self.cleanup_attempt != attempt || self.cleanup_aborted {
             return Vec::new();
         }
+        if self.quit_install
+            && let Some(attempt) = attempt
+        {
+            self.updater
+                .update(cx, |panel, cx| panel.abort_reviewed_install(attempt, cx));
+        }
+        // Only a completed peer can be released. Keep unfinished owners
+        // locked to their original attempt until their own receipt arrives.
         self.quitting = false;
         self.quit_install = false;
-        self.cleaned.clear();
         self.cleanup_aborted = true;
-        self.cleanup_participants
-            .iter()
-            .copied()
-            .filter(|id| *id != failed_id)
-            .collect()
+        let completed = std::mem::take(&mut self.cleaned);
+        let released: Vec<_> = completed
+            .into_iter()
+            .filter(|id| {
+                *id != failed_id
+                    && self.cleanup_participants.contains(id)
+                    && self.cleanup_attempt_for(*id) == attempt
+            })
+            .collect();
+        for id in &released {
+            self.cleanup_attempts.remove(id);
+        }
+        released
     }
 
     pub(crate) fn changed(&mut self, cx: &mut Context<Self>) {

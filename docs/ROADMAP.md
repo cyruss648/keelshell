@@ -12,7 +12,10 @@ SHA-256 为 `43c37301daf54260c50baead08b71ff49140bd4c96a0d45b3f82aa7b453d82d8`�
 ## 2026-12-27 退出与安装审核
 
 已复验普通退出、问答收尾和伴随程序初始化。见[当前记录](testing/records/2026-12-27-quit-and-mcp-startup.md)。
-下一步按[改造方案](REMEDIATION_PLAN.md)的 P1-05a 至 P1-05c 处理安装失败恢复与多窗口旧审核。
+P1-05a 至 P1-05d 已补充[安装票据、分窗清理与助手移交](testing/records/2026-12-27-installation-review-and-handoff.md)。
+下一步按[改造方案](REMEDIATION_PLAN.md)的 P1-04a 至 P1-04c 复核外部客户端撤权。
+在 SFTP 读取挂起时分别观察本地工作任务、IPC、伴随进程和对端通道。
+核对双语状态、窗口序号及明确重授后的旧回执隔离。
 外部客户端仍需人工审批、真实业务读回和平台桌面实测。签名安装和回滚使用独立结果。
 
 ## 2026-12-27 本地智能体验收

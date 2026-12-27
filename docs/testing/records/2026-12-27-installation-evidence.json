@@ -1,0 +1,390 @@
+{
+  "limits": [
+    "programmatic GPUI tests",
+    "private fixtures under trusted roots",
+    "parent harness uses application modules without the window preflight",
+    "synthetic replacement images only",
+    "not an installed application update, signature check, real application restart or release",
+    "parent CI applies only to parent commit"
+  ],
+  "local_macos_arm64": {
+    "earlier_failures": {
+      "entry21-h": {
+        "failed": 1,
+        "log_sha256": "4e1d3567afa014f53a682892799d144d5ee88672ffd2e5244311bc7a25cf7683"
+      },
+      "install21-l": {
+        "failed": 1,
+        "log_sha256": "9189dd35c6dbeb2492f9dca316c9be51c2b09de4a1e2a41645869ce613f43cfe"
+      },
+      "red21/red": {
+        "failed": 3,
+        "log_sha256": "2f96afb1e169b1500fb54e9cb30c843e070ccc68ca6fdb158592d95466d760a3"
+      },
+      "red21c": {
+        "failed": 2,
+        "log_sha256": "09c9793e4d5b8f8a8ceb56ad1b47f462a597b9354f3a221e28ce98d8b36d1be5"
+      }
+    },
+    "focused": {
+      "added": 61,
+      "application": 146,
+      "cases_per_entry": 9,
+      "debug_assertions_disabled_sha256": "ca580bf0fab3e4c0d423c9766c7e463f114f2b27e76baac23391d67a60c91965",
+      "integration_entry": "copied_helper_requires_reviewed_manifest_and_owner_eof",
+      "log_sha256": "aebb9fcc2aedea16709b8663acb5a8dfeae1a2911e5dc890ec37c1af905e442c"
+    },
+    "isolated_handoff": {
+      "cases": [
+        {
+          "backup_preserved": true,
+          "case": "recovery",
+          "copy_unlinked": true,
+          "elapsed_ms": {
+            "COPY_VERIFIED": 899,
+            "EXIT": 2804,
+            "GROUP_EXIT": 2848,
+            "HELD": 2804,
+            "HELLO": 285,
+            "READY": 2240,
+            "UNLINKED": 2240
+          },
+          "group_exited": true,
+          "recovery_notice": true,
+          "restart": false,
+          "unchanged_while_held": true,
+          "verified_readiness": true
+        },
+        {
+          "backup_preserved": true,
+          "case": "replaced",
+          "copy_unlinked": true,
+          "elapsed_ms": {
+            "COPY_VERIFIED": 593,
+            "EXIT": 2563,
+            "GROUP_EXIT": 2608,
+            "HELD": 2563,
+            "HELLO": 8,
+            "READY": 1994,
+            "UNLINKED": 1994
+          },
+          "group_exited": true,
+          "recovery_notice": false,
+          "restart": false,
+          "unchanged_while_held": true,
+          "verified_readiness": true
+        },
+        {
+          "auto_cleaned": true,
+          "both_images_verified": true,
+          "case": "commit",
+          "copy_unlinked": true,
+          "elapsed_ms": {
+            "COPY_VERIFIED": 366,
+            "EXIT": 2267,
+            "GROUP_EXIT": 2344,
+            "HELD": 2267,
+            "HELLO": 6,
+            "READY": 1705,
+            "UNLINKED": 1705
+          },
+          "group_exited": true,
+          "restart": "commit",
+          "unchanged_while_held": true,
+          "verified_readiness": true
+        },
+        {
+          "auto_cleaned": true,
+          "both_images_verified": true,
+          "case": "rollback",
+          "copy_unlinked": true,
+          "elapsed_ms": {
+            "COPY_VERIFIED": 313,
+            "EXIT": 2067,
+            "GROUP_EXIT": 2108,
+            "HELD": 2067,
+            "HELLO": 8,
+            "READY": 1510,
+            "UNLINKED": 1510
+          },
+          "group_exited": true,
+          "restart": "rollback",
+          "unchanged_while_held": true,
+          "verified_readiness": true
+        }
+      ],
+      "earlier_group_check_failed_sha256": "5dd4bcc1b2247c42dd87659ca0a349bbe234cac750a18fab1b9cd3e8f62251cd",
+      "modules_and_controller_sha256": {
+        "chain.py": "247761739013c6332c183d295c143e8d3ebef3847567036815f1970b58c731a0",
+        "driver.rs": "be49e6518d9344c53c9d771f2aae08b4b984be281324ae63645720da4502eb0d",
+        "helper_image.rs": "1f2a3971e8d7595b8d5a2c59d7fbece430edc954e407cbb4770ecfefc893d9b4",
+        "marker.rs": "fc8b4085708146292f7f42980c2dda0255316be40c895f66ea7a71f4b9bb2332",
+        "parent_exit.rs": "e6f1d518edae90130c5b9aeec73584d4fb405b973d26b2ae7a0ac0006e3e354f"
+      },
+      "receipt_sha256": "473a8102082f390084b0a2c4191d50a0705c80b981b7c14df51ca159fabc8b3e",
+      "repeat_receipt_sha256": "649826d900e214bd3e622b0f3f825ebf77aa7570bf2b4971cf87864b6508dc4b",
+      "standalone_parent_and_synthetic_markers_sha256": {
+        "commit": "3129b683333fa79ddbffb214a7828945aeccd696407df1d0068fa70a2da4c9cd",
+        "parent": "47cf281622f8f1bb3c2024cf015036abe0b5e1ebafd46ec9a295994c27c5d847",
+        "rollback": "c918629504df298f1fb7a29c1b27a49fa989f1dd6b0116816b040a83b5bd5493"
+      },
+      "temporary_root_removed": true
+    },
+    "not_counted_as_workspace_tests": {
+      "descendant_releases": 12,
+      "observer": 1,
+      "process_suites": 2,
+      "readiness": 10
+    },
+    "openssh_separate": {
+      "forwarding_openssh": {
+        "binary_sha256": "076df1f1c6595a129dcd3a64474ff5f542a65738ce12f961e23e521661623232",
+        "cleanup_verified": true,
+        "inventory_matched": true,
+        "passed": 6,
+        "receipt_sha256": "15d698c8af65de74774a11303da06451bb066505ed91dc0c5c441cf3a89a81e4"
+      },
+      "openssh_interop": {
+        "binary_sha256": "2b272cc13d5f8a2e4b24318027ff9b0e0d1df105fa2a262ed7fdc6b8a609d5c5",
+        "cleanup_verified": true,
+        "inventory_matched": true,
+        "passed": 18,
+        "receipt_sha256": "1bd87fe0017f08ffa48081c5c32fde8829b0bf000d8bb8fc44d6fed0c2bd09a7"
+      }
+    },
+    "packaging": {
+      "receipt_sha256": "e95ffa7c73f47dfabd7e19c5678f51c05511364522c3ec0e68ec5015b2bed6cf",
+      "tests": 57
+    },
+    "production_helper": {
+      "cases": [
+        {
+          "case": "release",
+          "elapsed_ms": 1775,
+          "files_preserved": true,
+          "owned_copy_unlinked": true,
+          "readiness_seen": true,
+          "recovery_marked": true,
+          "stdin_consumed_while_held": true
+        },
+        {
+          "case": "release-replacement",
+          "elapsed_ms": 1518,
+          "files_preserved": true,
+          "owned_copy_unlinked": true,
+          "readiness_seen": true,
+          "recovery_marked": true,
+          "stdin_consumed_while_held": true
+        },
+        {
+          "case": "wrong-frame",
+          "elapsed_ms": 1605,
+          "files_preserved": true,
+          "owned_copy_unlinked": true,
+          "readiness_seen": true,
+          "recovery_marked": false,
+          "stdin_consumed_while_held": true
+        },
+        {
+          "case": "empty-frame",
+          "elapsed_ms": 1299,
+          "files_preserved": true,
+          "owned_copy_unlinked": true,
+          "readiness_seen": true,
+          "recovery_marked": false,
+          "stdin_consumed_while_held": false
+        },
+        {
+          "case": "short-frame",
+          "elapsed_ms": 1639,
+          "files_preserved": true,
+          "owned_copy_unlinked": true,
+          "readiness_seen": true,
+          "recovery_marked": false,
+          "stdin_consumed_while_held": true
+        },
+        {
+          "case": "extra-byte",
+          "elapsed_ms": 1301,
+          "files_preserved": true,
+          "owned_copy_unlinked": true,
+          "readiness_seen": true,
+          "recovery_marked": false,
+          "stdin_consumed_while_held": false
+        },
+        {
+          "case": "missing-digest",
+          "elapsed_ms": 1252,
+          "files_preserved": true,
+          "owned_copy_unlinked": true,
+          "readiness_seen": false,
+          "recovery_marked": false,
+          "stdin_consumed_while_held": false
+        },
+        {
+          "case": "malformed-digest",
+          "elapsed_ms": 1357,
+          "files_preserved": true,
+          "owned_copy_unlinked": true,
+          "readiness_seen": true,
+          "recovery_marked": false,
+          "stdin_consumed_while_held": false
+        },
+        {
+          "case": "same-path-replacement",
+          "elapsed_ms": 1649,
+          "files_preserved": true,
+          "owned_copy_unlinked": true,
+          "readiness_seen": true,
+          "recovery_marked": false,
+          "stdin_consumed_while_held": true
+        },
+        {
+          "case": "same-json-new-bytes",
+          "elapsed_ms": 1579,
+          "files_preserved": true,
+          "owned_copy_unlinked": true,
+          "readiness_seen": true,
+          "recovery_marked": false,
+          "stdin_consumed_while_held": true
+        },
+        {
+          "case": "trailing-arg",
+          "elapsed_ms": 1181,
+          "files_preserved": true,
+          "owned_copy_unlinked": true,
+          "readiness_seen": false,
+          "recovery_marked": false,
+          "stdin_consumed_while_held": false
+        },
+        {
+          "case": "timeout",
+          "elapsed_ms": 31252,
+          "files_preserved": true,
+          "owned_copy_unlinked": true,
+          "readiness_seen": true,
+          "recovery_marked": false,
+          "stdin_consumed_while_held": true
+        }
+      ],
+      "controller_sha256": "d1460849c1ab39537a32ac3598a648f17479bf4f339195d550daf2aa3397d1fd",
+      "receipt_sha256": "88a7d82fd360dac8f5624ad474834b6090283dd8cee47a69fce01e8a01fcc160"
+    },
+    "run_companion": {
+      "app_is_test_program": true,
+      "runs": 3,
+      "scope": "gpui_companion_owned_loopback",
+      "sha256": {
+        "keelshell-app": "5ce4cdc2eae08d9e43fdc0c1e4ee56e3bbd419f0e1554887b204171fd3c3c8c4",
+        "keelshell-mcp": "0816d8ab073619378924f2d2d15e8c240eff12049874799828b8e1d4dbf2ba25"
+      }
+    },
+    "staged_companion": {
+      "app_is_test_program": true,
+      "runs": 3,
+      "scope": "workspace_test_app_staged_companion",
+      "sha256": {
+        "keelshell-app": "a98664acd97070d3b14e5b559503643ce094906a850a12efc81174dbba669982",
+        "keelshell-mcp": "6973aaafb3763aa222070a63cb83522187fc747a589146653077258a1df17eae"
+      }
+    },
+    "workspace": {
+      "application": {
+        "binary_sha256": "a98664acd97070d3b14e5b559503643ce094906a850a12efc81174dbba669982",
+        "ignored": 3,
+        "inventory": 1548,
+        "inventory_sha256": "e589929396db36781e92409259e06f9b47c56070b8839a33bbd03891e13c4cdf",
+        "passed": 1545
+      },
+      "controllers_separate": 3,
+      "failed": 0,
+      "ignored": 89,
+      "local_check_log": "a26f8c7d3203254a2f6d817f3f8a246a0cdab7d93945958121646490223a829a",
+      "passed": 3720,
+      "scripts": {
+        "registered": 569,
+        "skipped": 3
+      },
+      "suites": 107
+    }
+  },
+  "parent": "b853ade5a35081f44da92fd90cfa9bb931a9cb8b",
+  "parent_ci": {
+    "combined_sha256": "d2ef09b9f2033ae09f548b9b567e8ebee2b662ca7947c15cdf015db8ff9f14c2",
+    "runs": {
+      "Quality": {
+        "attempt": 1,
+        "passed": {
+          "native (macos-26)": {
+            "job": 160871547071,
+            "log_sha256": "429e48d1b70a6509adc847601e144d905fe6b978719c0c9ea607f6edf85f8a40"
+          },
+          "native (ubuntu-24.04)": {
+            "job": 160871547113,
+            "log_sha256": "0b0d5aa39c5e7b7d5b6efafd7cacec5c643fe053adf42cd04397aca997591954"
+          },
+          "native (windows-2025)": {
+            "job": 160871547296,
+            "log_sha256": "6c23d37719c7c161abaeab192887c8211bc3ba216882390354afe63fb02f4cc4"
+          },
+          "windows-arm-cli": {
+            "job": 160871547056,
+            "log_sha256": "559b860706e477dce731ab51bb0b141dbad5e1540e353b2a2fd9bfce8d3d4320"
+          }
+        },
+        "skipped": null,
+        "url": "https://github.com/cyruss648/keelshell/actions/runs/52029280342"
+      },
+      "Windows OpenSSH monitor integration": {
+        "attempt": 1,
+        "passed": {
+          "Actual Windows OpenSSH and original remote processes": {
+            "job": 160871546657,
+            "log_sha256": "f4aac2d3dd81ba8840e57ed84ee558a48c428afa9ff0d7894f3dd979ce17417c"
+          }
+        },
+        "skipped": null,
+        "url": "https://github.com/cyruss648/keelshell/actions/runs/52029280376"
+      },
+      "Windows monitor integration": {
+        "attempt": 1,
+        "passed": {
+          "Actual collectors and independent Windows APIs": {
+            "job": 160871546548,
+            "log_sha256": "9eab0a05559870cc372f9639563c95ada88093a2e8e35799c778e05932bed669"
+          }
+        },
+        "skipped": "Isolated OpenSSH prerequisites (HOLD until terminal proof)",
+        "url": "https://github.com/cyruss648/keelshell/actions/runs/52029280339"
+      }
+    }
+  },
+  "registry": {
+    "completed_at_utc": "2026-12-27T00:21:30Z",
+    "local_packages": 6,
+    "receipt_sha256": "dad40e4542b67df0702d0c08fb234fe80511a00d4e1967262247c2bf3e8d6cfe",
+    "registry_packages": 39,
+    "requirements": 127,
+    "workspace_members": 6
+  },
+  "schema": 1,
+  "source_manifest": {
+    "count": 759,
+    "sha256": "9e6c9657bf8c24d0406ccca5d509555bfe7527ffd87e7bb4265ba623654d04af"
+  },
+  "stage": {
+    "app_sha256": "bc988f7bb86c5f94a52bb6d44e40cddeee880106629c3a8378ebe37481912051",
+    "built_for": "aarch64-apple-darwin",
+    "cargo_test_copy_app_sha256": "5444492dd3d0594755d7fa02270d97aed55617552943b6cc10d7cfd70eb295ae",
+    "cargo_test_copy_mcp_sha256": "fa3f5d1b4b681a4535aa83ac63b2165f4c6b405fa2fa5a84aff77bf9d13a84f3",
+    "companion_sha256": "6973aaafb3763aa222070a63cb83522187fc747a589146653077258a1df17eae",
+    "install_performed": false,
+    "manifest_sha256": "624cadd5341c3a8d0051a19cf78cae559fae1a59736c7b92574f5528c7a233dd",
+    "signed_by_packaging_script": false,
+    "workspace_build_exact_match": true
+  },
+  "unchanged_ai_manifest": {
+    "count": 46,
+    "sha256": "0c57c1c19ee93fecaa5c1f827ba710e55ee1459bd1a5e5bda2887a2c7c0fc1cb"
+  }
+}

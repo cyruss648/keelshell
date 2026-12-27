@@ -5,6 +5,8 @@ use crate::workspace::modal_scope::ModalKind;
 use crate::workspace::{AfterSave, NewWorkspaceWindow, window_lifecycle::CloseIntent};
 use std::sync::atomic::Ordering;
 
+mod installer;
+
 pub(super) fn open_empty(fixture: &Fixture, cx: &mut TestAppContext) -> Fixture {
     let before = fixture
         .workspace
@@ -251,6 +253,7 @@ async fn workspace_window_entry_keeps_sequence_after_a_prior_window_closes(
     let first = mount(cx, Vec::new());
     let second = open_empty(&first, cx);
     let _third = open_empty(&first, cx);
+    let closed_id = first.workspace.read_with(cx, |view, _| view.window_id);
     let ticket = review(&first, CloseIntent::Window, cx);
 
     cx.update_window(first.window, |_, window, cx| {
@@ -266,6 +269,9 @@ async fn workspace_window_entry_keeps_sequence_after_a_prior_window_closes(
     .await;
 
     cx.update_window(second.window, |_, window, cx| {
+        let group = second.workspace.read(cx).app_windows.read(cx);
+        assert!(group.cleanup_attempt_for(closed_id).is_none());
+        assert!(!group.cleaned.contains(&closed_id));
         window.render_frame(cx);
         window.click("workspace-window-switcher", cx);
         window.render_frame(cx);
@@ -733,7 +739,15 @@ fn aggregate_cleanup_failure_retains_sibling_after_late_success(cx: &mut TestApp
     assert!(cleanup_aborted);
     cx.update(|cx| {
         assert!(first.workspace.read(cx).cleanup_unknown.is_some());
-        assert!(second.workspace.read(cx).closing.is_none());
+        let pending = second.workspace.read(cx);
+        assert!(pending.closing.is_some());
+        assert_eq!(
+            pending
+                .app_windows
+                .read(cx)
+                .cleanup_attempt_for(pending.window_id),
+            Some(attempt)
+        );
     });
 
     cx.update_window(second.window, |_, window, cx| {
@@ -748,6 +762,15 @@ fn aggregate_cleanup_failure_retains_sibling_after_late_success(cx: &mut TestApp
             first.workspace.read(cx).app_windows.read(cx).windows.len(),
             2,
             "late success must retain the sibling owner"
+        );
+        assert!(
+            first
+                .workspace
+                .read(cx)
+                .app_windows
+                .read(cx)
+                .cleanup_attempts
+                .is_empty()
         );
         assert!(second.workspace.read(cx).closing.is_none());
         assert!(second.workspace.read(cx).cleanup_unknown.is_none());

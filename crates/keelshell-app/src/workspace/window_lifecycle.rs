@@ -1,5 +1,6 @@
 //! Exact window consent precedes authority revocation and bounded owner cleanup.
 use super::*;
+use crate::updater::{CheckedInstall, InstallBlock, InstallReview};
 use gpui_kit::{assets::IconName, component::Icon};
 use std::time::Instant;
 
@@ -83,12 +84,17 @@ impl Snapshot {
 pub(super) struct CloseReview {
     pub(super) id: uuid::Uuid,
     intent: CloseIntent,
+    install: Option<InstallReview>,
+    verifying: bool,
     windows: Vec<Snapshot>,
 }
 
 pub(super) struct CleanupUnknown {
     intent: CloseIntent,
     message: Message,
+    // Keeping the window hides the prompt without acknowledging the result.
+    // Every new presentation invalidates previously painted actions.
+    presentation: Option<uuid::Uuid>,
 }
 
 impl Workspace {
@@ -141,6 +147,44 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.request_window_close(CloseIntent::Window, window, cx);
+    }
+
+    pub(super) fn cleanup_unknown_ticket(&self) -> Option<uuid::Uuid> {
+        self.cleanup_unknown.as_ref()?.presentation
+    }
+
+    pub(super) fn window_close_ticket(&self) -> Option<uuid::Uuid> {
+        self.cleanup_unknown_ticket()
+            .or_else(|| self.close_review.as_ref().map(|review| review.id))
+    }
+
+    pub(super) fn window_close_visible(&self) -> bool {
+        self.closing.is_some() || self.window_close_ticket().is_some()
+    }
+
+    fn pending_cleanup_notice(&self) -> Message {
+        let owner = self.window_summary.lock().map_or_else(
+            |_| self.window_id.to_string()[..8].to_owned(),
+            |summary| summary.sequence.to_string(),
+        );
+        Message::new(
+            format!(
+                "窗口 {owner} 的清理结果曾无法确认。如尚未核对，请切换到该窗口，再次请求关闭并核对原连接和后台任务。"
+            ),
+            format!(
+                "Cleanup in window {owner} was unconfirmed. If still pending, switch to that window and request close again to check its connections and background tasks."
+            ),
+        )
+    }
+
+    fn report_cleanup_status(&mut self, notice: Message, cx: &mut Context<Self>) {
+        if let Some(panel) = &self.update_panel {
+            panel.update(cx, |panel, cx| {
+                panel.report_cleanup_status(notice.clone(), cx)
+            });
+        }
+        self.status = notice;
+        cx.notify();
     }
 
     fn window_close_blocker(&self, cx: &App) -> Option<Message> {
@@ -321,15 +365,84 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.close_review.is_some()
-            || self.cleanup_unknown.is_some()
-            || self.app_windows.read(cx).quitting
-        {
+        self.request_close_review(intent, None, window, cx);
+    }
+
+    pub(super) fn request_install_close(
+        &mut self,
+        review: &InstallReview,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.request_close_review(CloseIntent::Install, Some(review), window, cx);
+    }
+
+    fn install_review_current(
+        &self,
+        install: Option<&InstallReview>,
+        window: &Window,
+        cx: &App,
+    ) -> bool {
+        let shared = self.app_windows.read(cx);
+        let updater = shared.updater.entity_id();
+        shared.update_owner == Some(self.window_id)
+            && self.native_window.window_id() == window.window_handle().window_id()
+            && shared
+                .window_handle(self.window_id)
+                .is_some_and(|registered| registered.window_id() == self.native_window.window_id())
+            && self.update_service.entity_id() == updater
+            && self
+                .update_panel
+                .as_ref()
+                .is_some_and(|panel| panel.entity_id() == updater)
+            && install
+                .is_some_and(|review| review.matches(shared.updater.read(cx), window, updater))
+    }
+
+    fn stale_install_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_review = None;
+        self.report_cleanup_status(Message::new(
+            "安装包、安装目标或更新窗口已变化，请重新审核当前下载。",
+            "The package, installation target or update window changed. Review the current download again.",
+        ), cx);
+        self.focus_current_surface(window, cx);
+    }
+
+    fn request_close_review(
+        &mut self,
+        intent: CloseIntent,
+        install: Option<&InstallReview>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(unknown) = &mut self.cleanup_unknown {
+            unknown.presentation.get_or_insert_with(uuid::Uuid::new_v4);
+            self.focus_current_surface(window, cx);
+            cx.notify();
+            return;
+        }
+        if self.close_review.is_some() || self.app_windows.read(cx).quitting {
             self.focus_current_surface(window, cx);
             return;
         }
         self.remember_window_workers(cx);
         let registrations = self.app_windows.read(cx).windows.clone();
+        if intent != CloseIntent::Window
+            && let Some(notice) = registrations
+                .iter()
+                .filter(|entry| entry.id != self.window_id)
+                .filter_map(|entry| entry.workspace.upgrade())
+                .find_map(|peer| {
+                    let peer = peer.read(cx);
+                    peer.cleanup_unknown
+                        .as_ref()
+                        .map(|_| peer.pending_cleanup_notice())
+                })
+        {
+            self.report_cleanup_status(notice, cx);
+            self.focus_current_surface(window, cx);
+            return;
+        }
         let mut snapshots = Vec::new();
         for registration in registrations
             .iter()
@@ -347,35 +460,46 @@ impl Workspace {
                     other.window_close_snapshot(cx),
                 )
             } else {
-                self.status = Message::new(
-                    "窗口 owner 已变化，请重新审核。",
-                    "Window ownership changed. Review again.",
+                self.report_cleanup_status(
+                    Message::new(
+                        "窗口 owner 已变化，请重新审核。",
+                        "Window ownership changed. Review again.",
+                    ),
+                    cx,
                 );
-                cx.notify();
+                self.focus_current_surface(window, cx);
                 return;
             };
             if let Some(blocker) = blocker {
-                self.status = Message::new(
-                    format!(
-                        "窗口 {}：{}",
-                        &registration.id.to_string()[..8],
-                        blocker.render(cx)
+                self.report_cleanup_status(
+                    Message::new(
+                        format!(
+                            "窗口 {}：{}",
+                            &registration.id.to_string()[..8],
+                            blocker.render(cx)
+                        ),
+                        format!(
+                            "Window {}: {}",
+                            &registration.id.to_string()[..8],
+                            blocker.render(cx)
+                        ),
                     ),
-                    format!(
-                        "Window {}: {}",
-                        &registration.id.to_string()[..8],
-                        blocker.render(cx)
-                    ),
+                    cx,
                 );
                 self.focus_current_surface(window, cx);
-                cx.notify();
                 return;
             }
             snapshots.push(snapshot);
         }
+        if intent == CloseIntent::Install && !self.install_review_current(install, window, cx) {
+            self.stale_install_review(window, cx);
+            return;
+        }
         self.close_review = Some(CloseReview {
             id: uuid::Uuid::new_v4(),
             intent,
+            install: install.cloned(),
+            verifying: false,
             windows: snapshots,
         });
         self.focus_current_surface(window, cx);
@@ -385,11 +509,9 @@ impl Workspace {
     pub(super) fn cancel_window_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.closing.is_none() {
             self.close_review = None;
-            if self.cleanup_unknown.take().is_some() {
-                self.status = Message::new(
-                    "已保留本窗；未知清理结果仍需在下一次关闭前重新核对。",
-                    "This window is retained; reconcile the unknown cleanup result before the next close.",
-                );
+            if let Some(unknown) = &mut self.cleanup_unknown {
+                unknown.presentation = None;
+                self.report_cleanup_status(self.pending_cleanup_notice(), cx);
             }
             self.focus_current_surface(window, cx);
             cx.notify();
@@ -398,15 +520,28 @@ impl Workspace {
 
     pub(super) fn retry_unknown_window_cleanup(
         &mut self,
+        ticket: uuid::Uuid,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.cleanup_unknown_ticket() != Some(ticket) || self.closing.is_some() {
+            return;
+        }
         let Some(unknown) = self.cleanup_unknown.take() else {
             return;
         };
         self.close_review = None;
         self.closing = None;
         self.closing_intent = None;
+        if unknown.intent == CloseIntent::Install {
+            // Acknowledging cleanup can never select a replacement package.
+            self.report_cleanup_status(Message::new(
+                "已确认清理结果未知。请在更新窗口重新核对下载并点击安装。",
+                "Cleanup acknowledged as unknown. Review the download in the update window and select Install again.",
+            ), cx);
+            self.focus_current_surface(window, cx);
+            return;
+        }
         self.status = Message::new(
             "已确认清理结果未知，正在重新生成精确关闭审核。",
             "Cleanup is acknowledged as unknown; generating a fresh exact close review.",
@@ -420,10 +555,20 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.advance_close_review(ticket, None, window, cx);
+    }
+
+    fn advance_close_review(
+        &mut self,
+        ticket: uuid::Uuid,
+        checked: Option<Result<CheckedInstall, InstallBlock>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(review) = self
             .close_review
             .as_ref()
-            .filter(|review| review.id == ticket)
+            .filter(|review| review.id == ticket && review.verifying == checked.is_some())
         else {
             return;
         };
@@ -434,7 +579,9 @@ impl Workspace {
             .map(|entry| entry.id)
             .collect();
         let expected_ids: Vec<_> = review.windows.iter().map(|snapshot| snapshot.id).collect();
-        let valid = current_ids == expected_ids
+        let valid = !self.app_windows.read(cx).quitting
+            && current_ids.contains(&self.window_id)
+            && current_ids == expected_ids
             && review.windows.iter().all(|snapshot| {
                 if snapshot.id == self.window_id {
                     self.window_close_blocker(cx).is_none()
@@ -454,41 +601,104 @@ impl Workspace {
             });
         if !valid {
             self.close_review = None;
-            self.status = Message::new(
+            self.report_cleanup_status(Message::new(
                 "关闭审核已过期；窗口、会话或精确草稿 / 格式已变化，请重新审核。",
                 "Close review is stale: a window, session or exact draft / format changed. Review again.",
-            );
+            ), cx);
             self.focus_current_surface(window, cx);
-            cx.notify();
             return;
         }
         let intent = review.intent;
         let ids = expected_ids;
-        if intent == CloseIntent::Install {
+        let attempt = if intent == CloseIntent::Install {
+            if !self.install_review_current(review.install.as_ref(), window, cx) {
+                self.stale_install_review(window, cx);
+                return;
+            }
+            let Some(checked) = checked else {
+                let Some(install) = review.install.clone() else {
+                    self.stale_install_review(window, cx);
+                    return;
+                };
+                if let Some(active) = &mut self.close_review {
+                    active.verifying = true;
+                }
+                let check = cx
+                    .background_executor()
+                    .spawn(async move { install.preflight() });
+                cx.spawn_in(window, async move |view, cx| {
+                    let checked = check.await;
+                    let _ = view.update_in(cx, |view, window, cx| {
+                        // Repeat the full snapshot and owner checks after I/O.
+                        // Cancellation or a new ticket invalidates this callback.
+                        view.advance_close_review(ticket, Some(checked), window, cx);
+                    });
+                })
+                .detach();
+                cx.notify();
+                return;
+            };
             let updater = self.update_service.clone();
-            if !updater.update(cx, |panel, cx| panel.install_reviewed(window, cx)) {
+            let permit = match checked {
+                Ok(permit) => permit,
+                Err(reason) => {
+                    self.close_review = None;
+                    self.status = updater.update(cx, |panel, cx| panel.reject_install(reason, cx));
+                    self.focus_current_surface(window, cx);
+                    cx.notify();
+                    return;
+                }
+            };
+            let Some(attempt) = updater.update(cx, |panel, cx| {
+                panel.confirm_install_review(permit, window, cx)
+            }) else {
                 self.close_review = None;
                 self.focus_current_surface(window, cx);
                 cx.notify();
                 return;
-            }
-        }
-        if intent != CloseIntent::Window {
+            };
             self.app_windows.update(cx, |shared, _| {
-                shared.begin_aggregate_cleanup(&ids, intent);
+                shared.begin_aggregate_cleanup_for_attempt(&ids, intent, attempt);
             });
-        }
+            attempt
+        } else {
+            self.app_windows.update(cx, |shared, _| {
+                if intent == CloseIntent::Window {
+                    shared.begin_window_cleanup(self.window_id)
+                } else {
+                    shared.begin_aggregate_cleanup(&ids, intent)
+                }
+            })
+        };
         // Validate the entire set before changing any window. All participating
         // views revoke authority in this foreground turn, before workers run.
         for registration in registrations
             .iter()
             .filter(|entry| ids.contains(&entry.id) && entry.id != self.window_id)
         {
-            let _ = registration
-                .workspace
-                .update(cx, |other, cx| other.begin_window_cleanup(intent, cx));
+            let _ = registration.workspace.update(cx, |other, cx| {
+                other.begin_window_cleanup(intent, attempt, cx)
+            });
         }
-        self.begin_window_cleanup(intent, cx);
+        self.begin_window_cleanup(intent, attempt, cx);
+    }
+
+    /// Inject the result within one foreground turn for tests that order
+    /// completion callbacks. The queued callback is then a genuine replay.
+    #[cfg(test)]
+    pub(super) fn finish_test_install_check(
+        &mut self,
+        ticket: uuid::Uuid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let install = self
+            .close_review
+            .as_ref()
+            .filter(|active| active.id == ticket && active.verifying)
+            .and_then(|active| active.install.clone())
+            .unwrap_or_else(|| panic!("no pending installation check"));
+        self.advance_close_review(ticket, Some(install.preflight()), window, cx);
     }
 
     pub(super) fn remember_window_workers(&mut self, cx: &App) {
@@ -525,19 +735,14 @@ impl Workspace {
         }
     }
 
-    fn begin_window_cleanup(&mut self, intent: CloseIntent, cx: &mut Context<Self>) {
+    fn begin_window_cleanup(
+        &mut self,
+        intent: CloseIntent,
+        attempt: uuid::Uuid,
+        cx: &mut Context<Self>,
+    ) {
         self.remember_window_workers(cx);
-        let attempt = self.app_windows.update(cx, |shared, _| {
-            if intent == CloseIntent::Window {
-                shared.begin_window_cleanup(self.window_id)
-            } else {
-                shared
-                    .cleanup_attempt
-                    .unwrap_or_else(|| shared.begin_aggregate_cleanup(&[self.window_id], intent))
-            }
-        });
         self.close_review = None;
-        self.cleanup_unknown = None;
         self.closing_intent = Some(intent);
         self.closing = Some(Message::new(
             "正在确认本窗连接和 worker 回收…",
@@ -648,6 +853,20 @@ impl Workspace {
         self.finish_window_cleanup_for_attempt(attempt, result, window, cx);
     }
 
+    fn retain_after_install_failure(&mut self, cx: &mut Context<Self>) {
+        // Cleanup already revoked input and stopped the connections. Releasing
+        // the modal cannot restore their authority or discard failure receipts.
+        self.closing_intent = None;
+        if let Some(cleanup) = self.closing.take() {
+            let (zh, en) = cleanup.translations();
+            self.status = Message::new(
+                format!("{zh} 安装助手启动失败，请重新审核安装包。"),
+                format!("{en} The installer helper failed to start. Review the package again."),
+            );
+        }
+        cx.notify();
+    }
+
     pub(super) fn finish_window_cleanup_for_attempt(
         &mut self,
         attempt: Option<uuid::Uuid>,
@@ -655,16 +874,16 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(attempt) = attempt
-            && self
-                .app_windows
-                .read(cx)
-                .cleanup_attempt_for(self.window_id)
-                != Some(attempt)
-        {
-            // A completion from an abandoned cleanup must never mutate a
-            // newer close review or remove its owner.
-            return;
+        if let Some(attempt) = attempt {
+            let group = self.app_windows.read(cx);
+            // A late or duplicate callback must not resubmit a launch or
+            // release a group while the first launch is still in flight.
+            if group.cleanup_attempt_for(self.window_id) != Some(attempt)
+                || (group.cleanup_attempt == Some(attempt)
+                    && group.cleaned.contains(&self.window_id))
+            {
+                return;
+            }
         }
         let intent = self.closing_intent.or_else(|| {
             let shared = self.app_windows.read(cx);
@@ -674,41 +893,64 @@ impl Workspace {
             .then_some(shared.cleanup_intent)
             .flatten()
         });
-        let intent = intent.unwrap_or(CloseIntent::Window);
+        let intent = intent
+            .or_else(|| self.cleanup_unknown.as_ref().map(|unknown| unknown.intent))
+            .unwrap_or(CloseIntent::Window);
         match result {
             Err(error) => {
                 self.closing_intent = None;
                 self.closing = None;
+                self.close_review = None;
                 self.cleanup_unknown = Some(CleanupUnknown {
                     intent,
+                    presentation: Some(uuid::Uuid::new_v4()),
                     message: Message::detail(
                         "清理结果未知；owner 保留，请核对原连接；未自动重试",
                         "Cleanup unknown; owner retained. Inspect the original connection; no automatic retry",
                         error,
                     ),
                 });
-                if intent != CloseIntent::Window {
-                    let registrations = self.app_windows.read(cx).windows.clone();
-                    let retained_peers = self.app_windows.update(cx, |shared, _| {
-                        shared.abort_aggregate_cleanup(attempt, self.window_id)
-                    });
-                    for registration in registrations {
-                        if retained_peers.contains(&registration.id)
-                            && let Some(peer) = registration.workspace.upgrade()
-                        {
-                            peer.update(cx, |view, cx| {
-                                if view.cleanup_unknown.is_none() {
-                                    view.closing = None;
-                                    view.closing_intent = None;
-                                    view.status = Message::new(
-                                        "退出/安装已暂停；另一窗口清理结果未知，请保留并重新审核。",
-                                        "Quit/install paused because another window's cleanup is unknown; retain it and review again.",
-                                    );
-                                }
-                                cx.notify();
-                            });
-                        }
+                let retained = self.app_windows.update(cx, |shared, cx| {
+                    // A second completion for this owner cannot undo the
+                    // unresolved result. Siblings keep their own callbacks.
+                    if attempt.is_some() {
+                        shared.cleanup_attempts.remove(&self.window_id);
                     }
+                    if intent == CloseIntent::Window {
+                        Vec::new()
+                    } else {
+                        shared.abort_aggregate_cleanup(attempt, self.window_id, cx)
+                    }
+                });
+                let notice = self.pending_cleanup_notice();
+                let registrations = self.app_windows.read(cx).windows.clone();
+                for registration in registrations
+                    .iter()
+                    .filter(|entry| entry.id != self.window_id)
+                {
+                    let _ = registration.workspace.update(cx, |peer, cx| {
+                        // Even an independent window close can invalidate a
+                        // previously reviewed group without changing its roster.
+                        let stale = peer.close_review.as_ref().is_some_and(|review| {
+                            review.intent != CloseIntent::Window
+                                && review
+                                    .windows
+                                    .iter()
+                                    .any(|snapshot| snapshot.id == self.window_id)
+                        });
+                        let release =
+                            retained.contains(&registration.id) && peer.cleanup_unknown.is_none();
+                        if stale {
+                            peer.close_review = None;
+                        }
+                        if release {
+                            peer.closing = None;
+                            peer.closing_intent = None;
+                        }
+                        if stale || release {
+                            peer.report_cleanup_status(notice.clone(), cx);
+                        }
+                    });
                 }
                 self.status = Message::new(
                     "清理结果未知；请核对原连接后重新审核，系统不会自动重试。",
@@ -717,10 +959,14 @@ impl Workspace {
                 cx.notify();
                 return;
             }
+            Ok(_) if self.cleanup_unknown.is_some() => return,
             Ok(failures) => {
                 if intent != CloseIntent::Window
                     && self.app_windows.read(cx).aggregate_cleanup_aborted(attempt)
                 {
+                    self.app_windows.update(cx, |group, _| {
+                        group.cleanup_attempts.remove(&self.window_id);
+                    });
                     self.closing = None;
                     self.closing_intent = None;
                     self.status = Message::new(
@@ -765,26 +1011,10 @@ impl Workspace {
         if quitting {
             if all_clean {
                 if self.app_windows.read(cx).quit_install {
-                    let updater = self.update_service.clone();
-                    if updater.update(cx, |panel, cx| panel.start_reviewed_helper(cx)) {
-                        crate::terminal::shutdown_and_quit(cx);
-                    } else {
-                        self.app_windows.update(cx, |shared, _| {
-                            shared.quitting = false;
-                            shared.quit_install = false;
-                            shared.cleanup_attempt = None;
-                            shared.cleanup_intent = None;
-                            shared.cleanup_participants.clear();
-                            shared.cleaned.clear();
-                            shared.cleanup_aborted = false;
-                        });
-                        self.close_review = None;
-                        self.status = Message::new(
-                            "安装助手启动失败；请重新审核。",
-                            "The installer helper failed to start; review again.",
-                        );
-                        cx.notify();
-                    }
+                    let Some(attempt) = attempt else {
+                        return;
+                    };
+                    self.hand_off_install(attempt, cx);
                 } else {
                     crate::terminal::shutdown_and_quit(cx);
                 }
@@ -794,12 +1024,51 @@ impl Workspace {
         } else {
             self.app_windows.update(cx, |shared, _| {
                 shared.windows.retain(|entry| entry.id != self.window_id);
+                shared.cleanup_attempts.remove(&self.window_id);
+                shared.cleanup_participants.remove(&self.window_id);
+                shared.cleaned.remove(&self.window_id);
                 if shared.update_owner == Some(self.window_id) {
                     shared.update_owner = None;
                 }
             });
             window.remove_window();
         }
+    }
+
+    fn hand_off_install(&self, attempt: uuid::Uuid, cx: &mut Context<Self>) {
+        let group = self.app_windows.clone();
+        let updater = group.read(cx).updater.clone();
+        let task = updater.update(cx, |panel, cx| panel.start_reviewed_helper(attempt, cx));
+        // Keep the group and updater alive. The last callback may belong to
+        // any participant, including a window other than the update owner.
+        cx.spawn(async move |_, cx| {
+            let outcome = match task {
+                Some(task) => Some(task.await),
+                None => None,
+            };
+            cx.update(|cx| {
+                let current = group.read(cx);
+                if !current.quitting
+                    || !current.quit_install
+                    || current.cleanup_attempt != Some(attempt)
+                {
+                    return;
+                }
+                if outcome.is_some_and(|result| {
+                    updater.update(cx, |panel, cx| panel.finish_reviewed_helper(result, cx))
+                }) {
+                    crate::terminal::shutdown_and_quit(cx);
+                    return;
+                }
+                let owners = group.update(cx, |shared, _| shared.retire_failed_install(attempt));
+                for owner in owners {
+                    let _ = owner
+                        .workspace
+                        .update(cx, |view, cx| view.retain_after_install_failure(cx));
+                }
+            });
+        })
+        .detach();
     }
 
     pub(super) fn window_close_modal(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -953,6 +1222,7 @@ impl Workspace {
                 body = body.child(self.close_review_window_card(snapshot, cx));
             }
         }
+        let ticket = self.window_close_ticket();
         let footer = div()
             .flex()
             .items_center()
@@ -966,26 +1236,37 @@ impl Workspace {
                         t(cx, "取消", "Cancel")
                     })
                     .disabled(self.closing.is_some())
-                    .on_click(
-                        cx.listener(|view, _, window, cx| view.cancel_window_close(window, cx)),
-                    ),
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        if ticket.is_some() && ticket == view.window_close_ticket() {
+                            view.cancel_window_close(window, cx);
+                        }
+                    })),
             )
-            .when(self.cleanup_unknown.is_some(), |footer| {
+            .when_some(self.cleanup_unknown_ticket(), |footer, id| {
                 footer.child(
                     Button::new("window-close-recover")
                         .label(t(cx, "已核对，重新审核", "Acknowledge and review again"))
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            view.retry_unknown_window_cleanup(window, cx)
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.retry_unknown_window_cleanup(id, window, cx)
                         })),
                 )
             })
             .when_some(
-                self.close_review.as_ref().map(|review| review.id),
-                |footer, id| {
+                self.close_review
+                    .as_ref()
+                    .map(|review| (review.id, review.verifying, review.intent)),
+                |footer, (id, verifying, intent)| {
                     footer.child(
                         Button::new("window-close-confirm")
                             .danger()
-                            .label(t(cx, "确认关闭", "Confirm close"))
+                            .disabled(verifying)
+                            .label(if verifying {
+                                t(cx, "正在核对安装包…", "Checking package…")
+                            } else if intent == CloseIntent::Install {
+                                t(cx, "确认安装并重启", "Install and restart")
+                            } else {
+                                t(cx, "确认关闭", "Confirm close")
+                            })
                             .on_click(cx.listener(move |view, _, window, cx| {
                                 view.confirm_window_close(id, window, cx)
                             })),
@@ -1068,6 +1349,33 @@ impl Workspace {
                     .text_sm()
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(intent.title(cx)),
+            )
+            .when_some(
+                self.close_review
+                    .as_ref()
+                    .and_then(|review| review.install.as_ref()),
+                |card, install| {
+                    let (tag, target, digest) = install.package_details();
+                    // Bind the visible identity to the close ticket, even if
+                    // a background download has already refreshed the panel.
+                    let lines = digest
+                        .as_bytes()
+                        .chunks(32)
+                        .map(|line| String::from_utf8_lossy(line).into_owned());
+                    card.child(
+                        div()
+                            .id("window-close-install-package")
+                            .test_support()
+                            .role(accesskit::Role::Group)
+                            .aria_label(format!("KeelShell {tag} · {target} · SHA-256 {digest}"))
+                            .text_xs()
+                            .flex()
+                            .flex_col()
+                            .child(format!("KeelShell {tag} · {target}"))
+                            .child(div().text_color(rgb(visual.muted)).child("SHA-256"))
+                            .children(lines.map(|line| div().child(line))),
+                    )
+                },
             )
             .child(
                 div()
