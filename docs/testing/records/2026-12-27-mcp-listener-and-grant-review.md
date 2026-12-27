@@ -150,3 +150,27 @@ Claude Code 一次性观察端的三轮均未观察到标准输入 EOF。直连�
    挂起时重开面板的现有自动化核对了勾选项，非空目录和终端片段的精确回读仍须补测。
    后续还须将监听异常与真实伴随进程在途读取组合验证，并单列首段到达前的取消。
    本轮没有重跑 S3、签名、发行或覆盖安装。
+
+## 提交后的原生门禁
+
+第 17 轮源码 [cce5914c](https://github.com/cyruss648/keelshell/commit/cce5914c7e7b5565a5c9b67257ac2d1c86a854df)
+的 [Quality](https://github.com/cyruss648/keelshell/actions/runs/52061016042) 首次运行通过。
+三个完整工作区各核对 107 个 Rust 测试分区，失败均为 0。四个作业各另验 3 项受控 GPUI 探测和真实伴随进程。
+
+| 环境 | 通过 | 忽略 | 额外核验 |
+| --- | ---: | ---: | --- |
+| [macOS 26](https://github.com/cyruss648/keelshell/actions/runs/52061016042/job/160973805289) | 3,756 | 89 | OpenSSH 互通和转发 |
+| [Ubuntu 24.04](https://github.com/cyruss648/keelshell/actions/runs/52061016042/job/160973805225) | 3,746 | 90 | OpenSSH 互通和转发 |
+| [Windows 2025 x64](https://github.com/cyruss648/keelshell/actions/runs/52061016042/job/160973805180) | 3,725 | 87 | 独立安装客户端和进程清理 |
+| [Windows ARM64](https://github.com/cyruss648/keelshell/actions/runs/52061016042/job/160973804947) | 专项 | 专项 | 7 项 GPUI 监听和授权测试、2 项 IPC 退出测试 |
+
+两个 Windows 架构各核对 138 项 AI 库测试、Codex 0.180.0 和 Claude Code 2.1.358 合计 8 项实装回环、
+1 项认证拒绝，另核对 2 项控制器、10 项就绪判断与 12 项后代进程检查。
+[Windows OpenSSH 监控](https://github.com/cyruss648/keelshell/actions/runs/52061016010)
+和 [Windows 监控](https://github.com/cyruss648/keelshell/actions/runs/52061015936)各一项通过，附加预检跳过。
+
+首次复查时，第 18 轮已修改工作目录中的验收脚本，脚本摘要不匹配，复查中止。
+随后按第 17 轮提交在隔离目录还原四份验收输入，确认与原门禁记录逐字节相符，再核对日志与逐名结果。
+合并核对摘要为 `ac26514e9bbb57bc09ce71d21aa8ded915a1da098feef76eef4813d42c0629d5`。
+原生作业编号、日志摘要和专项结果载于[第 18 轮脱敏回执](2026-12-27-mcp-and-cli-cancellation-evidence.json)的 `parent_ci`。
+首个响应头前的取消从第 18 轮开始单列。

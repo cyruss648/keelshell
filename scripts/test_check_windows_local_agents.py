@@ -52,15 +52,24 @@ class WindowsLocalAgentTests(unittest.TestCase):
                 cases = {f"{kind}-{mode}{action}": {"version": version}
                          for kind, version in versions.items()
                          for mode in ("isolated", "selected") for action in ("", "-cancel")}
-                verify.return_value = {"installed": cases}
+                early = {f"{kind}-isolated-before-headers": {"version": version}
+                         for kind, version in versions.items()}
+                report = {"installed": cases, "early_cancellation_tests": 2,
+                          "early_cancellation": early}
+                verify.return_value = report.copy()
                 self.assertIn("distributions", win.verify(None))
-                # Even four mutually consistent probes can describe the wrong release.
-                for kind in versions:
-                    verify.return_value = {"installed": {
-                        name: {"version": "99.22.5"} if name.startswith(kind) else case
-                        for name, case in cases.items()}}
-                    with self.assertRaisesRegex(win.CheckFailed, "^distribution_version_mismatch$"):
+                for invalid in ({"early_cancellation": {}}, {"early_cancellation_tests": 1}):
+                    verify.return_value = {**report, **invalid}
+                    with self.assertRaisesRegex(win.CheckFailed, "^early_cancellation_count$"):
                         win.verify(None)
+                # All releases must match even if the other suite agrees with the package.
+                for suite in ("installed", "early_cancellation"):
+                    for kind in versions:
+                        verify.return_value = {**report, suite: {
+                            name: {"version": "99.22.5"} if name.startswith(kind) else case
+                            for name, case in report[suite].items()}}
+                        with self.assertRaisesRegex(win.CheckFailed, "^distribution_version_mismatch$"):
+                            win.verify(None)
 
     def test_non_windows_fails_before_any_download(self):
         with patch.object(win.cli.sys, "platform", "darwin"), patch.object(win, "download") as fetch:

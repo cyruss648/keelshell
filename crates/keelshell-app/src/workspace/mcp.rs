@@ -385,6 +385,13 @@ impl Workspace {
         self.mcp.draft_tools.contains(&tool)
     }
     #[cfg(test)]
+    pub(in crate::workspace) fn mcp_test_draft_fragment(&self) -> Option<(uuid::Uuid, &str)> {
+        self.mcp
+            .draft_selection
+            .as_ref()
+            .map(|(id, text)| (*id, text.as_str()))
+    }
+    #[cfg(test)]
     pub(in crate::workspace) fn mcp_test_file_review(
         &self,
         id: uuid::Uuid,

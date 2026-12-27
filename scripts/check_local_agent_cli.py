@@ -3,7 +3,8 @@
 
 Run on the target OS with cached Cargo dependencies. Follow docs/testing/SHARED_TARGET.md
 if the target directory changed source owners. No provider key or login is needed.
-Both fixture binaries come from a single locked, offline Cargo build.
+Both fixture binaries come from a single locked, offline Cargo build. Two
+isolated cases also cancel after the POST but before any response bytes.
 """
 
 import argparse
@@ -37,6 +38,14 @@ INSTALLED = {
         "selected_directory_excludes_project_context_hooks_mcp_and_tools",
         "selected_directory_cancels_in_flight_and_cleans_isolation",
     )
+}
+EARLY_CANCEL = {
+    f"installed_{adapter}_cancels_in_flight_and_cleans_isolation"
+    for adapter in ("codex", "claude")
+}
+EARLY_ROUTES = {
+    "Codex": ("/v1/responses", "gpt-6-sol"),
+    "ClaudeCode": ("/v1/messages?beta=true", "claude-sonnet-4-6"),
 }
 
 
@@ -116,7 +125,8 @@ def run(label, command, *, timeout=30, cwd=ROOT, env=None, failure_source=None):
     if result.returncode:
         # Only emit names chosen from our own inventory. A test failure can
         # include non-UTF-8 output, paths, login markers or provider content.
-        allowed = {"installed": INSTALLED, "auth": {AUTH_TEST}}.get(label, ())
+        allowed = {"installed": INSTALLED, "auth": {AUTH_TEST},
+                   "early_cancellation": EARLY_CANCEL}.get(label, ())
         lines = result.stdout.splitlines() if allowed else []
         # A nested libtest can interleave messages with the outer test name.
         # Its final failures list still has one indented name per line.
@@ -160,7 +170,7 @@ def artifacts(output):
     return found
 
 
-def fixture_env(root, programs):
+def fixture_env(root, programs, *, before_headers=False):
     home, temp = root / "home", root / "temp"
     home.mkdir()
     temp.mkdir()
@@ -170,10 +180,13 @@ def fixture_env(root, programs):
         "HOME": str(home), "USERPROFILE": str(home), "TEMP": str(temp), "TMP": str(temp),
         "TMPDIR": str(temp), "KEELSHELL_CODEX_EXECUTABLE": str(programs["codex"]),
         "KEELSHELL_CLAUDE_EXECUTABLE": str(programs["claude"]),
-        "KEELSHELL_DIRECTORY_LAUNCHER": str(programs[LAUNCHER]),
-        "KEELSHELL_PROJECT_CANARY_EXECUTABLE": str(programs[LAUNCHER]),
-        "KEELSHELL_CLI_FIXTURE_RECEIPT_DIR": str(root / "receipts"),
     }
+    if before_headers:
+        env["KEELSHELL_CLI_FIXTURE_EARLY_RECEIPT_DIR"] = str(root / "receipts")
+    else:
+        env["KEELSHELL_CLI_FIXTURE_RECEIPT_DIR"] = str(root / "receipts")
+        env["KEELSHELL_DIRECTORY_LAUNCHER"] = str(programs[LAUNCHER])
+        env["KEELSHELL_PROJECT_CANARY_EXECUTABLE"] = str(programs[LAUNCHER])
     if os.name == "nt":
         env["SystemRoot"] = os.environ["SystemRoot"]
     return env
@@ -186,21 +199,59 @@ def check_inventory(output, expected):
             "test_inventory_mismatch")
 
 
-def cases(folder):
+def early_evidence(data, request):
+    # The only allowed prelude is the CLI's health probe. Require the complete
+    # inference POST to be the last request, including after process cleanup.
+    requests = data["requests"]
+    path, model = EARLY_ROUTES[data["kind"]]
+    require(requests[-1] is request
+            and all(r["inference"] is False and r["method"] == "HEAD" and r["path"] == "/api/hello"
+                    for r in requests[:-1])
+            and request["method"] == "POST" and request["path"] == path
+            and request["model"] == model and request["request_complete"] is True
+            and request["retry_observed"] is False, "unexpected_early_request")
+    elapsed = request["disconnect_elapsed_us"]
+    sent = request["response_bytes_sent"]
+    require(data["frames"] is None and type(sent) is int and sent == 0
+            and type(elapsed) is int and 0 <= elapsed <= 5_000_000,
+            "invalid_early_disconnect")
+    return {"inference_requests": 1, "request_complete": True,
+            "cancel_before_response_headers": True, "response_bytes_sent": sent,
+            "protocol_started": "ProtocolStarted" in data["observed_stages"],
+            "protocol_completed": False, "error": "Cancelled", "retry_observed": False,
+            "disconnect_elapsed_us": elapsed}
+
+
+def receipt_fields(pairs):
+    fields = dict(pairs)
+    require(len(fields) == len(pairs), "duplicate_receipt_field")
+    return fields
+
+
+def cases(folder, *, installed=None):
+    """Check the original eight cases, or bind early cancellation to those versions."""
     # The Rust tests check wire details and assertions after writing observations.
     # A receipt alone can therefore never turn a failed test run into a pass.
     results = {}
-    versions = {}
-    require(folder.is_dir() and not folder.is_symlink() and len(list(folder.iterdir())) == 8,
+    early = installed is not None
+    versions = ({kind: installed[f"{kind}-isolated-cancel"]["version"] for kind in EARLY_ROUTES}
+                if early else {})
+    modes = ("isolated",) if early else ("isolated", "selected")
+    cancellations = (True,) if early else (False, True)
+    require(folder.is_dir() and not folder.is_symlink()
+            and len(list(folder.iterdir())) == (2 if early else 8),
             "missing_or_invalid_receipt")
-    for kind in ("Codex", "ClaudeCode"):
-        for mode in ("isolated", "selected"):
-            for cancel in (False, True):
-                name = f"{kind}-{mode}" + ("-cancel" if cancel else "")
+    for kind in EARLY_ROUTES:
+        for mode in modes:
+            for cancel in cancellations:
+                suffix = "-before-headers" if early else ("-cancel" if cancel else "")
+                name = f"{kind}-{mode}{suffix}"
                 path = folder / f"{name}.json"
-                require(path.is_file() and not path.is_symlink() and path.stat().st_size < 65536,
+                require(path.is_file() and not path.is_symlink() and path.stat().st_nlink == 1
+                        and path.stat().st_size < 65536,
                         "missing_or_invalid_receipt")
-                data = json.loads(path.read_bytes())
+                raw = path.read_bytes()
+                data = json.loads(raw, object_pairs_hook=receipt_fields)
                 version = data["probe_version"]
                 require(re.fullmatch(r"[0-9]{1,10}(?:\.[0-9]{1,10}){2}", version)
                         and versions.setdefault(kind, version) == version, "inconsistent_version")
@@ -214,19 +265,25 @@ def cases(folder):
                         and data["supplier_model_or_account_used"] is False
                         and data["project_hook_or_mcp_program_started"] is False
                         and data["scratch_removed"] is True
-                        and data["text_matches_answer_prefix"] is True, "invalid_case")
+                        and data.get("cancel_before_response_headers", False) is early
+                        and data["text_matches_answer_prefix"] is (not early), "invalid_case")
                 counts = {key: data[key] for key in ("text_bytes", "text_events")}
-                require(all(type(n) is int and 0 < n <= 1024 * 1024 for n in counts.values()),
+                require(all(type(n) is int and (n == 0 if early else 0 < n <= 1024 * 1024)
+                            for n in counts.values()),
                         "invalid_text_counts")
                 stages = data["observed_stages"]
                 expected = REQUIRED_STAGES if cancel else REQUIRED_STAGES | {"ProtocolCompleted"}
-                require(sorted(stages) == sorted(expected), "invalid_stages")
+                # Some CLIs emit protocol metadata before the first response.
+                if early and "ProtocolStarted" not in stages:
+                    expected = expected - {"ProtocolStarted"}
+                require(isinstance(stages, list) and sorted(stages) == sorted(expected), "invalid_stages")
                 result = "Err(Cancelled)" if cancel else "Ok(())"
                 require(data["diagnostics"] == [f"ResultBeforeClose {{ result: {result} }}",
                                                 "CloseResult { result: Ok(()) }"], "invalid_cleanup")
                 requests = data["requests"]
                 inference = [r for r in requests if r["inference"] is True]
-                require(len(inference) == 1 and all(r["auth_valid"] is True for r in requests)
+                require(isinstance(requests, list) and len(inference) == 1
+                        and all(r["auth_valid"] is True for r in requests)
                         and inference[0]["credential_in_body"] is False, "invalid_authentication")
                 request = inference[0]
                 canaries = request["directory_canaries"]
@@ -234,18 +291,44 @@ def cases(folder):
                         and request["explicit_ssh_selection_present"] is (mode == "selected")
                         and request["unreviewed_file_canary_present"] is False
                         and request["tools"] in (None, [])
-                        and len(canaries) == 6 and all(marker is False for marker in canaries),
+                        and isinstance(canaries, list) and len(canaries) == 6
+                        and all(marker is False for marker in canaries),
                         "unexpected_context_or_tools")
                 if cancel:
-                    require(inference[0]["cancel_after_text_event"] is True
-                            and inference[0]["peer_disconnected_after_cancel"] is True,
+                    require(request["cancel_after_text_event"] is (not early)
+                            and request["peer_disconnected_after_cancel"] is True,
                             "missing_cancel_evidence")
                 results[name] = {**counts, "version": version, "stages": len(stages),
                                  "cancelled_and_disconnected": cancel,
                                  "authentication_verified": request["auth_valid"],
                                  "cleanup_verified": data["scratch_removed"],
-                                 "receipt_sha256": digest(path)}
+                                 "receipt_sha256": hashlib.sha256(raw).hexdigest()}
+                if early:
+                    results[name].update(early_evidence(data, request))
     return results
+
+
+def check_early_result(output):
+    # Each single-threaded parent starts a child libtest before its own "ok".
+    # Keep both child results, since a final count alone can hide a bad transcript.
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    error = "early_cancellation_count"
+
+    def summary(line, passed):
+        filtered = len(INSTALLED) + 1 - passed
+        return re.fullmatch(
+            rf"test result: ok\. {passed} passed; 0 failed; 0 ignored; 0 measured; "
+            rf"{filtered} filtered out; finished in [0-9]+(?:\.[0-9]+)?s", line)
+
+    require(len(lines) == 12 and lines[0] == "running 2 tests" and summary(lines[-1], 2), error)
+    remaining = set(EARLY_CANCEL)
+    for offset in (1, 6):
+        header, start, child, result, end = lines[offset:offset + 5]
+        name = re.fullmatch(r"test (\S+) \.\.\.", header)
+        require(name and name[1] in remaining and start == "running 1 test"
+                and child == f"{header} ok" and summary(result, 1) and end == "ok", error)
+        remaining.remove(name[1])
+    require(not remaining, error)
 
 
 def verify(codex, claude, *, scratch_parent=None):
@@ -278,11 +361,23 @@ def verify(codex, claude, *, scratch_parent=None):
         receipts = cases(root / "receipts")
         require(not any((root / "temp").iterdir()) and not any((root / "home").iterdir()),
                 "fixture_cleanup")
+    with tempfile.TemporaryDirectory(prefix="ks-early-", dir=scratch_parent) as scratch:
+        root = Path(scratch).resolve()
+        env = fixture_env(root, programs, before_headers=True)
+        output = run("early_cancellation",
+                     [programs[TEST], "--ignored", "--exact", *sorted(EARLY_CANCEL),
+                      "--test-threads=1"], cwd=root, env=env, timeout=180)
+        check_early_result(output)
+        early = cases(root / "receipts", installed=receipts)
+        require({path.name for path in root.iterdir()} == {"home", "temp", "receipts"}
+                and all(not (root / name).is_symlink() and not any((root / name).iterdir())
+                        for name in ("temp", "home")), "early_fixture_cleanup")
     require(source_digest() == source and all(digest(path) == hashes[name]
                                               for name, path in programs.items()), "inputs_changed")
     return {"status": "passed", "scope": "installed_cli_owned_loopback",
             "platform": sys.platform, "machine": platform.machine(), "source_sha256": source,
-            "executables_sha256": hashes, "installed": receipts, "authentication_tests": 1}
+            "executables_sha256": hashes, "installed": receipts, "authentication_tests": 1,
+            "early_cancellation_tests": len(early), "early_cancellation": early}
 
 
 class Parser(argparse.ArgumentParser):

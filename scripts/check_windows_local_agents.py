@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Opt in to two pinned Windows CLI downloads and eight owned loopback cases.
+"""Opt in to two pinned Windows CLI downloads and ten owned loopback cases.
 
 Requires native Windows x64 or ARM64, Python 3.11+, OpenSSL and the locked Cargo
 dependency cache. No npm install, postinstall, provider key or real login is used.
@@ -211,9 +211,14 @@ def verify(explicit):
             "Codex": distributions["codex"]["version"].removesuffix(f"-win32-{arch}"),
             "ClaudeCode": distributions["claude"]["version"],
         }
-        for name, case in report["installed"].items():
-            require(case["version"] == expected[name.partition("-")[0]],
-                    "distribution_version_mismatch")
+        early = report["early_cancellation"]
+        require(set(early) == {f"{kind}-isolated-before-headers" for kind in expected}
+                and type(report["early_cancellation_tests"]) is int
+                and report["early_cancellation_tests"] == 2, "early_cancellation_count")
+        for suite in (report["installed"], early):
+            for name, case in suite.items():
+                require(case["version"] == expected[name.partition("-")[0]],
+                        "distribution_version_mismatch")
         report["distributions"] = distributions
         return report
 

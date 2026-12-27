@@ -801,12 +801,41 @@ async fn mcp_listener_stale_copy_handlers_cannot_publish_after_loss_or_regrant(
     }
 }
 
+async fn reviewed_fragment(h: &Harness, cx: &mut TestAppContext) -> (SessionIdentity, uuid::Uuid) {
+    let metadata = h
+        .call("keelshell_list_sessions", json!({}), cx)
+        .await
+        .checked("discover the reviewed root and selection");
+    let sessions = metadata["sessions"]
+        .as_array()
+        .checked_option("granted sessions");
+    assert_eq!(sessions.len(), 1);
+    let session = &sessions[0];
+    assert_eq!(session["granted_roots"], json!(["/approved"]));
+    let target: SessionIdentity =
+        serde_json::from_value(session["target"].clone()).checked("reviewed session");
+    let fragment: uuid::Uuid =
+        serde_json::from_value(session["selection_ids"][0].clone()).checked("reviewed selection");
+    assert_eq!(session["selection_ids"], json!([fragment]));
+    let selected = h
+        .call(
+            "keelshell_read_selection",
+            json!({"target":target,"selection_id":fragment}),
+            cx,
+        )
+        .await
+        .checked("read the immutable selection");
+    assert_eq!(selected["text"], "reviewed");
+    (target, fragment)
+}
+
 #[gpui_kit::test]
 async fn mcp_listener_hidden_or_reopened_panel_cannot_submit_an_older_grant(
     cx: &mut TestAppContext,
 ) {
     let h = Harness::new(cx);
-    h.grant(0, &[ToolKind::ListSessions], "", cx).await;
+    cx.update(|cx| i18n::set_language(Language::En, cx));
+    h.grant(1, &[ToolKind::ListSessions], "", cx).await;
     let id = h.target(cx).await;
     cx.update_window(h.fixture.window, |_, window, cx| {
         window.render_frame(cx);
@@ -834,42 +863,136 @@ async fn mcp_listener_hidden_or_reopened_panel_cannot_submit_an_older_grant(
     })
     .checked("deliver a previous panel's grant button");
     assert_eq!(id, h.target(cx).await);
+    // The first layout may resize the SFTP pane and clear its selection.
+    h.panes[1].terminal.update(cx, |terminal, _| {
+        terminal.emulator.feed(b"\x1b[2J\x1b[Hreviewed unshared");
+        terminal.emulator.start_selection(0, 0);
+        terminal.emulator.update_selection(0, 7);
+        assert_eq!(terminal.selected_text(), "reviewed");
+    });
+    let held = h
+        .files
+        .filesystem
+        .hold_canonical_path("/approved")
+        .checked("pause only this grant's REALPATH");
+    let (pending, submitted) = cx
+        .update_window(h.fixture.window, |_, window, cx| {
+            window.render_frame(cx);
+            let before_edit = h
+                .fixture
+                .workspace
+                .read_with(cx, |view, cx| view.mcp_grant_listener(cx));
+            window.click(ToolKind::GetActionStatus.name(), cx);
+            h.fixture.workspace.update(cx, |view, cx| {
+                assert!(view.mcp_test_draft_contains(ToolKind::GetActionStatus));
+                let revision = view.mcp.revision();
+                before_edit(view, &Default::default(), window, cx);
+                assert!(!view.mcp.busy);
+                assert_eq!(view.mcp.revision(), revision);
+                view.mcp
+                    .root
+                    .update(cx, |input, cx| input.set_value("/", window, cx));
+            });
+            window.click(ToolKind::SftpRead.name(), cx);
+            window.click(ToolKind::ReadSelection.name(), cx);
+            window.click("mcp-capture-selection", cx);
+            h.fixture.workspace.update(cx, |view, cx| {
+                assert!(view.mcp.status.render(cx).contains("Selection captured"));
+                let before_root = view.mcp_grant_listener(cx);
+                let revision = view.mcp.revision();
+                view.mcp
+                    .root
+                    .update(cx, |input, cx| input.set_value("/approved", window, cx));
+                before_root(view, &Default::default(), window, cx);
+                assert!(!view.mcp.busy);
+                assert_eq!(view.mcp.revision(), revision);
+            });
+            // Recapturing identical bytes changes only the fragment UUID.
+            let (before_capture, first) = h.fixture.workspace.read_with(cx, |view, cx| {
+                let (id, text) = view
+                    .mcp_test_draft_fragment()
+                    .checked_option("initial selection");
+                assert_eq!(text, "reviewed");
+                (view.mcp_grant_listener(cx), id)
+            });
+            window.click("mcp-capture-selection", cx);
+            h.fixture.workspace.update(cx, |view, cx| {
+                let (submitted, text) = view
+                    .mcp_test_draft_fragment()
+                    .checked_option("new selection");
+                assert_ne!(first, submitted);
+                assert_eq!(text, "reviewed");
+                let revision = view.mcp.revision();
+                before_capture(view, &Default::default(), window, cx);
+                assert!(!view.mcp.busy);
+                assert_eq!(view.mcp.revision(), revision);
+                let current = view.mcp_grant_listener(cx);
+                current(view, &Default::default(), window, cx);
+                assert!(view.mcp.busy);
+                let pending = view.mcp.revision();
+                assert_ne!(pending, revision);
+                (pending, submitted)
+            })
+        })
+        .checked("bind the grant to the reviewed draft");
+    cx.wait_for(h.fixture.window, LIMIT, |_, _| held.entered() == 1)
+        .await;
+    h.panes[1].terminal.update(cx, |terminal, _| {
+        terminal.emulator.start_selection(0, 9);
+        terminal.emulator.update_selection(0, 16);
+        assert_eq!(terminal.selected_text(), "unshared");
+    });
     cx.update_window(h.fixture.window, |_, window, cx| {
         window.render_frame(cx);
-        let before_edit = h
-            .fixture
-            .workspace
-            .read_with(cx, |view, cx| view.mcp_grant_listener(cx));
-        window.click(ToolKind::GetActionStatus.name(), cx);
+        window.click("mcp-close", cx);
         h.fixture.workspace.update(cx, |view, cx| {
-            assert!(view.mcp_test_draft_contains(ToolKind::GetActionStatus));
-            let revision = view.mcp.revision();
-            before_edit(view, &Default::default(), window, cx);
-            assert!(!view.mcp.busy);
-            assert_eq!(view.mcp.revision(), revision);
-            let current = view.mcp_grant_listener(cx);
-            current(view, &Default::default(), window, cx);
-            assert!(view.mcp.busy);
-            let pending = view.mcp.revision();
-            assert_ne!(pending, revision);
-            // Reopening invalidates stale events, while this real grant worker
-            // still owns its original decision and result.
-            view.mcp.show = false;
+            assert!(!view.mcp.show && view.mcp.busy);
             view.open_mcp(window, cx);
+            assert_eq!(view.mcp.root.read(cx).value(), "/approved");
+            assert_eq!(
+                view.mcp_test_draft_fragment(),
+                Some((submitted, "reviewed"))
+            );
+            view.mcp.show = false;
+            view.active = 0;
+            view.open_mcp(window, cx);
+            assert_eq!(view.mcp.root.read(cx).value(), "");
+            assert_eq!(view.mcp_test_draft_fragment(), None);
+            assert!(!view.mcp_test_draft_contains(ToolKind::ReadSelection));
+            view.mcp.show = false;
+            view.active = 1;
+            view.open_mcp(window, cx);
+            assert!(view.mcp.busy && view.mcp.show);
             assert_eq!(view.mcp.revision(), pending);
+            assert_eq!(view.mcp.root.read(cx).value(), "/approved");
+            assert_eq!(
+                view.mcp_test_draft_fragment(),
+                Some((submitted, "reviewed"))
+            );
+            assert!(view.mcp_test_draft_contains(ToolKind::SftpRead));
+            assert!(view.mcp_test_draft_contains(ToolKind::ReadSelection));
             assert!(view.mcp_test_draft_contains(ToolKind::GetActionStatus));
         });
     })
-    .checked("bind the grant to the reviewed draft");
+    .checked("reopen the submitted draft while its actual path validation is in flight");
+    assert!(!held.expired());
+    assert_eq!(held.entered(), 1);
+    held.release();
     cx.wait_for(h.fixture.window, LIMIT, |_, cx| {
+        h.fixture
+            .workspace
+            .update(cx, |view, cx| view.maintain_mcp(cx));
         h.fixture.workspace.read(cx).mcp_test_enabled()
     })
     .await;
-    assert_ne!(id.session_id, h.target(cx).await.session_id);
+    let (expanded, captured) = reviewed_fragment(&h, cx).await;
+    assert_eq!(captured, submitted);
+    assert_ne!(id.session_id, expanded.session_id);
     assert!(h.fixture.workspace.read_with(cx, |view, _| {
         view.mcp_test_draft_contains(ToolKind::GetActionStatus)
     }));
-    let expanded = h.target(cx).await;
+    // Submit the restored draft without recapturing or retyping. The new
+    // session must expose the same fragment UUID and bytes as the first.
     cx.update_window(h.fixture.window, |_, window, cx| {
         window.render_frame(cx);
         window.click(ToolKind::GetActionStatus.name(), cx);
@@ -882,22 +1005,67 @@ async fn mcp_listener_hidden_or_reopened_panel_cannot_submit_an_older_grant(
             view.open_mcp(window, cx);
             assert!(view.mcp_test_draft_contains(ToolKind::ListSessions));
             assert!(!view.mcp_test_draft_contains(ToolKind::GetActionStatus));
+            assert_eq!(view.mcp.root.read(cx).value(), "/approved");
+            assert_eq!(
+                view.mcp_test_draft_fragment(),
+                Some((submitted, "reviewed"))
+            );
             view.mcp.show = false;
-            view.active = 1;
+            view.active = 0;
             view.open_mcp(window, cx);
             assert!(!view.mcp_test_draft_contains(ToolKind::ListSessions));
+            assert_eq!(view.mcp_test_draft_fragment(), None);
+            assert_eq!(view.mcp.root.read(cx).value(), "");
         });
     })
     .checked("reopen a narrower grant and switch to an unrelated connection");
     cx.wait_for(h.fixture.window, LIMIT, |_, cx| {
+        h.fixture
+            .workspace
+            .update(cx, |view, cx| view.maintain_mcp(cx));
         h.fixture.workspace.read(cx).mcp_test_enabled()
     })
     .await;
-    assert_ne!(expanded.session_id, h.target(cx).await.session_id);
+    let (narrowed, restored) = reviewed_fragment(&h, cx).await;
+    assert_ne!(expanded.session_id, narrowed.session_id);
+    assert_eq!(captured, restored);
+    assert_eq!(
+        h.call(
+            "keelshell_read_selection",
+            json!({"target":expanded,"selection_id":captured}),
+            cx,
+        )
+        .await,
+        Err(McpFailure::Forbidden)
+    );
     assert!(h.fixture.workspace.read_with(cx, |view, _| {
         !view.mcp_test_draft_contains(ToolKind::ListSessions)
             && !view.mcp_test_draft_contains(ToolKind::GetActionStatus)
     }));
+    cx.update_window(h.fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        let view = h.fixture.workspace.read(cx);
+        assert_eq!(view.mcp.root.read(cx).value(), "");
+        assert!(!view.mcp_test_draft_contains(ToolKind::ReadSelection));
+        assert!(!view.mcp_test_draft_contains(ToolKind::SftpRead));
+        let revision = view.mcp.revision();
+        window.click(ToolKind::ReadSelection.name(), cx);
+        window.render_frame(cx);
+        window.click("mcp-grant-session", cx);
+        h.fixture.workspace.read_with(cx, |view, cx| {
+            assert!(view.mcp_test_draft_contains(ToolKind::ReadSelection));
+            assert!(!view.mcp.busy);
+            assert_eq!(view.mcp.revision(), revision);
+            assert!(
+                view.mcp
+                    .status
+                    .render(cx)
+                    .contains("explicitly capturing a fragment")
+            );
+        });
+    })
+    .checked("an unrelated connection cannot grant the first connection's captured fragment");
+    assert_eq!(narrowed, h.target(cx).await);
     h.fixture
         .workspace
         .update(cx, |view, _| view.mcp_test_disable());

@@ -356,7 +356,8 @@ impl Peer {
         match expected {
             PeerExit::Eof => assert!(status.success() && diagnostic.is_empty()),
             PeerExit::Revoked => {
-                // Revocation cancels the host before it can send authenticated EOF.
+                // Neither revocation nor termination of the listener's executor
+                // sends authenticated EOF to an already connected companion.
                 let expected = format!("{}\n", IpcFailure::Transport);
                 assert!(status.code() == Some(1) && diagnostic.as_slice() == expected.as_bytes());
             }
@@ -751,7 +752,17 @@ async fn verify_read(h: &Harness, cx: &mut TestAppContext, peer: &Peer, target: 
     wait_for_sftp_idle(h, cx).await;
 }
 
-async fn revoke_held_read(h: &Harness, cx: &mut TestAppContext, command_id: uuid::Uuid) -> Value {
+enum ReadStop {
+    Disable,
+    ListenerLoss,
+}
+
+async fn revoke_held_read(
+    h: &Harness,
+    cx: &mut TestAppContext,
+    command_id: uuid::Uuid,
+    stop: ReadStop,
+) -> Value {
     h.grant(
         1,
         &[ToolKind::ListSessions, ToolKind::SftpRead],
@@ -759,8 +770,32 @@ async fn revoke_held_read(h: &Harness, cx: &mut TestAppContext, command_id: uuid
         cx,
     )
     .await;
+    let listener = match stop {
+        ReadStop::Disable => None,
+        ReadStop::ListenerLoss => {
+            cx.update(|cx| i18n::set_language(Language::En, cx));
+            Some(h.fixture.workspace.update(cx, |view, cx| {
+                // Isolate only the IPC listener. The workspace, SSH connection
+                // and pending SFTP operation still run on the original runtime.
+                let executor = view.mcp_test_queue_listener(cx);
+                view.maintain_mcp(cx);
+                let prior = view
+                    .mcp_test_client()
+                    .checked("published desktop capability");
+                (executor, prior, view.mcp.revision())
+            }))
+        }
+    };
     let mut peer = Peer::open(h, cx).await;
     let target = peer.session(h, cx).await["target"].clone();
+    if listener.is_some() {
+        click(h, cx, "mcp-close");
+        assert!(
+            h.fixture
+                .workspace
+                .read_with(cx, |view, _| { !view.mcp.show && view.mcp_test_enabled() })
+        );
+    }
     let (started, hold) = start_held_read(h, cx, &peer, &target, 33).await;
     peer.assert_running();
     assert!(h.fixture.workspace.read_with(cx, |view, _| {
@@ -768,21 +803,33 @@ async fn revoke_held_read(h: &Harness, cx: &mut TestAppContext, command_id: uuid
     }));
     no_effects(h);
 
-    // Only the desktop button ends this grant. Keep stdin and REALPATH open.
-    click(h, cx, "mcp-disable");
-    assert!(h.fixture.workspace.read_with(cx, |view, _| {
-        !view.mcp_test_enabled() && matches!(view.mcp_test_client(), Err(IpcFailure::Unavailable))
-    }));
+    // Keep child stdin and REALPATH open through both independent stop paths.
+    let lost = if let Some((executor, prior, revision)) = listener {
+        executor.shutdown_timeout(Duration::from_secs(1));
+        Some((prior, revision))
+    } else {
+        click(h, cx, "mcp-disable");
+        assert!(h.fixture.workspace.read_with(cx, |view, _| {
+            !view.mcp_test_enabled()
+                && matches!(view.mcp_test_client(), Err(IpcFailure::Unavailable))
+        }));
+        None
+    };
     let budget = Duration::from_secs(4);
     cx.wait_for(
         h.fixture.window,
         budget.saturating_sub(started.elapsed()),
         |_, cx| {
-            pump(h, cx);
+            // A hidden panel must retire failed access on its own. Driving
+            // maintenance from this test would mask a missing window tick.
+            if lost.is_none() {
+                pump(h, cx);
+            }
             let view = h.fixture.workspace.read(cx);
             !view.mcp_test_enabled()
                 && view.mcp_test_workers_finished()
                 && view.mcp_test_transport_idle()
+                && view.mcp.window_close_idle()
                 && matches!(peer.child.0.try_wait(), Ok(Some(_)))
         },
     )
@@ -790,6 +837,23 @@ async fn revoke_held_read(h: &Harness, cx: &mut TestAppContext, command_id: uuid
     assert!(started.elapsed() < budget && hold.entered() == 1 && !hold.expired());
     assert!(!peer.writer.is_finished());
     assert_eq!(h.files.active.load(Ordering::Acquire), 1);
+    if let Some((_, revision)) = &lost {
+        h.fixture.workspace.read_with(cx, |view, cx| {
+            assert!(!view.mcp.show && !view.mcp.busy);
+            assert_ne!(view.mcp.revision(), *revision);
+            assert!(matches!(
+                view.mcp_test_client(),
+                Err(IpcFailure::Unavailable)
+            ));
+            assert_eq!(view.mcp_test_queued_requests(), 0);
+            assert!(
+                view.mcp
+                    .status
+                    .render(cx)
+                    .contains("listener stopped unexpectedly")
+            );
+        });
+    }
     no_effects(h);
     hold.release();
 
@@ -804,6 +868,11 @@ async fn revoke_held_read(h: &Harness, cx: &mut TestAppContext, command_id: uuid
     })
     .await;
     peer.finish(h, cx, true).await;
+    if let Some((prior, _)) = lost {
+        // The connect deadline and OS refusal behavior vary by platform.
+        // A fresh companion below must also reject this precise old target.
+        assert!(h.runtime.block_on(prior.connect()).is_err());
+    }
     assert!(matches!(
         h.call(
             ToolKind::SftpRead.name(),
@@ -969,7 +1038,9 @@ async fn mcp_companion_process_connects_to_granted_loopback_ssh(cx: &mut TestApp
             .checked("controlled route");
         view.bind_remote_tab(old, route);
     });
-    let revoked = revoke_held_read(&h, cx, command_id).await;
+    let revoked = revoke_held_read(&h, cx, command_id, ReadStop::Disable).await;
+    let lost = revoke_held_read(&h, cx, command_id, ReadStop::ListenerLoss).await;
+    assert_ne!(revoked["session_id"], lost["session_id"]);
     h.grant(
         1,
         &[
@@ -987,24 +1058,26 @@ async fn mcp_companion_process_connects_to_granted_loopback_ssh(cx: &mut TestApp
     let file_session = third.session(&h, cx).await;
     let b = &file_session["target"];
     assert!(b != a);
-    // The new grant names the same saved profile but cannot revive an old target.
-    assert_eq!(b["connection_id"], revoked["connection_id"]);
-    assert_ne!(b["session_id"], revoked["session_id"]);
-    let denied = third
-        .rpc(
-            &h,
-            cx,
-            34,
-            "tools/call",
-            json!({"name":SftpRead.name(),"arguments":{
-                "target":revoked,"path":FILE,"max_bytes":128
-            }}),
-        )
-        .await;
+    // The new grant names the same saved profile but cannot revive either target.
     let error = json!({"error":{
         "code":"STALE_SESSION","message":McpFailure::StaleSession.to_string()
     }});
-    assert!(exact_tool_envelope(&denied, &error, true));
+    for (id, retired) in [(34, &revoked), (35, &lost)] {
+        assert_eq!(b["connection_id"], retired["connection_id"]);
+        assert_ne!(b["session_id"], retired["session_id"]);
+        let denied = third
+            .rpc(
+                &h,
+                cx,
+                id,
+                "tools/call",
+                json!({"name":SftpRead.name(),"arguments":{
+                    "target":retired,"path":FILE,"max_bytes":128
+                }}),
+            )
+            .await;
+        assert!(exact_tool_envelope(&denied, &error, true));
+    }
     no_effects(&h);
     let stale = third
         .tool(

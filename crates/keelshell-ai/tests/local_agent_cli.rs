@@ -4,6 +4,9 @@
 //! `KEELSHELL_CLAUDE_EXECUTABLE` paths. Selected-directory cases also need
 //! `KEELSHELL_DIRECTORY_LAUNCHER` and `KEELSHELL_PROJECT_CANARY_EXECUTABLE`
 //! pointing to the built `local_agent_directory_process` fixture.
+//! For a separate run of the two isolated cancellation cases, set
+//! `KEELSHELL_CLI_FIXTURE_EARLY_RECEIPT_DIR` instead of the normal receipt
+//! directory to cancel after the complete POST but before any response headers.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -45,11 +48,13 @@ const UNREVIEWED_CANARY: &str = "keelshell-unreviewed-ancestor-rule-canary";
 const LOGIN_CANARY: &str = "keelshell-unreviewed-login-canary";
 const ENV_CANARY: &str = "keelshell-unreviewed-environment-canary";
 const EXPLICIT_TOKEN: &str = "owned-ephemeral-key";
+const EARLY_RECEIPTS: &str = "KEELSHELL_CLI_FIXTURE_EARLY_RECEIPT_DIR";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Outcome {
     Answer,
     Cancel,
+    CancelBeforeHeaders,
 }
 
 fn model(kind: LocalAgentKind) -> &'static str {
@@ -67,7 +72,7 @@ struct Server {
 }
 
 impl Server {
-    fn start(kind: LocalAgentKind, cancel_on_request: Option<RequestCancellation>) -> Self {
+    fn start(kind: LocalAgentKind, outcome: Outcome, cancellation: RequestCancellation) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let endpoint = format!(
@@ -97,6 +102,7 @@ impl Server {
                 stream.set_nonblocking(false)?;
                 stream.set_read_timeout(Some(Duration::from_secs(3)))?;
                 stream.set_write_timeout(Some(Duration::from_secs(3)))?;
+                let before_headers = outcome == Outcome::CancelBeforeHeaders;
                 let mut receipt = read_request(&mut stream, kind)?;
                 if receipt["inference"] == false {
                     recorded.push(receipt);
@@ -105,13 +111,45 @@ impl Server {
                     )?;
                     continue;
                 }
-                let body = sse(kind, cancel_on_request.is_some());
+                if before_headers {
+                    // Only the optional health check may have received a response.
+                    // Keep the inference connection open without even a status line.
+                    assert_eq!(receipt["auth_valid"], true);
+                    let check_idle = || {
+                        assert!(matches!(
+                            listener.accept(),
+                            Err(error) if error.kind() == io::ErrorKind::WouldBlock
+                        ));
+                    };
+                    check_idle();
+                    let started = Instant::now();
+                    cancel_held_request(&stream, &cancellation)?;
+                    let elapsed = started.elapsed();
+                    assert!(elapsed <= Duration::from_secs(5));
+                    // Fail on any additional connection through Ask cleanup,
+                    // including queued connections after the caller signals stop.
+                    while !ending.load(Ordering::Relaxed) {
+                        check_idle();
+                        assert!(Instant::now() < deadline);
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    check_idle();
+                    receipt["request_complete"] = json!(true);
+                    receipt["response_bytes_sent"] = json!(0);
+                    receipt["cancel_after_text_event"] = json!(false);
+                    receipt["peer_disconnected_after_cancel"] = json!(true);
+                    receipt["disconnect_elapsed_us"] = json!(elapsed.as_micros());
+                    receipt["retry_observed"] = json!(false);
+                    recorded.push(receipt);
+                    break;
+                }
+                let body = sse(kind, outcome == Outcome::Cancel);
                 write!(
                     stream,
                     "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     body.len()
                 )?;
-                if let Some(cancellation) = &cancel_on_request {
+                if outcome == Outcome::Cancel {
                     // The timeout also cancels for cleanup, but the test requires
                     // a real text event before cancellation to count as passing.
                     let withheld = match kind {
@@ -123,7 +161,7 @@ impl Server {
                     stream.flush()?;
                     receipt["cancel_after_text_event"] =
                         json!(first_delta.recv_timeout(Duration::from_secs(5)).is_ok());
-                    cancel_held_request(&stream, cancellation)?;
+                    cancel_held_request(&stream, &cancellation)?;
                     receipt["peer_disconnected_after_cancel"] = json!(true);
                 } else {
                     stream.write_all(body.as_bytes())?;
@@ -221,8 +259,54 @@ fn explicit_auth(kind: LocalAgentKind, headers: &str, health_check: bool) -> boo
             .all(|key| !headers.contains(key))
 }
 
+// The fixture accepts one bounded POST or a bodyless HEAD per connection.
+// Validate the framing before treating any request as an authenticated probe,
+// even when the next TCP read would carry the body.
+fn request_length(headers: &str, health_check: bool) -> Option<usize> {
+    let mut length = None;
+    for line in headers.lines().skip(1).filter(|line| !line.is_empty()) {
+        let (name, value) = line.split_once(':')?;
+        if name.trim().eq_ignore_ascii_case("transfer-encoding") {
+            return None;
+        }
+        if name.eq_ignore_ascii_case("content-length") {
+            let value = value.trim();
+            if length.is_some() || value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            length = Some(value.parse().ok()?);
+        } else if name.trim() != name {
+            return None;
+        }
+    }
+    match (health_check, length) {
+        (true, None | Some(0)) => Some(0),
+        (false, Some(n)) if (1..=512 * 1024).contains(&n) => Some(n),
+        _ => None,
+    }
+}
+
 #[test]
 fn fixture_rejects_missing_substituted_or_competing_authentication() {
+    let head = "HEAD /api/hello HTTP/1.1\r\n";
+    assert_eq!(request_length(head, true), Some(0));
+    assert_eq!(
+        request_length(&format!("{head}Content-Length: 0\r\n"), true),
+        Some(0)
+    );
+    assert_eq!(
+        request_length("POST / HTTP/1.1\r\nContent-Length: 4\r\n", false),
+        Some(4)
+    );
+    for header in [
+        "Content-Length: 1",
+        "Content-Length: +0",
+        "Content-Length: 0\r\ncontent-length: 0",
+        "Transfer-Encoding: chunked",
+        "content-length: 0\r\ntransfer-encoding: chunked",
+    ] {
+        assert_eq!(request_length(&format!("{head}{header}\r\n"), true), None);
+    }
     for (kind, header) in [
         (LocalAgentKind::Codex, "Authorization: Bearer "),
         (LocalAgentKind::ClaudeCode, "X-Api-Key: "),
@@ -271,7 +355,11 @@ fn read_request(stream: &mut TcpStream, kind: LocalAgentKind) -> io::Result<Valu
         std::str::from_utf8(&bytes[..header_end]).map_err(|_| io::ErrorKind::InvalidData)?;
     let health_check = headers.starts_with("HEAD /api/hello ");
     let auth_valid = explicit_auth(kind, headers, health_check);
+    let length = request_length(headers, health_check).ok_or(io::ErrorKind::InvalidData)?;
     if health_check {
+        if bytes.len() != header_end {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
         return Ok(
             json!({"path":"/api/hello","method":"HEAD","inference":false,
             "auth_valid":auth_valid}),
@@ -284,23 +372,15 @@ fn read_request(stream: &mut TcpStream, kind: LocalAgentKind) -> io::Result<Valu
     if !headers.starts_with(&format!("POST {path} ")) {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    let length: usize = headers
-        .lines()
-        .find_map(|line| {
-            line.split_once(':')
-                .filter(|(key, _)| key.eq_ignore_ascii_case("content-length"))
-                .and_then(|(_, length)| length.trim().parse().ok())
-        })
-        .ok_or(io::ErrorKind::InvalidData)?;
-    if length > 512 * 1024 {
-        return Err(io::ErrorKind::InvalidData.into());
-    }
     while bytes.len() < header_end + length {
         let count = stream.read(&mut chunk)?;
         if count == 0 {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
         bytes.extend_from_slice(&chunk[..count]);
+    }
+    if bytes.len() != header_end + length {
+        return Err(io::ErrorKind::InvalidData.into());
     }
     let raw = std::str::from_utf8(&bytes[header_end..header_end + length])
         .map_err(|_| io::ErrorKind::InvalidData)?;
@@ -451,6 +531,7 @@ async fn run_with_fake_login(name: &str, variable: &str, selected_directory: boo
     }
     for key in [
         "KEELSHELL_CLI_FIXTURE_RECEIPT_DIR",
+        EARLY_RECEIPTS,
         "KEELSHELL_LOCAL_AGENT_PATH",
     ] {
         if let Some(value) = std::env::var_os(key) {
@@ -562,6 +643,14 @@ async fn seed_project(base: &Path, selected: &Path) -> PathBuf {
 }
 
 async fn native_cli(name: &str, kind: LocalAgentKind, selected_directory: bool, outcome: Outcome) {
+    let early_dir = std::env::var_os(EARLY_RECEIPTS).map(PathBuf::from);
+    let outcome = if let Some(directory) = &early_dir {
+        assert!(outcome == Outcome::Cancel && !selected_directory && directory.is_absolute());
+        assert!(std::env::var_os("KEELSHELL_CLI_FIXTURE_RECEIPT_DIR").is_none());
+        Outcome::CancelBeforeHeaders
+    } else {
+        outcome
+    };
     let variable = match kind {
         LocalAgentKind::Codex => "KEELSHELL_CODEX_EXECUTABLE",
         LocalAgentKind::ClaudeCode => "KEELSHELL_CLAUDE_EXECUTABLE",
@@ -594,8 +683,8 @@ async fn native_cli(name: &str, kind: LocalAgentKind, selected_directory: bool, 
         None
     };
     let cancellation = RequestCancellation::new();
-    let cancel = outcome == Outcome::Cancel;
-    let server = Server::start(kind, cancel.then(|| cancellation.clone()));
+    let cancel = outcome != Outcome::Answer;
+    let server = Server::start(kind, outcome, cancellation.clone());
     let mut config = LocalAgentConfig::new(kind, executable, &scratch, model(kind))
         .unwrap()
         .with_inference_endpoint(&server.endpoint)
@@ -665,7 +754,7 @@ async fn native_cli(name: &str, kind: LocalAgentKind, selected_directory: bool, 
         loop {
             tokio::select! {
                 result = &mut ask => break result,
-                _ = tokio::time::sleep(Duration::from_millis(5)), if cancel && text_events == 0 => {
+                _ = tokio::time::sleep(Duration::from_millis(5)), if outcome == Outcome::Cancel && text_events == 0 => {
                     if let Ok(LocalAskTextEvent::Delta(delta)) = observations.try_recv_text() {
                         assert!(!delta.is_empty() && ANSWER.starts_with(&delta));
                         text.push_str(&delta);
@@ -704,7 +793,9 @@ async fn native_cli(name: &str, kind: LocalAgentKind, selected_directory: bool, 
         "supplier_model_or_account_used":false, "synthetic_login_environment":true,
         "cancellation_requested":cancellation.is_cancelled(), "requests":requests,
     });
-    save_receipt(kind, selected_directory, cancel, &receipt);
+    if early_dir.is_none() {
+        save_receipt(kind, selected_directory, cancel, &receipt);
+    }
 
     assert!(scratch_removed);
     assert!(!project_started, "project hook or MCP program started");
@@ -726,6 +817,11 @@ async fn native_cli(name: &str, kind: LocalAgentKind, selected_directory: bool, 
     // Input delivery and protocol reads are concurrent. Check the set, not
     // the relative arrival order, and never mistake Finalizing for success.
     for stage in LocalAskStage::ALL {
+        // A CLI can announce its own turn before the HTTP server answers.
+        if outcome == Outcome::CancelBeforeHeaders && stage == LocalAskStage::ProtocolStarted {
+            assert!(stages.iter().filter(|seen| **seen == stage).count() <= 1);
+            continue;
+        }
         let expected = !(cancel && stage == LocalAskStage::ProtocolCompleted);
         assert_eq!(
             stages.iter().filter(|seen| **seen == stage).count(),
@@ -734,6 +830,20 @@ async fn native_cli(name: &str, kind: LocalAgentKind, selected_directory: bool, 
         );
     }
     assert_eq!(cancellation.is_cancelled(), cancel);
+    if let Some(directory) = early_dir {
+        assert!(text_events == 0 && text.is_empty());
+        verify_requests(kind, selected_directory, outcome, &requests);
+        root.close().unwrap();
+        let mut receipt = receipt;
+        receipt["cancel_before_response_headers"] = json!(true);
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join(format!("{kind:?}-isolated-before-headers.json"));
+        let mut file = std::fs::File::create_new(path).unwrap();
+        file.write_all(&serde_json::to_vec_pretty(&receipt).unwrap())
+            .unwrap();
+        file.sync_all().unwrap();
+        return;
+    }
     assert!(text_events > 0 && !text.is_empty());
     if cancel {
         assert!(FIRST.starts_with(&text));
@@ -742,14 +852,14 @@ async fn native_cli(name: &str, kind: LocalAgentKind, selected_directory: bool, 
         assert_eq!(reply.version(), probe.version());
         assert!(reply.text() == ANSWER && text == ANSWER);
     }
-    verify_requests(kind, selected_directory, cancel, &requests);
+    verify_requests(kind, selected_directory, outcome, &requests);
     root.close().unwrap();
 }
 
 fn verify_requests(
     kind: LocalAgentKind,
     selected_directory: bool,
-    cancel: bool,
+    outcome: Outcome,
     requests: &[Value],
 ) {
     assert!(requests.iter().all(|entry| entry["auth_valid"] == true));
@@ -773,7 +883,18 @@ fn verify_requests(
         request["tools"].is_null() || request["tools"].as_array().is_some_and(Vec::is_empty),
         "CLI must advertise no tools on actual wire"
     );
-    if cancel {
+    if outcome == Outcome::CancelBeforeHeaders {
+        assert_eq!(request["request_complete"], true);
+        assert_eq!(request["response_bytes_sent"], 0);
+        assert_eq!(request["cancel_after_text_event"], false);
+        assert_eq!(request["peer_disconnected_after_cancel"], true);
+        assert!(
+            request["disconnect_elapsed_us"]
+                .as_u64()
+                .is_some_and(|n| n <= 5_000_000)
+        );
+        assert_eq!(request["retry_observed"], false);
+    } else if outcome == Outcome::Cancel {
         assert_eq!(request["cancel_after_text_event"], true);
         assert_eq!(request["peer_disconnected_after_cancel"], true);
     }
