@@ -88,6 +88,30 @@ pub struct RegularFileSnapshot {
     pub entry: RemoteEntry,
 }
 
+/// Failure of one authorized replacement of an existing reviewed file.
+#[derive(Debug, thiserror::Error)]
+pub enum ReviewedWriteError {
+    /// The writer's own channel did not advertise POSIX rename version 1.
+    /// This attempt sent no mutating request, including temporary file creation.
+    #[error("server did not advertise POSIX rename version 1 before staging")]
+    PosixRenameUnavailable,
+    /// Other errors retain the transport classification. This variant alone
+    /// does not establish whether the server received a write.
+    #[error(transparent)]
+    Session(#[from] SessionError),
+}
+
+impl From<ReviewedWriteError> for SessionError {
+    fn from(error: ReviewedWriteError) -> Self {
+        match error {
+            ReviewedWriteError::PosixRenameUnavailable => {
+                Self::Unsupported("server must advertise posix-rename@openssh.com version 1")
+            }
+            ReviewedWriteError::Session(error) => error,
+        }
+    }
+}
+
 /// Maximum directory depth accepted by [`SftpSession::snapshot_tree_limited`].
 pub const MAX_SNAPSHOT_DEPTH: usize = 32;
 
@@ -609,6 +633,21 @@ impl SftpSession {
         data: &[u8],
         authorized: &(dyn Fn() -> bool + Sync),
     ) -> Result<()> {
+        self.write_regular_reviewed_detailed(reviewed, data, authorized)
+            .await
+            .map_err(SessionError::from)
+    }
+
+    /// Perform the same single authorized replacement as
+    /// [`Self::write_regular_reviewed_authorized`], preserving the distinction
+    /// between missing capability before staging and a later rename failure.
+    /// This performs no separate capability probe or fallback write.
+    pub async fn write_regular_reviewed_detailed(
+        &self,
+        reviewed: &RegularFileSnapshot,
+        data: &[u8],
+        authorized: &(dyn Fn() -> bool + Sync),
+    ) -> std::result::Result<(), ReviewedWriteError> {
         self.write_regular_reviewed_bounded(reviewed, data, 64 * 1024, authorized)
             .await
     }
@@ -806,29 +845,36 @@ impl SftpSession {
         data: &[u8],
         limit: usize,
         authorized: &(dyn Fn() -> bool + Sync),
-    ) -> Result<()> {
+    ) -> std::result::Result<(), ReviewedWriteError> {
         inspection::inspection_path(&reviewed.entry.path)?;
         if reviewed.content.len() > limit || data.len() > limit {
-            return Err(SessionError::OutputLimit(limit));
+            return Err(SessionError::OutputLimit(limit).into());
         }
         let scope = self
             .reserve_remote(&[&reviewed.entry.path], true, authorized)
             .await?;
+        // Keep the writer's typed result until the deadline and shared cleanup
+        // have been checked. Uncertain ownership always overrides a refusal.
         let result = deadline(self.timeout, "SFTP reviewed replacement", async {
-            self.replace_from_reader_checked(
-                &reviewed.entry.path,
-                &mut &data[..],
-                Some(reviewed),
-                None,
-                Some(&scope),
-                None,
-            )
-            .await
-            .map_err(transfer_session_error)?;
-            Ok(())
+            Ok(self
+                .replace_from_reader_checked(
+                    &reviewed.entry.path,
+                    &mut &data[..],
+                    Some(reviewed),
+                    None,
+                    Some(&scope),
+                    None,
+                )
+                .await)
         })
         .await;
-        scope.complete(result).await
+        match scope.complete(result).await? {
+            Ok(_) => Ok(()),
+            Err(TransferExecutionError::PosixRenameUnavailable) => {
+                Err(ReviewedWriteError::PosixRenameUnavailable)
+            }
+            Err(error) => Err(transfer_session_error(error).into()),
+        }
     }
 
     async fn replace_from_reader_checked<R: AsyncRead + Unpin>(
@@ -852,10 +898,9 @@ impl SftpSession {
             .map(String::as_str)
             != Some("1")
         {
-            return Err(SessionError::Unsupported(
-                "server must advertise posix-rename@openssh.com version 1",
-            )
-            .into());
+            // Only negotiation on this channel, before any mutating OPEN.
+            // An unsupported STATUS from the later EXTENDED is still an I/O error.
+            return Err(TransferExecutionError::PosixRenameUnavailable);
         }
         let mut attrs = FileAttributes::empty();
         attrs.permissions = Some(0o600);
@@ -1400,11 +1445,15 @@ type TransferExecutionResult<T = u64> = std::result::Result<T, TransferExecution
 #[derive(Debug)]
 enum TransferExecutionError {
     Cancelled(u64),
+    PosixRenameUnavailable,
     Error(SessionError),
 }
 fn transfer_session_error(error: TransferExecutionError) -> SessionError {
     match error {
         TransferExecutionError::Cancelled(_) => SessionError::Closed,
+        TransferExecutionError::PosixRenameUnavailable => {
+            ReviewedWriteError::PosixRenameUnavailable.into()
+        }
         TransferExecutionError::Error(error) => error,
     }
 }

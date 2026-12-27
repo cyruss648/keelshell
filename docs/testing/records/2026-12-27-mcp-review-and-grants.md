@@ -138,3 +138,30 @@ Python 登记 582 项，跳过 3 项。默认栈与小栈分别观察 662、660 
 [分层回执](2026-12-27-mcp-review-and-grants-evidence.json)同时记录了上轮已提交版本的跨平台结果，
 本轮的原生观察和实装回环按不同字段列出。当前提交的跨平台结果须按新提交重新验收。
 本轮没有运行真实网关、用户登录、真实人工审批、签名安装或发行。
+
+## 提交后的跨平台验收
+
+提交 [`5ced9967`](https://github.com/cyruss648/keelshell/commit/5ced9967b310ecfc3211d92a30f70bbb47597e8d) 的树为
+`98fdb1d2b20a8f1505034e6dce080b192f057c5c`，父提交为 `a6a23df8bb6b526c5cefa6d664b49df7c4d00ceb`。
+[Quality](https://github.com/cyruss648/keelshell/actions/runs/52120106947) 和两项 Windows 监控工作流的首次运行均成功。按任务编号与日志摘要逐项回读。
+
+| 环境 | 验收范围 |
+| --- | --- |
+| [macOS 26](https://github.com/cyruss648/keelshell/actions/runs/52120106947/job/161162756643) | 工作区 3,822 通过，0 失败，91 忽略 |
+| [Ubuntu 24.04](https://github.com/cyruss648/keelshell/actions/runs/52120106947/job/161162756741) | 工作区 3,812 通过，0 失败，92 忽略 |
+| [Windows 2025 x64](https://github.com/cyruss648/keelshell/actions/runs/52120106947/job/161162756407) | 工作区 3,789 通过，0 失败，89 忽略 |
+| [Windows ARM64](https://github.com/cyruss648/keelshell/actions/runs/52120106947/job/161162756811) | 应用登记 1,602 项，窗口通过 41 项、过滤 1,561 项，应用监听通过 7 项、过滤 1,595 项。另有 2 项 IPC 监听。未执行全工作区 |
+
+两种 Windows 架构各通过 AI 库 150 项。每端的 Codex 和 Claude Code 合计完成 4 次正常回答、
+4 次首段后取消、2 次响应头前取消和 2 次认证拒绝。受控合成登录数据未改变，临时工作区已清理。
+四个作业各有三项受控设置探测与伴随检查。macOS 和 Ubuntu 的两类 OpenSSH 检查均通过。
+[Windows 采集](https://github.com/cyruss648/keelshell/actions/runs/52120106794)和[真实 OpenSSH 监控](https://github.com/cyruss648/keelshell/actions/runs/52120106860)成功。
+前者按工作流条件跳过隔离前置作业，不计通过项。
+
+首次独立汇总被 macOS 日志中三个提前出现的 Cargo 标题阻断，涉及 `known_secrets_http`、
+`real_provider_http`、`request_options_http`。保留首次失败，未重跑作业。将 107 个分区的
+测试名称、通过、忽略及过滤清单逐项与本轮本机核对，一致后按作业、原始日志、位置和清单摘要
+限制补充解析。未移动测试结果行。540 个变异样本均被拒绝。重验 56 个输入，单独记录了三个解析程序的变更。
+补充汇总 SHA-256 为 `99fa09cf9a50da0e5abbfd56052f487a7b7e48b00084c476bdd693d1e37e4d1a`。
+另验 Windows 六份补充回执。详见[下一轮回执的 `parent_ci` 字段](2026-12-27-mcp-write-outcomes-and-fragment-preview-evidence.json)。
+没有由此推断其他桌面上的人工操作、业务授权或发行结果。

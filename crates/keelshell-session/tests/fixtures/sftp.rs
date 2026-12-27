@@ -324,6 +324,7 @@ pub struct Filesystem {
     open_handles: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     opened: HashSet<String>,
     unsupported_atomic: Arc<AtomicBool>,
+    rename_v2: Arc<std::sync::OnceLock<tokio::sync::mpsc::Sender<Option<String>>>>,
     unexpected_atomic_reply: Arc<AtomicBool>,
     fail_atomic_write: Arc<AtomicBool>,
     reject_resume_create: Arc<AtomicBool>,
@@ -357,6 +358,7 @@ impl Clone for Filesystem {
             open_handles: self.open_handles.clone(),
             opened: HashSet::new(),
             unsupported_atomic: self.unsupported_atomic.clone(),
+            rename_v2: self.rename_v2.clone(),
             unexpected_atomic_reply: self.unexpected_atomic_reply.clone(),
             fail_atomic_write: self.fail_atomic_write.clone(),
             reject_resume_create: self.reject_resume_create.clone(),
@@ -655,6 +657,17 @@ impl Filesystem {
     pub fn set_atomic_unsupported(&self, value: bool) {
         self.unsupported_atomic.store(value, Ordering::Release);
     }
+    /// Arm a fresh fixture once. Report the actual VERSION extension for
+    /// every new subsystem so an omitted extension cannot stand in for v2.
+    pub(super) fn advertise_posix_rename_v2(
+        &self,
+    ) -> Result<tokio::sync::mpsc::Receiver<Option<String>>, &'static str> {
+        let (sender, replies) = tokio::sync::mpsc::channel(32);
+        self.rename_v2
+            .set(sender)
+            .map_err(|_| "rename version fixture already armed")?;
+        Ok(replies)
+    }
     pub fn set_unexpected_atomic_reply(&self, value: bool) {
         self.unexpected_atomic_reply.store(value, Ordering::Release);
     }
@@ -715,10 +728,17 @@ impl russh_sftp::server::Handler for Filesystem {
     }
     async fn init(&mut self, _: u32, _: HashMap<String, String>) -> Result<Version, StatusCode> {
         let mut version = Version::new();
+        let replies = self.rename_v2.get();
         if !self.unsupported_atomic.load(Ordering::Acquire) {
+            let revision = if replies.is_some() { "2" } else { "1" };
             version
                 .extensions
-                .insert("posix-rename@openssh.com".into(), "1".into());
+                .insert("posix-rename@openssh.com".into(), revision.into());
+        }
+        if let Some(replies) = replies {
+            replies
+                .try_send(version.extensions.get("posix-rename@openssh.com").cloned())
+                .map_err(|_| StatusCode::Failure)?;
         }
         Ok(version)
     }

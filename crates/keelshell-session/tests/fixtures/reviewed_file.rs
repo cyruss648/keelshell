@@ -123,11 +123,17 @@ async fn reviewed_file_requires_existing_regular_complete_bounded_snapshot_and_a
             .is_err()
     );
     server.filesystem.set_atomic_unsupported(true);
-    assert!(
-        sftp.write_regular_reviewed(&baseline, b"replacement")
-            .await
-            .is_err()
-    );
+    let before = server.filesystem.mutation_requests();
+    assert!(matches!(
+        sftp.write_regular_reviewed_detailed(&baseline, b"replacement", &|| true)
+            .await,
+        Err(keelshell_session::sftp::ReviewedWriteError::PosixRenameUnavailable)
+    ));
+    assert!(matches!(
+        sftp.write_regular_reviewed(&baseline, b"replacement").await,
+        Err(SessionError::Unsupported(_))
+    ));
+    assert_eq!(server.filesystem.mutation_requests(), before);
     assert_eq!(
         sftp.read_regular("/reviewed.txt", 64 * 1024).await?,
         b"before"
@@ -135,6 +141,46 @@ async fn reviewed_file_requires_existing_regular_complete_bounded_snapshot_and_a
     assert_eq!(server.filesystem.atomic_writes_started(), 0);
     sftp.close().await?;
     session.close().await?;
+    drop(server);
+    reject_posix_rename_version_two().await
+}
+
+async fn reject_posix_rename_version_two() -> Result<(), Box<dyn Error>> {
+    // A separate server and SSH session cannot reuse the missing-extension
+    // flag. Seed directly so even the first mutating request would be visible.
+    let server = serve().await?;
+    let path = "/reviewed-v2.txt";
+    let original = b"unchanged v2";
+    server.filesystem.replace_external_file(path, original)?;
+    let session = SshSession::connect(options(&server)).await?;
+    let sftp = session.sftp().await?;
+    let baseline = sftp.read_regular_snapshot(path, 64 * 1024).await?;
+    assert_eq!(baseline.content, original);
+    assert_eq!(server.filesystem.mutation_requests(), 0);
+
+    // Only new channels now advertise v2. The writer must check its own
+    // VERSION packet even though the original SFTP session negotiated v1.
+    let mut replies = server.filesystem.advertise_posix_rename_v2()?;
+    let result = sftp
+        .write_regular_reviewed_detailed(&baseline, b"replacement", &|| true)
+        .await;
+    assert!(matches!(
+        result,
+        Err(keelshell_session::sftp::ReviewedWriteError::PosixRenameUnavailable)
+    ));
+    assert_eq!(replies.try_recv()?.as_deref(), Some("2"));
+    while let Ok(advertised) = replies.try_recv() {
+        assert_eq!(advertised.as_deref(), Some("2"));
+    }
+    assert_eq!(server.filesystem.mutation_requests(), 0);
+    assert_eq!(sftp.read_regular(path, 64 * 1024).await?, original);
+    let entries = sftp.list("/").await?;
+    assert_eq!(entries.len(), 1, "no temporary file should exist");
+    assert_eq!(entries[0].path, path);
+    sftp.close().await?;
+    session.close().await?;
+    assert_eq!(server.filesystem.atomic_writes_started(), 0);
+    assert_eq!(server.filesystem.mutation_requests(), 0);
     Ok(())
 }
 

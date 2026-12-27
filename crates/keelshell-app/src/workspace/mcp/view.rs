@@ -457,9 +457,18 @@ impl Workspace {
                     "Draft fragment (ID not active)",
                 )
             };
+            let preview = review::visible_command(text);
+            let note = (preview.as_str() != text.as_str()).then(|| {
+                t(
+                    cx,
+                    r"仅预览使用 \u{…} 转义。授予片段读取权限后，客户端可读取原文。",
+                    r"\u{…} escapes are for preview only. Granting read access shares the original text.",
+                )
+            });
             (
                 Self::mcp_fragment_label(label, *id, text.len(), cx),
-                review::visible_command(text),
+                SharedString::from(preview),
+                note,
             )
         });
         let mut grants = div().flex().flex_col().gap_2();
@@ -602,6 +611,25 @@ impl Workspace {
                             .whitespace_normal()
                             .child(preview),
                     )
+                    .when(action.output.posix_rename_unavailable, |card| {
+                        let notice = t(
+                            cx,
+                            "服务器未声明支持 OpenSSH POSIX rename 第 1 版。本次操作未发送写入请求，也未创建临时文件。",
+                            "The server did not advertise OpenSSH POSIX rename version 1. This action sent no write request and created no temporary file.",
+                        );
+                        card.child(
+                            div()
+                                .id(format!("mcp-file-rename-unavailable-{id}"))
+                                .test_support()
+                                .role(accesskit::Role::Label)
+                                .aria_label(notice)
+                                .flex_shrink_0()
+                                .whitespace_normal()
+                                .text_sm()
+                                .text_color(rgb(visual.warning))
+                                .child(notice),
+                        )
+                    })
                     .when(action.output.truncated, |card| {
                         let notice = t(
                             cx,
@@ -734,10 +762,13 @@ impl Workspace {
                                 if view.mcp.panel_current(painted) { view.mcp_capture_selection(cx); }
                             })))
                         .when(draft_fragment.is_none(), |row| row.child(div().text_xs().child(t(cx, "未选择片段", "No selected fragment")))))
-                    .when_some(draft_fragment, |body, (label, preview)| body.child(div().flex().flex_col()
+                    .when_some(draft_fragment, |body, (label, preview, note)| body.child(div().flex().flex_col()
                         .child(div().id("mcp-draft-fragment").test_support().role(accesskit::Role::Label)
                             .aria_label(label.clone()).text_xs().text_color(rgb(visual.muted)).whitespace_normal().child(label))
-                        .child(div().id("mcp-selection-preview").max_h(px(110.)).overflow_y_scroll().overflow_x_scroll().bg(rgb(visual.canvas)).p_2().text_xs().font_family("monospace").child(preview))))
+                        .when_some(note, |row, hint| row.child(div().id("mcp-draft-fragment-note").test_support()
+                            .role(accesskit::Role::Label).aria_label(hint).text_xs().whitespace_normal().child(hint)))
+                        .child(div().id("mcp-selection-preview").test_support().role(accesskit::Role::Label).aria_label(preview.clone())
+                            .max_h(px(110.)).overflow_y_scroll().overflow_x_scroll().bg(rgb(visual.canvas)).p_2().text_xs().font_family("monospace").child(preview))))
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(t(cx, "已授权会话", "Granted sessions")))
                     .child(grants)
                     .child(div().flex().items_center().justify_between()

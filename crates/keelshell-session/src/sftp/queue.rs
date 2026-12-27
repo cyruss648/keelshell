@@ -596,9 +596,12 @@ pub(super) fn terminal_transfer_event(
         match result {
             Ok(()) => TransferEvent::Completed { id, bytes },
             Err(TransferExecutionError::Cancelled(bytes)) => TransferEvent::Cancelled { id, bytes },
-            Err(TransferExecutionError::Error(error)) => TransferEvent::Failed {
+            Err(
+                error @ (TransferExecutionError::Error(_)
+                | TransferExecutionError::PosixRenameUnavailable),
+            ) => TransferEvent::Failed {
                 id,
-                error: error.to_string(),
+                error: transfer_session_error(error).to_string(),
             },
         }
     }
@@ -607,6 +610,37 @@ pub(super) fn terminal_transfer_event(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_posix_rename_keeps_queue_failure_and_uncertain_precedence() {
+        let finish = |known| {
+            terminal_transfer_event(
+                41,
+                0,
+                known,
+                Err(TransferExecutionError::PosixRenameUnavailable),
+            )
+        };
+        assert_eq!(
+            finish(true),
+            TransferEvent::Failed {
+                id: 41,
+                error: SessionError::Unsupported(
+                    "server must advertise posix-rename@openssh.com version 1",
+                )
+                .to_string(),
+            }
+        );
+        assert!(matches!(
+            finish(false),
+            TransferEvent::Uncertain {
+                id: 41,
+                bytes: 0,
+                ..
+            }
+        ));
+    }
+
     fn claim(path: &[&str], write: bool) -> Claim {
         Claim {
             path: path.iter().map(|s| s.to_string()).collect(),

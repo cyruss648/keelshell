@@ -1,4 +1,5 @@
 use super::*;
+use keelshell_session::{SessionError, sftp::ReviewedWriteError};
 
 impl ActionOutput {
     // Bound decoded Unicode scalars before escaping. The longest escape in
@@ -8,6 +9,7 @@ impl ActionOutput {
         Self {
             visible: visible_command(&text[..cutoff.unwrap_or(text.len())]),
             truncated: cutoff.is_some(),
+            posix_rename_unavailable: false,
         }
     }
 }
@@ -86,12 +88,12 @@ impl Workspace {
         let sender = self.mcp.result_sender.clone();
         self.mcp.workers.push(self.runtime.spawn(async move {
             if let Execution::File { baseline, replacement } = proposal {
-                let result = tokio::select! {
+                let (state, output) = tokio::select! {
                     biased;
-                    _ = lease.revoked() => (ActionState::OutcomeUnknown, String::new()),
-                    result = tokio::time::timeout(Duration::from_secs(30), execute_file(session, baseline, replacement, &lease)) => result.unwrap_or((ActionState::OutcomeUnknown, String::new())),
+                    _ = lease.revoked() => (ActionState::OutcomeUnknown, ActionOutput::default()),
+                    result = tokio::time::timeout(Duration::from_secs(30), execute_file(session, baseline, replacement, &lease)) => result.unwrap_or_else(|_| (ActionState::OutcomeUnknown, ActionOutput::default())),
                 };
-                let _ = sender.send(Completion::Executed { id, state: result.0, output: ActionOutput::capture(&result.1) }).await;
+                let _ = sender.send(Completion::Executed { id, state, output }).await;
                 return;
             }
             let Execution::Command(command) = proposal else { return; };
@@ -132,12 +134,14 @@ async fn execute_file(
     baseline: keelshell_session::sftp::RegularFileSnapshot,
     replacement: String,
     lease: &SessionAuthorization,
-) -> (ActionState, String) {
+) -> (ActionState, ActionOutput) {
     if lease.check().is_err() || session.is_closed() {
-        return (ActionState::OutcomeUnknown, String::new());
+        return (ActionState::OutcomeUnknown, ActionOutput::default());
     }
+    // Setup and the initial read are still outside the writer. They can
+    // fail without staging bytes and do not prove a capability mismatch.
     let Ok(sftp) = session.sftp().await else {
-        return (ActionState::Failed, String::new());
+        return (ActionState::Failed, ActionOutput::default());
     };
     let result = async {
         let current = sftp
@@ -149,41 +153,54 @@ async fn execute_file(
                 && current.entry.permissions == baseline.entry.permissions
                 && current.entry.modified == baseline.entry.modified
         }) {
-            return (ActionState::Failed, String::new());
+            return (ActionState::Failed, ActionOutput::default());
         }
         if lease.check().is_err() {
-            return (ActionState::OutcomeUnknown, String::new());
+            return (ActionState::OutcomeUnknown, ActionOutput::default());
         }
         // Failure after mutation begins is conservatively unknown. The writer
         // never falls back from POSIX rename, truncates, or retries a proposal.
         let authorized = || lease.check().is_ok();
         match sftp
-            .write_regular_reviewed_authorized(&baseline, replacement.as_bytes(), &authorized)
+            .write_regular_reviewed_detailed(&baseline, replacement.as_bytes(), &authorized)
             .await
         {
             Ok(()) => {}
-            Err(
-                error @ (keelshell_session::SessionError::MutationBusy
-                | keelshell_session::SessionError::MutationQuarantined),
-            ) => {
+            Err(ReviewedWriteError::PosixRenameUnavailable) => {
+                return (
+                    ActionState::Failed,
+                    ActionOutput {
+                        posix_rename_unavailable: true,
+                        ..ActionOutput::default()
+                    },
+                );
+            }
+            Err(ReviewedWriteError::Session(
+                error @ (SessionError::MutationBusy | SessionError::MutationQuarantined),
+            )) => {
                 // Human proposal approval cannot release another mutation's
                 // active ownership or unresolved-risk quarantine.
-                return (ActionState::Failed, error.to_string());
+                return (
+                    ActionState::Failed,
+                    ActionOutput::capture(&error.to_string()),
+                );
             }
-            Err(_) => return (ActionState::OutcomeUnknown, String::new()),
+            Err(_) => return (ActionState::OutcomeUnknown, ActionOutput::default()),
         }
         if lease.check().is_err() {
-            return (ActionState::OutcomeUnknown, String::new());
+            return (ActionState::OutcomeUnknown, ActionOutput::default());
         }
         match sftp.read_regular(&baseline.entry.path, 64 * 1024).await {
-            Ok(bytes) if bytes == replacement.as_bytes() => (ActionState::Succeeded, String::new()),
-            _ => (ActionState::OutcomeUnknown, String::new()),
+            Ok(bytes) if bytes == replacement.as_bytes() => {
+                (ActionState::Succeeded, ActionOutput::default())
+            }
+            _ => (ActionState::OutcomeUnknown, ActionOutput::default()),
         }
     }
     .await;
     let closed = sftp.close().await;
     if lease.check().is_err() || closed.is_err() {
-        (ActionState::OutcomeUnknown, String::new())
+        (ActionState::OutcomeUnknown, ActionOutput::default())
     } else {
         result
     }

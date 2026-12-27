@@ -1,5 +1,7 @@
 # 测试索引
 
+- [MCP 写入结果与片段预览](records/2026-12-27-mcp-write-outcomes-and-fragment-preview.md)覆盖传输能力拒绝、已暂存后拒绝、原文读回和双语说明。[分层回执](records/2026-12-27-mcp-write-outcomes-and-fragment-preview-evidence.json)单列实装回环和上一轮原生观察。
+
 - [MCP 提案原文与授权反馈](records/2026-12-27-mcp-review-and-grants.md)包括真实字符和字面文本、文件末尾、输出截断、重授后的片段访问、配置复制失败和双语窗口撤权。[分层回执](records/2026-12-27-mcp-review-and-grants-evidence.json)另列外部客户端输入截断和受限目录诊断。
 
 - [已安装客户端回环与 Unix 伴随进程](INSTALLED_CLI.md)包括复验步骤、认证拒绝、两个取消时点和进程退出后的连接核对。

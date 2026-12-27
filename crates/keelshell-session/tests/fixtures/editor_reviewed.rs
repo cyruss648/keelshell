@@ -369,6 +369,66 @@ async fn editor_reviewed_dropped_unacknowledged_writable_close_keeps_target_quar
 }
 
 #[tokio::test]
+async fn editor_backup_survives_missing_posix_rename_on_target_channel()
+-> Result<(), Box<dyn Error>> {
+    let server = serve().await?;
+    let session = SshSession::connect(options(&server)).await?;
+    let sftp = session.sftp().await?;
+    sftp.write("/editor.txt", b"original").await?;
+    let review = sftp.read_regular_snapshot("/editor.txt", 1024).await?;
+    let before = server.filesystem.mutation_requests();
+    // The published backup has a single leading dot. Hold its readback
+    // CLOSE, not the writable staging handle or the target's readback.
+    let hold = server
+        .filesystem
+        .hold_close("/.editor.txt.keelshell-backup-", true, false)?;
+    let after_backup = {
+        let writer = sftp.write_editor_reviewed_authorized(&review, b"replacement", &|| true);
+        tokio::pin!(writer);
+        tokio::select! {
+            result = &mut writer => return Err(std::io::Error::other(format!("backup readback was not held: {result:?}")).into()),
+            observed = tokio::time::timeout(Duration::from_secs(5), async {
+                while hold.entered() == 0 {
+                    tokio::task::yield_now().await;
+                }
+            }) => observed?,
+        }
+        assert_eq!(hold.entered(), 1);
+        assert_eq!(hold.pending(), 1);
+        assert!(!hold.expired());
+        let count = server.filesystem.mutation_requests();
+        assert!(count > before);
+        assert_eq!(server.filesystem.atomic_writes_started(), 1);
+        server.filesystem.set_atomic_unsupported(true);
+        hold.release();
+        let result = tokio::time::timeout(Duration::from_secs(5), writer).await?;
+        assert!(matches!(result, Err(SessionError::Unsupported(_))));
+        count
+    };
+    assert_eq!(hold.pending(), 0);
+    assert!(!hold.expired());
+    assert_eq!(server.filesystem.mutation_requests(), after_backup);
+    let entries = sftp.list("/").await?;
+    assert_eq!(entries.len(), 2, "only the original and its backup remain");
+    assert!(entries.iter().any(|entry| entry.path == "/editor.txt"));
+    let backup = entries
+        .iter()
+        .find(|entry| {
+            entry.name.starts_with(".editor.txt.keelshell-backup-") && entry.name.ends_with(".txt")
+        })
+        .ok_or("published editor backup missing")?;
+    let saved = sftp.read_regular_snapshot(&backup.path, 1024).await?;
+    assert_eq!(saved.entry.permissions, Some(0o100600));
+    assert_eq!(saved.content, b"original");
+    assert_eq!(sftp.read_regular("/editor.txt", 1024).await?, b"original");
+    assert_eq!(server.filesystem.atomic_writes_started(), 1);
+    assert_eq!(server.filesystem.mutation_requests(), after_backup);
+    sftp.close().await?;
+    session.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn editor_backup_survives_unknown_target_publication() -> Result<(), Box<dyn Error>> {
     let server = serve().await?;
     let session = SshSession::connect(options(&server)).await?;

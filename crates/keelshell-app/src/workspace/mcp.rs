@@ -32,6 +32,7 @@ impl Target {
 struct ActionOutput {
     visible: String,
     truncated: bool,
+    posix_rename_unavailable: bool,
 }
 
 impl ActionOutput {

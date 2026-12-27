@@ -134,9 +134,9 @@ In the [Agent workflow](docs/product/REVIEWED_AGENT.md), you send each round, re
 
 **Let external agents use KeelShell**
 
-KeelShell provides an MCP server. Its stdio companion connects to the running desktop application. You select the SSH sessions, tools, terminal fragments and directories an agent may access. The panel shows your draft and active grants separately. After capturing another fragment, check the IDs to see which one the client can still read.
+KeelShell provides an MCP server. Its stdio companion connects to the running desktop application. You select the SSH sessions, tools, terminal fragments and directories an agent may access. The panel shows your draft and active grants separately. After capturing another fragment, check the IDs to see which one the client can still read. The preview flags escaped text. A client with permission to read that fragment receives the original text.
 
-Agents can read granted information or propose commands and complete replacements of existing UTF-8 files. During review, you can distinguish control characters from literal escape sequences and check how the original and replacement files end. Only the desktop user can approve a proposal. The [external MCP guide](docs/product/EXTERNAL_MCP.md) covers configuration and all eight tools.
+Agents can read granted information or propose commands and complete replacements of existing UTF-8 files. During review, you can distinguish control characters from literal escape sequences and check how the original and replacement files end. Only the desktop user can approve a proposal. If the server does not advertise the required atomic rename capability, the panel tells you the replacement sent no writes. If the outcome is unknown, check the remote file independently. The [external MCP guide](docs/product/EXTERNAL_MCP.md) covers configuration and all eight tools.
 
 The two entry points have separate configuration. SSH and AI credentials are temporary by default; explicit persistence uses a vault encrypted with a master password. Profile exports exclude local credentials and host-trust records. See [AI design plan](docs/product/DESIGN_AND_AGENT_PLAN.md) and the [connection library](docs/product/CONNECTION_LIBRARY.md).
 

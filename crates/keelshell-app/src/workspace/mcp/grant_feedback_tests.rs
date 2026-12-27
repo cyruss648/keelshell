@@ -351,26 +351,80 @@ async fn mcp_draft_warns_without_silently_granting_session_discovery(cx: &mut Te
 async fn mcp_failed_regrant_retains_the_shared_fragment_and_marks_the_recaptured_id_inactive(
     cx: &mut TestAppContext,
 ) {
+    const ORIGINAL: &str = r"écho\u{0009}";
+    const PREVIEW: &str = r"écho\u{005c}u{0009}";
     let scene = Scene::new(cx);
     let tab = scene
         .workspace
         .read_with(cx, |view, _| view.tabs[0].clone());
     tab.update(cx, |terminal, _| {
-        // Four cells, five UTF-8 bytes. The later selection is six bytes.
+        // Twelve cells, thirteen UTF-8 bytes. The literal escape is part of the selection.
         terminal
             .emulator
-            .feed("\x1b[2J\x1b[Hécho second".as_bytes());
+            .feed(format!("\x1b[2J\x1b[H{ORIGINAL} second").as_bytes());
         terminal.emulator.start_selection(0, 0);
-        terminal.emulator.update_selection(0, 3);
-        assert_eq!(terminal.selected_text(), "écho");
+        terminal.emulator.update_selection(0, 11);
+        assert_eq!(terminal.selected_text(), ORIGINAL);
     });
     scene.frame(cx, |window, cx| {
         window.click(ToolKind::ListSessions.name(), cx);
         window.click(ToolKind::ReadSelection.name(), cx);
         window.render_frame(cx);
+        assert!(window.try_find("mcp-draft-fragment-note").is_none());
+        // Check an actual tab independently of terminal tab expansion. Only
+        // the subsequent selection captured through the button is granted.
+        scene.workspace.update(cx, |view, cx| {
+            view.mcp.draft_selection = Some((uuid::Uuid::new_v4(), "écho\t".into()));
+            cx.notify();
+        });
+        window.render_frame(cx);
+        reveal(window, cx, "mcp-draft-fragment-note");
+        reveal(window, cx, "mcp-selection-preview");
+        assert_eq!(
+            window.find("mcp-selection-preview").label(),
+            Some(r"écho\u{0009}")
+        );
         reveal(window, cx, "mcp-capture-selection");
         window.click("mcp-capture-selection", cx);
-        window.render_frame(cx);
+    });
+    for (width, language, inactive, hint) in [
+        (560., Language::ZhCn, "此编号未生效", "仅预览使用"),
+        (900., Language::En, "ID not active", "for preview only"),
+    ] {
+        cx.simulate_window_resize(scene.window, size(px(width), px(580.)));
+        scene.frame(cx, |window, cx| {
+            i18n::set_language(language, cx);
+            window.render_frame(cx);
+            let view = scene.workspace.read(cx);
+            assert!(view.mcp.actions.is_empty() && view.mcp.targets.is_empty());
+            assert_eq!(
+                view.mcp_test_draft_fragment().map(|(_, s)| s),
+                Some(ORIGINAL)
+            );
+            reveal(window, cx, "mcp-draft-fragment");
+            assert!(
+                window
+                    .find("mcp-draft-fragment")
+                    .label()
+                    .is_some_and(|text| text.contains(inactive))
+            );
+            reveal(window, cx, "mcp-draft-fragment-note");
+            let original = if language == Language::En {
+                "original text"
+            } else {
+                "读取原文"
+            };
+            assert!(
+                window
+                    .find("mcp-draft-fragment-note")
+                    .label()
+                    .is_some_and(|text| text.contains(hint) && text.contains(original))
+            );
+            reveal(window, cx, "mcp-selection-preview");
+            assert_eq!(window.find("mcp-selection-preview").label(), Some(PREVIEW));
+        });
+    }
+    scene.frame(cx, |window, cx| {
         window.click("mcp-grant-session", cx);
     });
     scene.wait(cx, Workspace::mcp_test_enabled).await;
@@ -380,11 +434,18 @@ async fn mcp_failed_regrant_retains_the_shared_fragment_and_marks_the_recaptured
         original["sessions"][0]["selection_ids"][0].clone(),
     ));
     tab.update(cx, |terminal, _| {
-        terminal.emulator.start_selection(0, 5);
-        terminal.emulator.update_selection(0, 10);
+        terminal.emulator.start_selection(0, 13);
+        terminal.emulator.update_selection(0, 18);
         assert_eq!(terminal.selected_text(), "second");
     });
     scene.frame(cx, |window, cx| {
+        reveal(window, cx, "mcp-draft-fragment");
+        let active = format!("Draft fragment (ID active) · {first} · 13 bytes");
+        assert_eq!(
+            window.find("mcp-draft-fragment").label(),
+            Some(active.as_str())
+        );
+        assert_eq!(window.find("mcp-selection-preview").label(), Some(PREVIEW));
         reveal(window, cx, "mcp-capture-selection");
         window.click("mcp-capture-selection", cx);
         window.render_frame(cx);
@@ -413,7 +474,7 @@ async fn mcp_failed_regrant_retains_the_shared_fragment_and_marks_the_recaptured
             .call("keelshell_read_selection", request(first), cx)
             .await,
     );
-    assert_eq!(read["text"], "écho");
+    assert_eq!(read["text"], ORIGINAL);
     assert_eq!(
         scene
             .call("keelshell_read_selection", request(second), cx)
@@ -427,13 +488,13 @@ async fn mcp_failed_regrant_retains_the_shared_fragment_and_marks_the_recaptured
             window.render_frame(cx);
             let (old, draft, retained) = if language == Language::En {
                 (
-                    format!("Shared fragment · {first} · 5 bytes"),
+                    format!("Shared fragment · {first} · 13 bytes"),
                     format!("Draft fragment (ID not active) · {second} · 6 bytes"),
                     "canonical remote path",
                 )
             } else {
                 (
-                    format!("当前授权片段 · {first} · 5 字节"),
+                    format!("当前授权片段 · {first} · 13 字节"),
                     format!("草案片段（此编号未生效） · {second} · 6 字节"),
                     "实际路径",
                 )
@@ -446,6 +507,9 @@ async fn mcp_failed_regrant_retains_the_shared_fragment_and_marks_the_recaptured
                 window.find("mcp-draft-fragment").label(),
                 Some(draft.as_str())
             );
+            reveal(window, cx, "mcp-selection-preview");
+            assert_eq!(window.find("mcp-selection-preview").label(), Some("second"));
+            assert!(window.try_find("mcp-draft-fragment-note").is_none());
             assert!(
                 window
                     .find("mcp-draft-root-note")

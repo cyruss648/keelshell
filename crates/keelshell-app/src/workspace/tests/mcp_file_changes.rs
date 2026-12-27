@@ -37,16 +37,18 @@ async fn propose_file(
     );
     serde_json::from_value(reply["action_id"].clone()).checked("file proposal identity")
 }
-fn bytes(h: &Harness, path: &str, cx: &mut TestAppContext) -> Vec<u8> {
-    let session = h
-        .fixture
+fn owned_file_session(h: &Harness, cx: &mut TestAppContext) -> keelshell_session::SshSession {
+    h.fixture
         .workspace
         .read_with(cx, |view, _| {
             view.remote_sessions
                 .get(&h.panes[1].terminal.entity_id())
                 .cloned()
         })
-        .checked_option("owned file session");
+        .checked_option("owned file session")
+}
+fn bytes(h: &Harness, path: &str, cx: &mut TestAppContext) -> Vec<u8> {
+    let session = owned_file_session(h, cx);
     h.runtime.block_on(async {
         let sftp = session.sftp().await.checked("inspect exact fixture bytes");
         let bytes = sftp
@@ -705,15 +707,188 @@ async fn mcp_file_changes_after_review_and_missing_atomic_extension_do_not_overw
         cx,
     )
     .await;
+    let before = h.files.filesystem.mutation_requests();
     h.files.filesystem.set_atomic_unsupported(true);
-    h.fixture
-        .workspace
-        .update(cx, |view, cx| view.review_mcp_action(missing, true, cx));
-    wait_state(&h, missing, ActionState::OutcomeUnknown, cx).await;
+    open_review(&h, missing, cx);
+    cx.update_window(h.fixture.window, |_, window, cx| {
+        window.click("mcp-file-review-approve", cx);
+    })
+    .checked("approve on a server without atomic replacement");
+    wait_state(&h, missing, ActionState::Failed, cx).await;
+    check_file_status(&h, target, missing, "failed", cx).await;
+    cx.update_window(h.fixture.window, |_, window, cx| {
+        for (language, text) in [
+            (Language::ZhCn, "本次操作未发送写入请求"),
+            (Language::En, "This action sent no write request"),
+        ] {
+            i18n::set_language(language, cx);
+            window.render_frame(cx);
+            let id = format!("mcp-file-rename-unavailable-{missing}");
+            let viewport = window.find("mcp-scroll").bounds();
+            let notice = window.find(id.clone()).bounds();
+            window.scroll(
+                "mcp-scroll",
+                ScrollDelta::Pixels(point(px(0.), viewport.center().y - notice.center().y)),
+                cx,
+            );
+            window.render_frame(cx);
+            let notice = window.find(id);
+            assert!(notice.visible());
+            let label = notice.label().checked_option("localized file refusal");
+            assert!(label.contains("POSIX rename") && label.contains(text));
+            for other in [
+                format!("mcp-file-rename-unavailable-{stale}"),
+                format!("mcp-unknown-review-{missing}"),
+                format!("mcp-execute-{missing}"),
+            ] {
+                assert!(window.try_find(other).is_none());
+            }
+        }
+    })
+    .checked("only the negotiated capability failure has a no-write notice");
+    // Restoring support cannot replay the already consumed approval.
+    h.files.filesystem.set_atomic_unsupported(false);
+    h.fixture.workspace.update(cx, |view, cx| {
+        view.review_mcp_action(missing, true, cx);
+        assert!(matches!(
+            view.mcp_test_state(missing),
+            Some(ActionState::Failed)
+        ));
+    });
     assert_eq!(bytes(&h, "/approved/中文.txt", cx), "其它写入\n".as_bytes());
     assert_eq!(h.files.filesystem.atomic_writes_started(), 0);
+    assert_eq!(h.files.filesystem.mutation_requests(), before);
     write_file(&h, "/approved/too-large", &vec![b'x'; 65537], cx);
     assert_eq!(h.call("keelshell_propose_file_change", json!({"target":target,"path":"/approved/too-large","expected_sha256":content_sha256(&"x".repeat(65537)),"replacement":"replace"}), cx).await, Err(McpFailure::OutputLimit));
+    cx.update_window(h.fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("mcp-disable", cx);
+    })
+    .checked("retire the live grant before checking the close hold");
+    h.wait_for_disabled_cleanup(cx).await;
+    assert!(
+        h.fixture
+            .workspace
+            .read_with(cx, |view, _| view.mcp.window_close_idle())
+    );
+    cx.update_window(h.fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        let viewport = window.find("mcp-scroll").bounds();
+        let clear = window.find("mcp-clear-actions").bounds();
+        window.scroll(
+            "mcp-scroll",
+            ScrollDelta::Pixels(point(px(0.), viewport.center().y - clear.center().y)),
+            cx,
+        );
+        window.render_frame(cx);
+        window.click("mcp-clear-actions", cx);
+        assert!(
+            h.fixture
+                .workspace
+                .read(cx)
+                .mcp_test_state(missing)
+                .is_none()
+        );
+    })
+    .checked("the known refusal can be cleared without an unknown-result review");
+}
+
+async fn check_file_status(
+    h: &Harness,
+    target: SessionIdentity,
+    id: uuid::Uuid,
+    state: &str,
+    cx: &mut TestAppContext,
+) {
+    let status = h
+        .call(
+            "keelshell_get_action_status",
+            json!({"target":target,"action_id":id}),
+            cx,
+        )
+        .await
+        .checked("same grant sees only the file action status");
+    assert_eq!(
+        status,
+        json!({"kind":"action_status","action_kind":"file_change","target":target,
+            "action_id":id,"state":state})
+    );
+}
+
+#[gpui_kit::test]
+async fn mcp_file_rename_rejected_after_staging_keeps_unknown_review(cx: &mut TestAppContext) {
+    let h = Harness::new_with_file_mutations(cx);
+    let target = grant_files(&h, false, cx).await;
+    let path = "/approved/中文.txt";
+    let original = "受控中文\n";
+    let id = propose_file(&h, target, path, original, &"x".repeat(65536), cx).await;
+    let gate = h
+        .files
+        .filesystem
+        .hold_atomic_writes_after_first()
+        .checked("hold the second WRITE after successful negotiation");
+    open_review(&h, id, cx);
+    cx.update_window(h.fixture.window, |_, window, cx| {
+        window.click("mcp-file-review-approve", cx);
+    })
+    .checked("approve a file while POSIX rename is advertised");
+    cx.wait_for(h.fixture.window, Duration::from_secs(7), |_, _| {
+        gate.entered() == 1
+    })
+    .await;
+    assert!(!gate.expired());
+    assert_eq!(h.files.filesystem.atomic_writes_started(), 1);
+    // Now the original writer will get SSH_FX_OP_UNSUPPORTED from EXTENDED.
+    // It already staged bytes, even though the target remains unchanged here.
+    h.files.filesystem.set_atomic_unsupported(true);
+    gate.release();
+    wait_state(&h, id, ActionState::OutcomeUnknown, cx).await;
+    check_file_status(&h, target, id, "outcome_unknown", cx).await;
+    assert_eq!(h.files.filesystem.atomic_writes_started(), 2);
+    // The aggregate count alone cannot prove which requests ran or whether
+    // staging was cleaned up. Inspect the owned directory independently.
+    let session = owned_file_session(&h, cx);
+    let mut names = h.runtime.block_on(async {
+        let sftp = session.sftp().await.checked("inspect staging cleanup");
+        let entries = sftp
+            .list("/approved")
+            .await
+            .checked("list all fixture entries");
+        sftp.close().await.checked("close directory inspection");
+        entries
+            .into_iter()
+            .map(|entry| entry.name)
+            .collect::<Vec<_>>()
+    });
+    names.sort_unstable();
+    assert_eq!(names, ["binary", "large", "link", "中文.txt"]);
+    assert_eq!(
+        h.files.filesystem.mutation_requests(),
+        h.initial_mutations + 5
+    );
+    assert_eq!(bytes(&h, path, cx), original.as_bytes());
+    cx.update_window(h.fixture.window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window
+                .try_find(format!("mcp-file-rename-unavailable-{id}"))
+                .is_none()
+        );
+        assert!(
+            window
+                .try_find(format!("mcp-unknown-review-{id}"))
+                .is_some()
+        );
+        assert_eq!(window.find("mcp-clear-actions").disabled(), Some(true));
+        window.click("mcp-disable", cx);
+    })
+    .checked("retain the unresolved action and its review control");
+    h.wait_for_disabled_cleanup(cx).await;
+    assert!(
+        !h.fixture
+            .workspace
+            .read_with(cx, |view, _| view.mcp.window_close_idle())
+    );
 }
 
 #[gpui_kit::test]
