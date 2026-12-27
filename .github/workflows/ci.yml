@@ -184,6 +184,46 @@ jobs:
           do
             grep -Fq "test ${case} ... ok" shell-tests.txt
           done
+      - name: Desktop AI window and cancellation checks
+        if: >-
+          !cancelled() && steps.host.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cases=(
+            'assistant::tests::local_progress::agent_retirement::interruption_keeps_confirmed_steps_and_unknown_effects'
+            'assistant::tests::local_progress::agent_retirement::painted_stop_and_edit_only_interrupts_its_live_run'
+            'assistant::tests::local_progress::agent_retirement::painted_stop_only_interrupts_its_live_run'
+            'assistant::tests::local_progress::agent_retirement::replaced_handle_discards_partial_stream_and_old_receipts'
+            'assistant::tests::local_progress::agent_retirement::stop_discards_partial_stream_and_old_receipts'
+            'assistant::tests::local_progress::agent_retirement::stopped_stream_rechecks_directory_and_rejected_target_cancels_that_check'
+            'assistant::tests::local_progress::agent_retirement::target_refusal_or_loss_revokes_the_complete_unsent_review'
+            'assistant::tests::local_progress::cancel_and_reply_from_failed_ask_cannot_replace_unchanged_retry'
+            'assistant::tests::local_progress::cancel_from_directory_check_cannot_stop_the_reviewed_ask'
+            'workspace::tests::ai_metadata::shared_ai_busy_write_releases_apply_and_preserves_the_draft_for_retry'
+            'workspace::tests::ai_metadata::shared_ai_commit_blocks_a_reviewed_ask_before_the_sibling_notification'
+            'workspace::tests::ai_metadata::shared_ai_commit_blocks_discovery_and_test_from_an_open_settings_draft'
+            'workspace::tests::ai_metadata::shared_ai_commit_blocks_explicit_environment_reads'
+            'workspace::tests::ai_metadata::shared_ai_commit_discards_late_key_header_and_encrypted_reference'
+            'workspace::tests::ai_metadata::shared_ai_commit_preserves_the_question_but_only_current_profiles_can_send'
+            'workspace::tests::ai_metadata::shared_ai_commit_rejects_a_stale_native_directory_chooser'
+            'workspace::tests::ai_metadata::shared_ai_commit_rejects_new_key_and_request_vault_prompts'
+            'workspace::tests::ai_metadata::shared_ai_commit_retires_an_inflight_cli_probe_without_releasing_its_task_early'
+            'workspace::tests::ai_metadata::shared_ai_commit_retires_inflight_first_local_text'
+            'workspace::tests::ai_metadata::shared_ai_commit_retires_inflight_local_progress'
+            'workspace::tests::ai_metadata::shared_ai_commit_retires_inflight_local_retry_only_on_its_own_callback'
+            'workspace::tests::ai_metadata::shared_ai_commit_retires_inflight_local_suggestion'
+            'workspace::tests::ai_metadata::shared_ai_commit_retires_inflight_provider_delta'
+            'workspace::tests::ai_metadata::shared_ai_commit_retires_inflight_provider_retry_only_on_its_own_callback'
+            'workspace::tests::ai_metadata::shared_ai_commit_retires_inflight_provider_suggestion'
+            'workspace::tests::ai_metadata::shared_ai_commit_retires_open_prompt_before_vault_submission'
+            'workspace::tests::ai_metadata::shared_ai_knowledge_conflict_keeps_the_review_but_revokes_ask'
+            'workspace::tests::ai_metadata::shared_ai_notification_cancels_vault_write_and_retains_uncertainty'
+            'workspace::tests::ai_metadata::shared_ai_update_history_waits_for_active_windows_and_retiring_tasks'
+            'workspace::tests::reviewed_agent::invalidation::reviewed_agent_user_invalidation_revokes_paused_write_in_current_turn'
+          )
+          cargo test --locked -p keelshell-app --bin keelshell-app -- --exact "${cases[@]}" --test-threads=1 | tee ai-window-tests.txt
+          for name in "${cases[@]}"; do grep -Fqx "test ${name} ... ok" ai-window-tests.txt; done
       - name: Windows GUI installer handoff
         if: >-
           !cancelled() && steps.host.outcome == 'success'

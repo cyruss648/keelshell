@@ -18,7 +18,7 @@ use zeroize::Zeroizing;
 use super::{
     ApprovedLocalAsk, LocalAgentConfig, LocalAgentCredential, LocalAgentError, LocalAgentKind,
     LocalAgentLimits, LocalAgentReply, LocalAgentVersion, LocalAskOperation, LocalAskProgress,
-    LocalAskStage, diagnostics::DiagnosticSink, protocol::AnswerStream,
+    LocalAskStage, codex, diagnostics::DiagnosticSink, protocol::AnswerStream,
 };
 use crate::{Redactor, RequestCancellation, provider::payload_contains_secret};
 
@@ -30,8 +30,8 @@ const APPROVAL_LIFETIME: Duration = Duration::from_secs(300);
 
 // Each checked Codex feature must be known and effectively disabled. The
 // unified_exec flag is deliberately absent: 0.160.0 reports it true even when
-// disabled; shell_tool=false is the admission gate, backed by the recorded
-// controlled-wire test showing no tools in the actual Responses request.
+// disabled. Both the switch list and loaded model policy must pass. The
+// installed tests independently inspect the actual inference envelopes.
 const DISABLED_CODEX_FEATURES: &[&str] = &[
     "hooks",
     "shell_tool",
@@ -51,6 +51,8 @@ const DISABLED_CODEX_FEATURES: &[&str] = &[
     "shell_snapshot",
     "skill_mcp_dependency_install",
     "remote_plugin",
+    "sleep_tool",
+    "api_key_model_discovery",
 ];
 
 /// The installed version and Ask policy capability observed without inference.
@@ -285,10 +287,11 @@ impl LocalAgentClient {
                     configure_ask_command(
                         &mut command,
                         &prepared.config,
+                        &scratch.home,
                         Some(directory),
                         credential.0.as_str(),
                         partial_messages,
-                    );
+                    )?;
                     super::bootstrap::wrap(
                         command,
                         super::bootstrap::WrapRequest {
@@ -317,10 +320,11 @@ impl LocalAgentClient {
                 configure_ask_command(
                     &mut command,
                     &prepared.config,
+                    &scratch.home,
                     prepared.directory.as_ref(),
                     credential.0.as_str(),
                     partial_messages,
-                );
+                )?;
                 (
                     command,
                     Zeroizing::new(prepared.stdin.to_string()),
@@ -393,11 +397,20 @@ impl Scratch {
         }
         let parent = config.scratch_parent.clone();
         let worker_diagnostics = diagnostics.clone();
-        crate::task_tracker::spawn_blocking(move || Self::create_in(parent, worker_diagnostics))
-            .await
-            .map_err(|error| {
-                diagnostics.scratch_join(LocalAskOperation::ScratchCreateWorker, &error)
-            })?
+        let model = (config.kind == LocalAgentKind::Codex).then(|| config.model.clone());
+        crate::task_tracker::spawn_blocking(move || {
+            let scratch = Self::create_in(parent, worker_diagnostics)?;
+            if let Some(model) = model {
+                codex::create(&scratch.home, &model).map_err(|error| {
+                    scratch
+                        .diagnostics
+                        .scratch_io(LocalAskOperation::ScratchCatalogWrite, &error)
+                })?;
+            }
+            Ok(scratch)
+        })
+        .await
+        .map_err(|error| diagnostics.scratch_join(LocalAskOperation::ScratchCreateWorker, &error))?
     }
 
     fn create_in(parent: PathBuf, diagnostics: DiagnosticSink) -> Result<Self, LocalAgentError> {
@@ -463,6 +476,31 @@ impl Scratch {
     ) -> Result<(), LocalAgentError> {
         std::fs::write(workspace.join(".keelshell-isolated-workspace"), [])
             .map_err(|error| diagnostics.scratch_io(LocalAskOperation::ScratchMarkerWrite, &error))
+    }
+
+    async fn verify_catalog(
+        &self,
+        model: &str,
+        deadline: Instant,
+        cancellation: &RequestCancellation,
+    ) -> Result<(), LocalAgentError> {
+        check_cancelled(cancellation)?;
+        if Instant::now() >= deadline {
+            return Err(LocalAgentError::Timeout);
+        }
+        let home = self.home.clone();
+        let model = model.to_owned();
+        // A late read-only worker keeps its task reservation. Its result cannot
+        // re-admit a cancelled or expired probe.
+        let checked = crate::task_tracker::spawn_blocking(move || codex::check_file(&home, &model));
+        tokio::select! {
+            biased;
+            _ = cancellation.wait_cancelled() => Err(LocalAgentError::Cancelled),
+            _ = tokio::time::sleep_until(deadline) => Err(LocalAgentError::Timeout),
+            result = checked => result.map_err(|error| self.diagnostics.scratch_join(
+                LocalAskOperation::ScratchCatalogCheckWorker, &error
+            ))?,
+        }
     }
 
     async fn finish<T>(self, result: Result<T, LocalAgentError>) -> Result<T, LocalAgentError> {
@@ -560,13 +598,14 @@ pub(super) fn owned_command(
 pub(super) fn configure_ask_command(
     command: &mut Command,
     config: &LocalAgentConfig,
+    home: &std::path::Path,
     directory: Option<&super::ValidatedLocalAgentDirectory>,
     credential: &str,
     partial_messages: bool,
-) {
+) -> Result<(), LocalAgentError> {
     match config.kind {
         LocalAgentKind::Codex => {
-            codex_policy(command, config, directory);
+            codex_policy(command, config, home, directory, &config.endpoint)?;
             command.args([
                 "exec",
                 "--json",
@@ -618,6 +657,7 @@ pub(super) fn configure_ask_command(
             command.env("ANTHROPIC_BASE_URL", &config.endpoint);
         }
     }
+    Ok(())
 }
 
 fn config_arg(command: &mut Command, value: &str) {
@@ -654,8 +694,10 @@ async fn verify_signed_bundle(
 fn codex_policy(
     command: &mut Command,
     config: &LocalAgentConfig,
+    home: &std::path::Path,
     directory: Option<&super::ValidatedLocalAgentDirectory>,
-) {
+    endpoint: &str,
+) -> Result<(), LocalAgentError> {
     for feature in DISABLED_CODEX_FEATURES {
         command.args(["--disable", feature]);
     }
@@ -664,7 +706,16 @@ fn codex_policy(
     // directories this adapter cannot supply that helper, so disable the host
     // explicitly on every Ask path to avoid unrelated startup warnings.
     command.args(["--disable", "code_mode_host"]);
+    command.args(["--enable", "skip_host_skill_discovery"]);
+    let catalog = serde_json::to_string(&codex::path(home))
+        .map_err(|_| LocalAgentError::InvalidConfiguration)?;
+    config_arg(command, &format!("model_catalog_json={catalog}"));
     for value in [
+        "tools.experimental_request_user_input.enabled=false",
+        "skills.include_instructions=false",
+        "skills.bundled.enabled=false",
+        "cloud.skills.enabled=false",
+        "suppress_unstable_features_warning=true",
         "default_permissions=\"keelshell_ask\"",
         "permissions.keelshell_ask.filesystem={\":root\"=\"deny\",\":minimal\"=\"read\",\":workspace_roots\"=\"read\"}",
         "permissions.keelshell_ask.network.enabled=false",
@@ -698,26 +749,18 @@ fn codex_policy(
                 command,
                 &format!("projects={{{quoted_path}={{trust_level=\"untrusted\"}}}}"),
             );
-            for value in [
-                "skills.include_instructions=false",
-                "skills.bundled.enabled=false",
-                "cloud.skills.enabled=false",
-                "suppress_unstable_features_warning=true",
-            ] {
-                config_arg(command, value);
-            }
-            command.args(["--enable", "skip_host_skill_discovery"]);
         }
     }
     // Url::as_str() has already removed controls and encoded quotes. JSON string
     // escapes are valid TOML string escapes here, and this is one argv element.
-    let endpoint = serde_json::json!(&config.endpoint).to_string();
+    let endpoint = serde_json::json!(endpoint).to_string();
     config_arg(
         command,
         &format!(
             "model_providers.keelshell_ask={{name=\"KeelShell Ask\",base_url={endpoint},env_key=\"KEELSHELL_LOCAL_AGENT_TOKEN\",wire_api=\"responses\",requires_openai_auth=false,supports_websockets=false}}"
         ),
     );
+    Ok(())
 }
 
 async fn probe_in(
@@ -767,19 +810,35 @@ async fn probe_in(
         return Err(LocalAgentError::IsolationUnsupported);
     }
     if config.kind == LocalAgentKind::Codex {
-        let mut features_command = base_command(config, scratch);
-        codex_policy(&mut features_command, config, directory);
-        features_command.args(["features", "list"]);
-        let features = capture(features_command, deadline, cancellation).await?;
+        // Detection has no credential and never receives the reviewed service URL.
+        // The catalog is supplied locally and API-key model discovery must be off.
+        let probe_command = |args: [&str; 2]| {
+            let mut command = base_command(config, scratch);
+            codex_policy(
+                &mut command,
+                config,
+                &scratch.home,
+                directory,
+                "http://127.0.0.1:0/v1",
+            )?;
+            command.args(args);
+            Ok::<_, LocalAgentError>(command)
+        };
+        let features =
+            capture(probe_command(["features", "list"])?, deadline, cancellation).await?;
         recheck_directory(directory, deadline, cancellation).await?;
         check_codex_features(&features)?;
-        check_codex_host_disabled(&features)?;
-        if matches!(
-            config.working_directory,
-            super::LocalAgentWorkingDirectory::Selected(_)
-        ) {
-            check_selected_codex_features(&features)?;
-        }
+        check_codex_host_and_discovery(&features)?;
+        let report = capture(probe_command(["debug", "models"])?, deadline, cancellation).await?;
+        codex::check_report(&report, &config.model)?;
+        scratch
+            .verify_catalog(&config.model, deadline, cancellation)
+            .await?;
+        recheck_directory(directory, deadline, cancellation).await?;
+    }
+    check_cancelled(cancellation)?;
+    if Instant::now() >= deadline {
+        return Err(LocalAgentError::Timeout);
     }
     Ok(LocalAgentProbe {
         kind: config.kind,
@@ -805,7 +864,7 @@ async fn recheck_directory(
     check_cancelled(cancellation)
 }
 
-fn check_selected_codex_features(bytes: &[u8]) -> Result<(), LocalAgentError> {
+fn check_codex_host_and_discovery(bytes: &[u8]) -> Result<(), LocalAgentError> {
     let text = std::str::from_utf8(bytes).map_err(|_| LocalAgentError::IsolationUnsupported)?;
     let mut matches = text.lines().filter_map(|line| {
         let fields: Vec<_> = line.split_whitespace().collect();
@@ -814,14 +873,7 @@ fn check_selected_codex_features(bytes: &[u8]) -> Result<(), LocalAgentError> {
     if matches.next() != Some(Some("true")) || matches.next().is_some() {
         return Err(LocalAgentError::IsolationUnsupported);
     }
-    let mut host = text.lines().filter_map(|line| {
-        let fields: Vec<_> = line.split_whitespace().collect();
-        (fields.first() == Some(&"code_mode_host")).then(|| fields.last().copied())
-    });
-    if host.next() != Some(Some("false")) || host.next().is_some() {
-        return Err(LocalAgentError::IsolationUnsupported);
-    }
-    Ok(())
+    check_codex_host_disabled(bytes)
 }
 
 fn check_codex_host_disabled(bytes: &[u8]) -> Result<(), LocalAgentError> {
@@ -1894,10 +1946,33 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn expired_or_cancelled_catalog_check_cannot_enable_ask() {
+        let root = tempfile::tempdir().unwrap();
+        let scratch =
+            Scratch::create_in(root.path().to_owned(), DiagnosticSink::default()).unwrap();
+        codex::create(&scratch.home, "test").unwrap();
+        let cancel = RequestCancellation::new();
+        assert_eq!(
+            scratch
+                .verify_catalog("test", Instant::now(), &cancel)
+                .await,
+            Err(LocalAgentError::Timeout)
+        );
+        cancel.cancel();
+        assert_eq!(
+            scratch
+                .verify_catalog("test", Instant::now() + PROBE_DEADLINE, &cancel)
+                .await,
+            Err(LocalAgentError::Cancelled)
+        );
+        scratch.close().await.unwrap();
+    }
+
     #[test]
     fn selected_codex_requires_one_disabled_host_and_one_skip_discovery() {
         let features = "skip_host_skill_discovery under_development true\ncode_mode_host under_development false\n";
-        assert!(check_selected_codex_features(features.as_bytes()).is_ok());
+        assert!(check_codex_host_and_discovery(features.as_bytes()).is_ok());
         for invalid in [
             features.replace(
                 "host under_development false",
@@ -1913,7 +1988,7 @@ mod tests {
             format!("{features}skip_host_skill_discovery under_development true\n"),
         ] {
             assert_eq!(
-                check_selected_codex_features(invalid.as_bytes()),
+                check_codex_host_and_discovery(invalid.as_bytes()),
                 Err(LocalAgentError::IsolationUnsupported)
             );
         }

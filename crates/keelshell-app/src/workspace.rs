@@ -5,7 +5,7 @@ use keelshell_session::{
 };
 use std::{
     collections::HashMap,
-    sync::Arc,
+    sync::{Arc, OnceLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::{mpsc, oneshot};
@@ -326,6 +326,76 @@ struct NewRemoteTab {
     restored: Option<startup_restore::RestoredTarget>,
 }
 
+/// An AI panel must consult its own window even before a sibling's save
+/// notification arrives. The weak handle does not keep a closed window alive.
+#[derive(Clone)]
+pub(crate) enum AiPanelOwner {
+    Window(WeakEntity<Workspace>),
+    #[cfg(test)]
+    Standalone,
+}
+
+impl AiPanelOwner {
+    /// Called from independent panel actions and their completion handlers.
+    /// Workspace-driven invalidation must not read the workspace recursively.
+    pub(crate) fn current<T: 'static>(&self, cx: &Context<T>) -> bool {
+        match self {
+            Self::Window(owner) => {
+                let id = cx.entity_id();
+                owner
+                    .read_with(cx, |view, _| {
+                        !view.state_reloading
+                            && view.configuration_token_current()
+                            && (view.assistant.entity_id() == id
+                                || view
+                                    .ai_settings
+                                    .as_ref()
+                                    .is_some_and(|p| p.entity_id() == id))
+                    })
+                    .unwrap_or(false)
+            }
+            #[cfg(test)]
+            Self::Standalone => true,
+        }
+    }
+
+    /// Only an already dispatched Ask may receive text while this window's
+    /// own timestamp-only receipt is waiting for foreground adoption.
+    pub(crate) fn own_check_receipt(&self, cx: &Context<AssistantPanel>) -> bool {
+        match self {
+            Self::Window(owner) => owner
+                .read_with(cx, |view, _| {
+                    let Some(saved) = view
+                        .update_history_receipt
+                        .as_deref()
+                        .and_then(OnceLock::get)
+                    else {
+                        return false;
+                    };
+                    view.assistant.entity_id() == cx.entity_id()
+                        && view.saving
+                        && *saved != view.state.snapshot
+                        && view.closing.is_none()
+                        && !view.state_reloading
+                        && !view.configuration_invalidated
+                        && view.configuration_gate.lock().is_ok_and(|gate| {
+                            gate.current(*saved, view.configuration_epoch.wrapping_add(1))
+                        })
+                })
+                .unwrap_or(false),
+            #[cfg(test)]
+            Self::Standalone => false,
+        }
+    }
+
+    pub(crate) fn stale_notice() -> Message {
+        Message::new(
+            "当前窗口的配置已失效。请重新加载配置后，再审核 AI 请求或设置。",
+            "This window's configuration is out of date. Reload it before reviewing AI requests or settings again.",
+        )
+    }
+}
+
 pub struct Workspace {
     app_windows: Entity<crate::app_windows::AppWindows>,
     window_summary: Arc<std::sync::Mutex<crate::app_windows::WindowSummary>>,
@@ -413,6 +483,7 @@ pub struct Workspace {
     update_panel: Option<Entity<UpdatePanel>>,
     update_service: Entity<UpdatePanel>,
     pending_update_check: Option<u64>,
+    update_history_receipt: Option<Arc<OnceLock<keelshell_core::SnapshotRevision>>>,
     update_history_retry_after: Option<std::time::Instant>,
     command_target: Option<EntityId>,
     command_revision: u64,
@@ -656,10 +727,12 @@ impl Workspace {
             },
         );
         let ai_credentials = EphemeralCredentials::new();
+        let ai_owner = AiPanelOwner::Window(cx.weak_entity());
         let assistant = cx.new(|cx| {
-            AssistantPanel::new(
+            AssistantPanel::for_owner(
                 &state.settings.ai_profiles,
                 &ai_credentials,
+                ai_owner,
                 runtime.clone(),
                 window,
                 cx,
@@ -1038,6 +1111,7 @@ impl Workspace {
             update_panel: None,
             update_service,
             pending_update_check: None,
+            update_history_receipt: None,
             update_history_retry_after: None,
             command_target: None,
             command_revision: 0,
@@ -1851,6 +1925,11 @@ impl Workspace {
         }
     }
     fn open_ai_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.configuration_token_current() {
+            self.status = AiPanelOwner::stale_notice();
+            cx.notify();
+            return;
+        }
         if self.state_reloading
             || self.library_batch_prompt.is_some()
             || self.configuration_recovery.is_some()
@@ -1864,11 +1943,12 @@ impl Workspace {
         {
             return;
         }
+        let owner = AiPanelOwner::Window(cx.weak_entity());
         let panel = cx.new(|cx| {
             AiSettingsPanel::new(
                 &self.state.settings.ai_profiles,
                 &self.ai_credentials,
-                self.assistant.read(cx).ai_tasks.clone(),
+                (self.assistant.read(cx).ai_tasks.clone(), owner),
                 self.runtime.clone(),
                 self.store.path().with_file_name("vault.json"),
                 window,
@@ -1892,6 +1972,11 @@ impl Workspace {
                     credentials,
                     revision,
                 } => {
+                    if !view.configuration_token_current() ||
+                        view.ai_settings.as_ref().is_none_or(|p| p.entity_id() != panel.entity_id()) {
+                        panel.update(cx, |panel, cx| panel.report_failure(AiPanelOwner::stale_notice(), cx));
+                        return;
+                    }
                     if view.saving || view.state_reloading {
                         panel.update(cx, |panel, cx| {
                             panel.report_failure(
@@ -2507,7 +2592,7 @@ impl Workspace {
                 "请先关闭配置管理面板，再修改配置。",
                 "Close the configuration management panel before changing configuration.",
             );
-            self.report_snippet_save_preflight_failure(
+            self.report_save_preflight_failure(
                 &after,
                 Message::new(
                     "配置管理面板正在使用配置写入，片段草稿已保留；关闭面板后可重试。",
@@ -2523,7 +2608,7 @@ impl Workspace {
                 "正在保存或重新加载，请完成后重试本次修改。",
                 "A save or reload is in progress. Wait for it to finish, then retry this change.",
             );
-            self.report_snippet_save_preflight_failure(
+            self.report_save_preflight_failure(
                 &after,
                 Message::new(
                     "保存或重新加载正在进行，片段草稿已保留；完成后可重试。",
@@ -2536,7 +2621,7 @@ impl Workspace {
         }
         let update_history = matches!(&after, AfterSave::UpdateHistory);
         let Some(write_lease) = self.acquire_configuration_write(cx) else {
-            self.report_snippet_save_preflight_failure(
+            self.report_save_preflight_failure(
                 &after,
                 Message::new(
                     "配置写入被阻止，片段草稿已保留；请查看工作区状态后重试。",
@@ -2568,14 +2653,23 @@ impl Workspace {
         }
         let store = self.store.clone();
         let state = candidate.clone();
+        // The shared epoch is published before the UI can adopt the result.
+        // Record only this successful background timestamp, never a settings
+        // change or a failed/uncertain save. Other windows remain invalid.
+        let receipt = update_history.then(|| Arc::new(OnceLock::new()));
+        self.update_history_receipt.clone_from(&receipt);
         let task = cx.background_executor().spawn(async move {
             let result = store.save(&state);
+            if let (Some(receipt), Ok(saved)) = (receipt, &result) {
+                let _ = receipt.set(saved.snapshot);
+            }
             write_lease.finish(&result);
             result
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             let _ = this.update_in(cx, |view, window, cx| {
+                view.update_history_receipt = None;
                 view.saving = false;
                 view.set_tunnel_rule_configuration_busy(false, cx);
                 let saved_successfully = result.is_ok();
@@ -3061,12 +3155,28 @@ impl Workspace {
         cx.notify();
     }
 
-    fn report_snippet_save_preflight_failure(
+    fn report_save_preflight_failure(
         &self,
         after: &AfterSave,
         message: Message,
         cx: &mut Context<Self>,
     ) {
+        // Apply enters the saving state before the event reaches the workspace.
+        // A refused lease has no completion callback to release that state.
+        if let AfterSave::Ai { panel, .. } = after
+            && let Some(panel) = panel.upgrade()
+        {
+            let failure = if self.configuration_token_current() {
+                Message::new(
+                    "暂时无法保存 AI 配置，编辑内容已保留。请等其他配置操作结束后再应用。",
+                    "AI settings could not be saved. Your edits are retained. Apply again when other configuration operations finish.",
+                )
+            } else {
+                AiPanelOwner::stale_notice()
+            };
+            panel.update(cx, |p, cx| p.report_failure(failure, cx));
+            return;
+        }
         let AfterSave::SnippetSaved { panel, .. } = after else {
             return;
         };

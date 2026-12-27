@@ -439,6 +439,7 @@ pub struct AssistantPanel {
     cancellation: Option<RequestCancellation>,
     _job: Option<Task<()>>,
     pub(crate) ai_tasks: AiTasks,
+    owner: crate::workspace::AiPanelOwner,
     // Explicit cancellation revokes the answer immediately. Its old observer
     // may replace only its own "stopping" notice with a cleanup outcome.
     local_cancel_notice: Option<(u64, Message)>,
@@ -485,10 +486,29 @@ impl AssistantPanel {
         self.response_revision
     }
 
-    /// Open the assistant without collecting context or contacting a provider.
+    #[cfg(test)]
     pub fn new(
         profiles: &AiProfileCatalog,
         credentials: &EphemeralCredentials,
+        runtime: Arc<Runtime>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::for_owner(
+            profiles,
+            credentials,
+            crate::workspace::AiPanelOwner::Standalone,
+            runtime,
+            window,
+            cx,
+        )
+    }
+
+    /// Open the assistant without collecting context or contacting a provider.
+    pub(crate) fn for_owner(
+        profiles: &AiProfileCatalog,
+        credentials: &EphemeralCredentials,
+        owner: crate::workspace::AiPanelOwner,
         runtime: Arc<Runtime>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -540,6 +560,7 @@ impl AssistantPanel {
             cancellation: None,
             _job: None,
             ai_tasks: AiTasks::default(),
+            owner,
             local_cancel_notice: None,
             prompt,
             content_scroll,
@@ -743,7 +764,7 @@ impl AssistantPanel {
             return;
         }
         self.lose_agent_target(cx);
-        self.invalidate_request(cx);
+        self.clear_request_state();
         self.context.clear();
         self.host.clear();
         self.session_id.clear();
@@ -1132,10 +1153,10 @@ impl AssistantPanel {
         self.prompt.read(cx).value()
     }
 
-    fn invalidate_request(&mut self, cx: &mut Context<Self>) {
-        let was_running = self.busy && self.cancellation.is_some();
+    // Revoke only the request and its review. The caller owns the Agent
+    // transition, including confirmed steps and any unresolved remote effects.
+    fn clear_request_state(&mut self) {
         self.local_cancel_notice = None;
-        self.stop_agent(cx);
         self.request_revision = self.request_revision.wrapping_add(1);
         self.invalidate_response_reviews();
         if let Some(cancellation) = self.cancellation.take() {
@@ -1158,6 +1179,12 @@ impl AssistantPanel {
         self.diagnostic_plan = None;
         self.response_target = None;
         self.local_progress = None;
+    }
+
+    fn invalidate_request(&mut self, cx: &mut Context<Self>) {
+        let was_running = self.busy && self.cancellation.is_some();
+        self.stop_agent(cx);
+        self.clear_request_state();
         self.status = if was_running {
             Message::new(
                 "请求已修改，已请求取消上一次操作。请重新预览。",
@@ -1172,8 +1199,22 @@ impl AssistantPanel {
         cx.notify();
     }
 
+    fn admit_configuration(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.owner.current(cx) {
+            return true;
+        }
+        self.reject_stale_configuration(cx)
+    }
+
+    fn reject_stale_configuration(&mut self, cx: &mut Context<Self>) -> bool {
+        self.invalidate_request(cx);
+        self.status = crate::workspace::AiPanelOwner::stale_notice();
+        cx.notify();
+        false
+    }
+
     fn prepare(&mut self, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.busy || !self.admit_configuration(cx) {
             return;
         }
         // Any new attempt replaces the old review, including a failed attempt.
@@ -1357,17 +1398,14 @@ impl AssistantPanel {
                         .map(|value| Zeroizing::new((*value).to_owned()))
                         .collect();
                     let expected_profile = profile.clone();
-                    let revision = self.request_revision;
+                    let (revision, cancellation) = self.begin_request_operation();
                     let target = (self.host.clone(), self.session_id.clone());
-                    let cancellation = RequestCancellation::new();
-                    self.cancellation = Some(cancellation.clone());
                     self.prepared = None;
                     self.prepared_key = None;
                     self.preview = false;
                     // This task validates a directory only. A previous Ask's
                     // completed progress must not advertise a running CLI.
                     self.local_progress = None;
-                    self.busy = true;
                     self.status = Message::new(
                         "后台校验所选工作目录；完成后请审核完整目录与 SSH 片段。",
                         "Validating the selected working directory in the background; then review the full directory and SSH selection.",
@@ -1427,6 +1465,9 @@ impl AssistantPanel {
         resolved_key: Option<Zeroizing<String>>,
         cx: &mut Context<Self>,
     ) {
+        if !self.admit_configuration(cx) {
+            return;
+        }
         if !self.knowledge_request_is_current(cx) {
             self.invalidate_request(cx);
             self.status = knowledge_context::context_error_message(
@@ -1471,7 +1512,7 @@ impl AssistantPanel {
     }
 
     fn send(&mut self, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.busy || !self.admit_configuration(cx) {
             return;
         }
         if self.prepared.is_some() && !self.knowledge_request_is_current(cx) {
@@ -1490,11 +1531,8 @@ impl AssistantPanel {
         }
         let key = self.prepared_key.take();
         self.prepared_review_id = None;
-        let revision = self.request_revision;
+        let (revision, cancellation) = self.begin_request_operation();
         let response_target = (self.host.clone(), self.session_id.clone());
-        let cancellation = RequestCancellation::new();
-        self.cancellation = Some(cancellation.clone());
-        self.busy = true;
         self.status = Message::new("正在等待模型服务回复…", "Waiting for provider…");
         self.invalidate_response_reviews();
         self.response.clear();
@@ -1656,6 +1694,20 @@ impl AssistantPanel {
         cx.notify();
     }
 
+    fn admit_reply(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.owner.current(cx) {
+            return true;
+        }
+        if self.busy
+            && self.response_streaming
+            && !self.agent.mode
+            && self.owner.own_check_receipt(cx)
+        {
+            return true;
+        }
+        self.reject_stale_configuration(cx)
+    }
+
     fn observe_local_stage(
         &mut self,
         revision: u64,
@@ -1667,6 +1719,7 @@ impl AssistantPanel {
             || self.request_revision != revision
             || self.host != target.0
             || self.session_id != target.1
+            || !self.admit_reply(cx)
         {
             return;
         }
@@ -1712,6 +1765,27 @@ impl AssistantPanel {
             t(cx, "正在接收回复…", "Receiving response…").to_owned()
         } else {
             t(cx, "正在等待模型服务回复…", "Waiting for provider…").to_owned()
+        }
+    }
+
+    fn begin_request_operation(&mut self) -> (u64, RequestCancellation) {
+        // Validation, dispatch and retry can all share an unchanged draft.
+        // Each operation owns its own callbacks and late results.
+        self.request_revision = self.request_revision.wrapping_add(1);
+        let cancellation = RequestCancellation::new();
+        self.cancellation = Some(cancellation.clone());
+        self.busy = true;
+        (self.request_revision, cancellation)
+    }
+
+    fn cancel_request_listener(
+        &self,
+    ) -> impl Fn(&mut Self, &ClickEvent, &mut Window, &mut Context<Self>) + use<> {
+        let revision = self.request_revision;
+        move |panel, _, _, cx| {
+            if panel.busy && panel.request_revision == revision && !panel.agent.mode {
+                panel.cancel(cx);
+            }
         }
     }
 
@@ -1825,6 +1899,11 @@ impl AssistantPanel {
         {
             return;
         }
+        // A callback from a previous dispatch must never retire its successor.
+        // Once identity matches, even the final reply needs a live owner.
+        if !self.admit_reply(cx) {
+            return;
+        }
         if self.request_knowledge.is_some() && !self.knowledge_request_is_current(cx) {
             self.invalidate_request(cx);
             return;
@@ -1907,6 +1986,7 @@ impl AssistantPanel {
             || self.response_target.as_ref() != Some(target)
             || self.host != target.0
             || self.session_id != target.1
+            || !self.admit_reply(cx)
         {
             return false;
         }
@@ -2603,7 +2683,7 @@ impl AssistantPanel {
         if self.busy || self.agent_active() {
             return visual.accent;
         }
-        if self.preview {
+        if self.preview || self.status.translations() == agent::UNKNOWN_OUTCOME {
             return visual.warning;
         }
         // A past model answer can outlive a later operation on the target.
@@ -3726,17 +3806,7 @@ impl Render for AssistantPanel {
                     Button::new("assistant-cancel-request")
                         .ghost()
                         .label(t(cx, "取消请求", "Cancel request"))
-                        .on_click(cx.listener({
-                            let revision = self.request_revision;
-                            move |panel, _, _, cx| {
-                                if panel.busy
-                                    && panel.request_revision == revision
-                                    && !panel.agent.mode
-                                {
-                                    panel.cancel(cx);
-                                }
-                            }
-                        })),
+                        .on_click(cx.listener(self.cancel_request_listener())),
                 );
             }
             Some(bar)

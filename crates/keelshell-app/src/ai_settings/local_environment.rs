@@ -117,13 +117,32 @@ impl AiSettingsPanel {
         self.read_local_environment_with(crate::ai_request_options::environment, window, cx);
     }
 
+    #[cfg(test)]
+    pub(crate) fn count_environment_reads_for_test(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> usize {
+        let mut reads = 0;
+        self.read_local_environment_with(
+            |name| {
+                assert_eq!(name, "KEELSHELL_OWNED_WINDOW");
+                reads += 1;
+                Ok(Zeroizing::new("owned-window-env-value".into()))
+            },
+            window,
+            cx,
+        );
+        reads
+    }
+
     fn read_local_environment_with(
         &mut self,
         mut lookup: impl FnMut(&str) -> Result<Zeroizing<String>, AiError>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.saving || self.vault_busy() {
+        if self.saving || self.vault_busy() || !self.admit_configuration(cx) {
             return;
         }
         self.sync_editor(cx);

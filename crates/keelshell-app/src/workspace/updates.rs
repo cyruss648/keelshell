@@ -4,6 +4,24 @@ use super::*;
 use keelshell_core::UpdatePreferences;
 
 impl Workspace {
+    // Check history is opportunistic. Publishing it advances the shared epoch,
+    // so never interrupt an active request or a retiring worker in any window.
+    fn update_history_would_interrupt_ai(&self, cx: &App) -> bool {
+        let busy = |view: &Workspace, cx: &App| {
+            !view.assistant.read(cx).config_recovery_idle() || view.window_agent_busy(cx)
+        };
+        busy(self, cx)
+            || self
+                .app_windows
+                .read(cx)
+                .windows
+                .iter()
+                .any(|registration| {
+                    registration.id != self.window_id
+                        && registration.workspace.read_with(cx, busy).unwrap_or(false)
+                })
+    }
+
     pub(super) fn save_update_preferences(
         &mut self,
         mut preferences: UpdatePreferences,
@@ -63,6 +81,11 @@ impl Workspace {
             .is_some_and(|saved| saved >= seconds)
         {
             self.pending_update_check = None;
+            return;
+        }
+        if self.update_history_would_interrupt_ai(cx) {
+            // The periodic foreground poll will retry. An explicit settings
+            // transaction can still merge the latest timestamp as usual.
             return;
         }
         let mut candidate = self.state.clone();

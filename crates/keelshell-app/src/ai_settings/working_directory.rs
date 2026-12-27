@@ -58,7 +58,19 @@ impl AiSettingsPanel {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn choose_directory_for_test(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.choose_directory(window, cx);
+    }
+
     fn choose_directory(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.admit_configuration(cx) {
+            return;
+        }
         self.sync_editor(cx);
         let Some(owner) = self.selected else {
             return;
@@ -88,7 +100,7 @@ impl AiSettingsPanel {
             let _ = this.update_in(cx, |panel, window, cx| {
                 // A late native chooser cannot overwrite another profile/draft.
                 if panel.selected != Some(owner) || panel.revision != revision
-                    || panel.operation_revision != operation_revision { return; }
+                    || panel.operation_revision != operation_revision || !panel.admit_configuration(cx) { return; }
                 panel.operation = None;
                 match result {
                     Ok(Ok(Some(paths))) if paths.len() == 1 => {
@@ -109,6 +121,9 @@ impl AiSettingsPanel {
     }
 
     pub(super) fn start_directory_check(&mut self, cx: &mut Context<Self>) {
+        if !self.admit_configuration(cx) {
+            return;
+        }
         self.sync_editor(cx);
         if self.vault_prompt.is_some() {
             return;
@@ -179,6 +194,7 @@ impl AiSettingsPanel {
         if self.selected != Some(owner)
             || self.revision != revision
             || self.operation_revision != operation_revision
+            || !self.admit_configuration(cx)
         {
             return;
         }

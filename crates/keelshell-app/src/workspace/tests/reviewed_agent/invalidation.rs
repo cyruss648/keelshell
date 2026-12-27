@@ -308,10 +308,12 @@ async fn reviewed_agent_user_invalidation_revokes_paused_write_in_current_turn(
         .checked("foreground-held production invalidation and independent full readback");
         cx.run_until_parked();
         if matches!(invalidation, Invalidation::AskMode) {
-            assert!(
-                p.read_with(cx, |p, _| p.agent_snapshot_for_test())
-                    .is_none()
-            );
+            p.read_with(cx, |p, cx| {
+                assert!(p.agent_snapshot_for_test().is_none());
+                let status = p.agent_status_for_test(cx);
+                assert!(status.contains("结果未知") || status.contains("unknown"));
+                assert_eq!(p.status_tone(cx), crate::design::palette(cx).warning);
+            });
         } else {
             assert_eq!(phase(&p, cx), AgentPhase::OutcomeUnknown);
             assert_eq!(

@@ -113,3 +113,21 @@ python3 -B scripts/check_local_agent_cli.py --codex "$CODEX_BIN" --claude "$CLAU
 普通回答要求按增量重建，首段后取消要求已收到正文，提前取消要求推理响应为零字节。
 这些条件不能互相替代。后续改造还需覆盖 Agent 停止时的面板清理、
 未编辑问题时的旧取消按钮，以及跨窗保存后的配置失效。
+
+## 提交后的原生门禁
+
+提交 `af5ba844487c10817dd28844d1c5ee156d1d0f44` 的三组作业复核完成，共 6 项通过、1 项附加预检跳过。
+
+| 原生运行器 | Rust 通过 | 忽略 | 附加检查 |
+| --- | ---: | ---: | --- |
+| [macOS 26](https://github.com/cyruss648/keelshell/actions/runs/52065145754/job/160986928720) | 3,756 | 89 | OpenSSH 互通和转发 |
+| [Ubuntu 24.04](https://github.com/cyruss648/keelshell/actions/runs/52065145754/job/160986928792) | 3,746 | 90 | OpenSSH 互通和转发 |
+| [Windows 2025 x64](https://github.com/cyruss648/keelshell/actions/runs/52065145754/job/160986928855) | 3,725 | 87 | 实装客户端和进程清理 |
+| [Windows ARM64](https://github.com/cyruss648/keelshell/actions/runs/52065145754/job/160986928472) | 专项 | 专项 | 7 项 GPUI 与 2 项 IPC |
+
+Windows 两架构各核对 138 项 AI 专项、8 项实装回环、1 项认证拒绝和 2 项响应头前取消。
+[OpenSSH 监控](https://github.com/cyruss648/keelshell/actions/runs/52065145284/job/160986926760)
+与[系统监控](https://github.com/cyruss648/keelshell/actions/runs/52065145828/job/160986928241)分别通过。
+核验汇总摘要 `ec49fa0d2c55e359c214de92baa9ad5ad61c7e7eac25f722e48d751e81077432`。
+上述实装数据只涵盖当时检查的请求字段。嵌套工具声明与审核正文的逐字绑定见
+[第 19 轮](2026-12-27-ai-window-and-request-retirement.md#实装客户端的嵌套工具声明)。

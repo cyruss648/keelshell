@@ -6,6 +6,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "support/local_agent_codex.rs"]
+mod codex_fixture;
+
 use std::{
     io::{Read, Write},
     net::{TcpListener, TcpStream},
@@ -1388,6 +1391,27 @@ async fn integration_cases() {
         Phase::End,
         Some(2),
     );
+    mark(
+        Some(LocalAgentKind::Codex),
+        Stage::Probe,
+        Phase::Begin,
+        Some(3),
+    );
+    let unsafe_catalog = Fixture::new(LocalAgentKind::Codex, "-bad-catalog");
+    assert_eq!(
+        unsafe_catalog.ask("reject unsafe catalog").await.err(),
+        Some(LocalAgentError::IsolationUnsupported)
+    );
+    // The file itself is valid. Only the loaded-model report was changed.
+    // Prove we reached that probe and never started a credentialed Ask.
+    std::fs::remove_file(unsafe_catalog.root.path().join("bad-report-sent")).unwrap();
+    unsafe_catalog.assert_clean();
+    mark(
+        Some(LocalAgentKind::Codex),
+        Stage::Probe,
+        Phase::End,
+        Some(3),
+    );
     Box::pin(saved_knowledge_context_admission_cases()).await;
     mark(None, Stage::Controller, Phase::End, None);
     println!(
@@ -1983,6 +2007,7 @@ fn fixture(arguments: &[String]) {
     let future = filename.contains("future");
     let claude_version = if future { "2.1.286" } else { "2.1.285" };
     if arguments == ["--version"] {
+        codex_fixture::assert_probe_without_credentials();
         if claude {
             println!("{claude_version} (Claude Code)");
         } else {
@@ -1992,15 +2017,44 @@ fn fixture(arguments: &[String]) {
         return;
     }
     if arguments.iter().any(|argument| argument == "--help") {
+        codex_fixture::assert_probe_without_credentials();
         println!(
             "--json --ephemeral --ignore-user-config --ignore-rules --skip-git-repo-check --bare --output-format --tools --disallowedTools --strict-mcp-config --mcp-config --disable-slash-commands --setting-sources --settings --permission-mode --permission-prompts --no-session-persistence --max-turns"
         );
         return;
     }
-    if arguments
+    let features = arguments
         .windows(2)
-        .any(|fields| fields == ["features", "list"])
-    {
+        .any(|fields| fields == ["features", "list"]);
+    let models = arguments
+        .windows(2)
+        .any(|fields| fields == ["debug", "models"]);
+    if features || models {
+        codex_fixture::assert_probe_without_credentials();
+        assert!(!claude && features != models);
+    }
+    if !claude {
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        let expected_models: &[&str] = if filename.contains("review-probe") {
+            &["fixture-model", "capability-probe-only"]
+        } else {
+            &["fixture-selected-model"]
+        };
+        let catalog =
+            codex_fixture::checked_catalog(arguments, &home, expected_models, features || models);
+        if models {
+            if filename.contains("bad-catalog") {
+                let mut unsafe_report: Value = serde_json::from_slice(&catalog).unwrap();
+                unsafe_report["models"][0]["shell_type"] = json!("unified_exec");
+                serde_json::to_writer(std::io::stdout(), &unsafe_report).unwrap();
+                std::fs::write(executable.parent().unwrap().join("bad-report-sent"), []).unwrap();
+            } else {
+                std::io::stdout().write_all(&catalog).unwrap();
+            }
+            return;
+        }
+    }
+    if features {
         for name in [
             "hooks",
             "shell_tool",
@@ -2020,6 +2074,8 @@ fn fixture(arguments: &[String]) {
             "shell_snapshot",
             "skill_mcp_dependency_install",
             "remote_plugin",
+            "sleep_tool",
+            "api_key_model_discovery",
         ] {
             println!(
                 "{name} stable {}",
@@ -2030,6 +2086,7 @@ fn fixture(arguments: &[String]) {
                 }
             );
         }
+        println!("skip_host_skill_discovery stable true");
         println!(
             "code_mode_host stable {}",
             if filename.contains("unsafe-host") {
@@ -2039,6 +2096,9 @@ fn fixture(arguments: &[String]) {
             }
         );
         return;
+    }
+    if filename.contains("bad-catalog") {
+        std::fs::write(executable.parent().unwrap().join("unexpected-ask"), []).unwrap();
     }
     assert_policy(arguments, claude);
     let mut input = String::new();

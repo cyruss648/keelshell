@@ -464,7 +464,7 @@ impl Render for AiSettingsPanel {
                             .text_xs()
                             .whitespace_normal()
                             .text_color(rgb(visual.accent))
-                            .child(self.status.render(cx)),
+                            .child(self.status_text(cx)),
                     )
                     .child(
                         // Validation feedback wraps within the remaining space;

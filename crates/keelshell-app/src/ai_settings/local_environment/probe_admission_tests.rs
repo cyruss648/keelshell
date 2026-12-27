@@ -463,9 +463,15 @@ pub(super) fn assert_probe_invocations(agent: AiLocalAgent, rows: &[serde_json::
         .collect::<Vec<_>>();
     assert_eq!(
         calls.len(),
-        if agent == AiLocalAgent::Codex { 3 } else { 2 }
+        if agent == AiLocalAgent::Codex { 4 } else { 2 }
     );
     assert_eq!(calls[0], ["--version"]);
+    assert!(
+        calls
+            .iter()
+            .flatten()
+            .all(|arg| !arg.contains("provider.example"))
+    );
     match agent {
         AiLocalAgent::ClaudeCode => assert_eq!(calls[1], ["--help"]),
         AiLocalAgent::Codex => {
@@ -473,13 +479,35 @@ pub(super) fn assert_probe_invocations(agent: AiLocalAgent, rows: &[serde_json::
             let policy = calls[2]
                 .strip_suffix(&["features", "list"])
                 .unwrap_or_else(|| panic!("capability query"));
+            assert_eq!(calls[3].strip_suffix(&["debug", "models"]), Some(policy));
             let (pairs, remainder) = policy.as_chunks::<2>();
             assert!(remainder.is_empty());
             assert!(
                 pairs
                     .iter()
-                    .all(|pair| matches!(pair[0], "--disable" | "-c"))
+                    .all(|pair| matches!(pair[0], "--disable" | "-c")
+                        || *pair == ["--enable", "skip_host_skill_discovery"])
             );
+            for feature in ["sleep_tool", "api_key_model_discovery"] {
+                assert!(pairs.contains(&["--disable", feature]));
+            }
+            assert!(pairs.contains(&["--enable", "skip_host_skill_discovery"]));
+            assert!(policy.contains(&"tools.experimental_request_user_input.enabled=false"));
+            assert!(
+                policy
+                    .iter()
+                    .any(|arg| arg.starts_with("model_catalog_json="))
+            );
+            let mut providers = policy
+                .iter()
+                .filter(|arg| arg.starts_with("model_providers."));
+            assert!(
+                providers
+                    .next()
+                    .is_some_and(|arg| arg.starts_with("model_providers.keelshell_ask=")
+                        && arg.contains("base_url=\"http://127.0.0.1:0/v1\""))
+            );
+            assert!(providers.next().is_none());
             assert!(policy.contains(&"permissions.keelshell_ask.network.enabled=false"));
         }
     }

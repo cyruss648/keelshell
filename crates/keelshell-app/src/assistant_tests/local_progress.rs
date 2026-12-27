@@ -17,6 +17,606 @@ fn begin(panel: &mut AssistantPanel) -> (u64, (String, String)) {
     (revision, target)
 }
 
+// Drive production GPUI controls and request state without contacting a
+// provider. Only the owned directory check runs on a live Tokio worker.
+mod agent_retirement {
+    use super::*;
+    use gpui_kit::{App, MouseButton};
+    use keelshell_ai::{AgentOutcome, AgentPhase};
+    use keelshell_core::{AiBackend, AiLocalAgent, AiLocalAgentWorkingDirectory};
+    use uuid::Uuid;
+
+    const STOP: &str = "assistant-stop-agent";
+    const EDIT: &str = "assistant-edit-agent-question";
+
+    fn park_worker(p: &mut AssistantPanel) {
+        // Never poll this runtime. send() reserves a real tracked operation
+        // and installs the real observer, but no HTTP or CLI work can start.
+        p.runtime = Arc::new(
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap(),
+        );
+    }
+
+    fn prepare_agent(
+        p: &mut AssistantPanel,
+        cx: &mut Context<AssistantPanel>,
+    ) -> (Uuid, RequestCancellation) {
+        p.agent.mode = true;
+        p.prepare(cx);
+        let id = p.agent_snapshot_for_test().unwrap().0;
+        assert!(p.agent_target_requested(id));
+        let grant = RequestCancellation::new();
+        p.agent_target_accepted(id, Some(grant.clone()), cx);
+        assert!(p.agent.target_admitted);
+        (id, grant)
+    }
+
+    fn lose_handle(
+        p: &mut AssistantPanel,
+        id: Uuid,
+        grant: &RequestCancellation,
+        cx: &mut Context<AssistantPanel>,
+    ) {
+        // maintain_agent drops the old SSH handle's AgentState first. The
+        // replacement retains the same visible host and terminal entity ID.
+        grant.cancel();
+        p.agent_target_lost(id, cx);
+    }
+
+    fn assert_revoked(p: &AssistantPanel) {
+        assert!(!p.busy && !p.preview && !p.response_streaming);
+        assert!(p.cancellation.is_none() && p._job.is_none() && p.local_cancel_notice.is_none());
+        assert!(
+            p.response.is_empty() && p.response_target.is_none() && p.response_filter.is_none()
+        );
+        assert!(!p.response_reveal_pending && p.local_progress.is_none());
+        assert!(p.prepared.is_none() && p.prepared_key.is_none() && p.prepared_review_id.is_none());
+        assert!(p.request_knowledge.is_none() && p.agent.round.is_none());
+        assert!(!p.agent.target_admitted && p.agent.backend.is_none());
+    }
+
+    fn interrupt_stream(lost: bool, cx: &mut TestAppContext) {
+        let (handle, panel) = mount(cx);
+        for local in [true, false] {
+            cx.update_window(handle, |_, window, cx| {
+                let (id, grant, token, revision, response, target) = panel.update(cx, |p, cx| {
+                    park_worker(p);
+                    if local {
+                        p.set_profile(
+                            Some(local_profile(AiLocalAgent::Codex)),
+                            Some(Zeroizing::new("owned-key".into())),
+                            cx,
+                        );
+                    } else {
+                        p.set_profile(Some(profile("API")), None, cx);
+                    }
+                    let (id, grant) = prepare_agent(p, cx);
+                    p.send(cx);
+                    let revision = p.request_revision;
+                    let target = (p.host.clone(), p.session_id.clone());
+                    if local {
+                        p.observe_local_stage(revision, &target, LocalAskStage::CliAdmitted, cx);
+                        assert!(p.append_local_response_delta(
+                            revision,
+                            &target,
+                            "partial owned-",
+                            cx
+                        ));
+                        assert_eq!(
+                            p.local_progress.as_ref().unwrap().facts,
+                            [LocalAskStage::CliAdmitted]
+                        );
+                    } else {
+                        assert!(p.append_response_delta(revision, &target, "partial", cx));
+                    }
+                    assert!(p.response.contains("partial") && p.response_filter.is_some());
+                    assert!(p.response_streaming && p.agent.round == Some(1) && p._job.is_some());
+                    (
+                        id,
+                        grant,
+                        p.cancellation.clone().unwrap(),
+                        revision,
+                        p.response_revision,
+                        target,
+                    )
+                });
+                window.render_frame(cx);
+                if lost {
+                    panel.update(cx, |p, cx| lose_handle(p, id, &grant, cx));
+                } else {
+                    window.click(STOP, cx);
+                }
+                panel.update(cx, |p, cx| {
+                    let phase = if lost {
+                        AgentPhase::TargetLost
+                    } else {
+                        AgentPhase::Stopped
+                    };
+                    assert_eq!(p.agent_snapshot_for_test(), Some((id, phase, 0, 1)));
+                    assert!(grant.is_cancelled() && token.is_cancelled());
+                    assert_revoked(p);
+                    assert_ne!(p.request_revision, revision);
+                    assert_ne!(p.response_revision, response);
+                    assert_eq!((&p.host, &p.session_id), (&target.0, &target.1));
+                    assert!(p.prompt.read(cx).is_editable());
+                    assert!(
+                        !p.config_recovery_idle(),
+                        "the cancelled operation is still parked"
+                    );
+                    let status = p.status.clone();
+                    p.finish_local_reply(revision, target.clone(), Ok("late".into()), true, cx);
+                    assert_eq!(status, p.status);
+                    assert_revoked(p);
+                });
+                window.render_frame(cx);
+                assert!(window.try_find("assistant-request-bar").is_none());
+                panel.update(cx, |p, cx| {
+                    let (next, grant) = prepare_agent(p, cx);
+                    assert_ne!(next, id);
+                    p.send(cx);
+                    let status = p.status.clone();
+                    assert!(!p.append_local_response_delta(revision, &target, "late", cx));
+                    p.observe_local_stage(revision, &target, LocalAskStage::CliAdmitted, cx);
+                    p.finish_reply(revision, target, Ok("late".into()), cx);
+                    p.agent_target_lost(id, cx);
+                    let stale_grant = RequestCancellation::new();
+                    p.agent_target_accepted(id, Some(stale_grant.clone()), cx);
+                    assert!(stale_grant.is_cancelled() && !grant.is_cancelled());
+                    assert_eq!(
+                        p.agent_snapshot_for_test(),
+                        Some((next, AgentPhase::ModelRunning, 0, 1))
+                    );
+                    assert!(p.busy && p.response.is_empty() && p.status == status);
+                    assert!(
+                        p.local_progress
+                            .as_ref()
+                            .is_none_or(|progress| progress.facts.is_empty())
+                    );
+                    p.invalidate_request(cx);
+                    park_worker(p);
+                    assert!(p.config_recovery_idle());
+                });
+            })
+            .unwrap();
+        }
+    }
+
+    #[gpui_kit::test]
+    fn stop_discards_partial_stream_and_old_receipts(cx: &mut TestAppContext) {
+        interrupt_stream(false, cx);
+    }
+
+    #[gpui_kit::test]
+    fn replaced_handle_discards_partial_stream_and_old_receipts(cx: &mut TestAppContext) {
+        interrupt_stream(true, cx);
+    }
+
+    #[gpui_kit::test]
+    async fn stopped_stream_rechecks_directory_and_rejected_target_cancels_that_check(
+        cx: &mut TestAppContext,
+    ) {
+        let (handle, panel) = mount(cx);
+        let root = tempfile::tempdir().unwrap();
+        panel.update(cx, |p, cx| {
+            let mut profile = local_profile(AiLocalAgent::ClaudeCode);
+            if let AiBackend::LocalAgent {
+                working_directory, ..
+            } = &mut profile.backend
+            {
+                *working_directory = AiLocalAgentWorkingDirectory::Selected {
+                    path: owned_selected_directory_path(root.path())
+                        .to_string_lossy()
+                        .into_owned(),
+                };
+            }
+            p.set_profile(Some(profile), Some(Zeroizing::new("owned-key".into())), cx);
+            prepare_agent(p, cx);
+            assert!(p.checking_working_directory());
+        });
+        cx.wait_for(handle, Duration::from_secs(5), |_, cx| !panel.read(cx).busy)
+            .await;
+        cx.update_window(handle, |_, window, cx| {
+            panel.update(cx, |p, cx| {
+                assert!(p.prepared_review_id.is_some() && p.prepared_key.is_some());
+                park_worker(p);
+                p.send(cx);
+                assert!(p.response_streaming && p.local_progress.is_some());
+            });
+            window.render_frame(cx);
+            window.click(STOP, cx);
+            panel.update(cx, |p, cx| {
+                p.prepare(cx);
+                assert!(p.checking_working_directory());
+                assert_eq!(
+                    p.request_headline(cx),
+                    crate::i18n::t(cx, "正在校验工作目录…", "Checking working directory…")
+                );
+                let id = p.agent_snapshot_for_test().unwrap().0;
+                let token = p.cancellation.clone().unwrap();
+                let revision = p.request_revision;
+                p.agent_target_accepted(id, None, cx);
+                assert!(token.is_cancelled());
+                assert_ne!(p.request_revision, revision);
+                assert_revoked(p);
+                assert_eq!(
+                    p.agent_snapshot_for_test(),
+                    Some((id, AgentPhase::TargetLost, 0, 0))
+                );
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn target_refusal_or_loss_revokes_the_complete_unsent_review(cx: &mut TestAppContext) {
+        let (_, panel) = mount(cx);
+        let stops = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let observed = stops.clone();
+        let _subscription = cx.update(|cx| {
+            cx.subscribe(&panel, move |_, event: &AssistantEvent, _| {
+                if let AssistantEvent::AgentStop { run_id } = event {
+                    observed.lock().unwrap().push(*run_id);
+                }
+            })
+        });
+        let ids = panel.update(cx, |p, cx| {
+            p.set_profile(
+                Some(local_profile(AiLocalAgent::Codex)),
+                Some(Zeroizing::new("owned-key".into())),
+                cx,
+            );
+            p.agent.mode = true;
+            [false, true].map(|accepted| {
+                p.prepare(cx);
+                let id = p.agent_snapshot_for_test().unwrap().0;
+                assert!(
+                    p.preview
+                        && p.prepared_review_id.is_some()
+                        && p.prepared_key.is_some()
+                        && p.request_knowledge.is_some()
+                );
+                let grant = RequestCancellation::new();
+                if accepted {
+                    p.agent_target_accepted(id, Some(grant.clone()), cx);
+                    lose_handle(p, id, &grant, cx);
+                } else {
+                    grant.cancel();
+                    p.agent_target_accepted(id, Some(grant), cx);
+                }
+                assert_revoked(p);
+                assert_eq!(
+                    p.agent_snapshot_for_test(),
+                    Some((id, AgentPhase::TargetLost, 0, 0))
+                );
+                id
+            })
+        });
+        // Full session retirement after a rejected/lost run must not emit
+        // another AgentStop for an already retired backend.
+        panel.update(cx, |p, cx| p.invalidate_session("session-A", cx));
+        cx.run_until_parked();
+        assert_eq!(*stops.lock().unwrap(), ids);
+    }
+
+    #[gpui_kit::test]
+    fn interruption_keeps_confirmed_steps_and_unknown_effects(cx: &mut TestAppContext) {
+        const COMMAND: &str =
+            r#"{"explanation":"inspect","action":{"kind":"command","command":"fixture"}}"#;
+        let (handle, panel) = mount(cx);
+        let known = AgentOutcome::Completed {
+            exit_status: Some(0),
+            output: "confirmed".into(),
+        };
+        for control in [Some(STOP), Some(EDIT), None] {
+            cx.update_window(handle, |_, window, cx| {
+                let (id, grant) = panel.update(cx, |p, cx| {
+                    park_worker(p);
+                    prepare_agent(p, cx)
+                });
+                for first in [true, false] {
+                    panel.update(cx, |p, cx| {
+                        if !first {
+                            p.prepare(cx);
+                        }
+                        p.send(cx);
+                        p.receive_review_response_for_test(COMMAND.into(), cx);
+                    });
+                    window.render_frame(cx);
+                    window.click("agent-approve-action", cx);
+                    let action = panel
+                        .read(cx)
+                        .agent
+                        .run
+                        .as_ref()
+                        .unwrap()
+                        .pending_step()
+                        .unwrap()
+                        .id();
+                    if first {
+                        panel.update(cx, |p, cx| {
+                            p.agent_action_finished(id, action, known.clone(), cx)
+                        });
+                        continue;
+                    }
+                    window.render_frame(cx);
+                    if let Some(control) = control {
+                        window.click(control, cx);
+                    } else {
+                        panel.update(cx, |p, cx| lose_handle(p, id, &grant, cx));
+                    }
+                    panel.update(cx, |p, cx| {
+                        let phase = if control.is_some() {
+                            AgentPhase::OutcomeUnknown
+                        } else {
+                            AgentPhase::TargetLost
+                        };
+                        assert_eq!(p.agent_snapshot_for_test(), Some((id, phase, 2, 2)));
+                        assert!(grant.is_cancelled());
+                        let status = p.status.clone();
+                        assert!(status.translations().1.contains("unknown"));
+                        p.agent_action_finished(id, action, known.clone(), cx);
+                        let steps = p.agent.run.as_ref().unwrap().steps();
+                        assert_eq!(steps[0].outcome(), Some(&known));
+                        assert_eq!(steps[1].outcome(), Some(&AgentOutcome::Unknown));
+                        assert_eq!(p.status, status);
+                        assert_revoked(p);
+                    });
+                }
+            })
+            .unwrap();
+        }
+    }
+
+    fn click_painted(
+        position: gpui_kit::Point<gpui_kit::Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        for input in [
+            gpui_kit::MouseDownEvent {
+                button: MouseButton::Left,
+                position,
+                click_count: 1,
+                ..Default::default()
+            }
+            .to_platform_input(),
+            gpui_kit::MouseUpEvent {
+                button: MouseButton::Left,
+                position,
+                click_count: 1,
+                ..Default::default()
+            }
+            .to_platform_input(),
+        ] {
+            window.dispatch_event(input, cx);
+        }
+    }
+
+    fn check_painted_control(control: &'static str, cx: &mut TestAppContext) {
+        enum Destination {
+            SameRun,
+            NewRun,
+            Ask,
+            CompletedAsk,
+            Terminal,
+        }
+        let (handle, panel) = mount_with_size(cx, 1024., 1440.);
+        for destination in [
+            Destination::SameRun,
+            Destination::NewRun,
+            Destination::Ask,
+            Destination::CompletedAsk,
+            Destination::Terminal,
+        ] {
+            cx.update_window(handle, |_, window, cx| {
+                let (id, grant) = panel.update(cx, |p, cx| {
+                    p.invalidate_request(cx);
+                    park_worker(p);
+                    prepare_agent(p, cx)
+                });
+                window.render_frame(cx);
+                let position = window.find(control).bounds().center();
+                // Keep the rendered listeners through an intervening state
+                // change. The same-run case proves the pointer path is live.
+                match destination {
+                    Destination::SameRun => {
+                        panel.update(cx, |p, cx| p.send(cx));
+                        click_painted(position, window, cx);
+                        let p = panel.read(cx);
+                        assert_eq!(
+                            p.agent_snapshot_for_test(),
+                            Some((id, AgentPhase::Stopped, 0, 1))
+                        );
+                        assert!(grant.is_cancelled() && p.prompt.read(cx).is_editable());
+                        assert!(!p.busy);
+                        return;
+                    }
+                    Destination::Terminal => {
+                        panel.update(cx, |p, cx| lose_handle(p, id, &grant, cx))
+                    }
+                    Destination::NewRun => panel.update(cx, |p, cx| {
+                        lose_handle(p, id, &grant, cx);
+                        let (next, _) = prepare_agent(p, cx);
+                        assert_ne!(id, next);
+                        p.send(cx);
+                        assert!(p.busy && p.agent_active());
+                    }),
+                    Destination::Ask | Destination::CompletedAsk => {
+                        let ask = window.find("assistant-mode-ask");
+                        assert!(ask.visible());
+                        click_painted(ask.bounds().center(), window, cx);
+                        panel.update(cx, |p, cx| {
+                            assert!(!p.agent.mode);
+                            p.prepare(cx);
+                            p.send(cx);
+                            assert!(p.busy);
+                            if matches!(destination, Destination::CompletedAsk) {
+                                p.receive_review_response_for_test("ordinary answer".into(), cx);
+                                assert!(p.can_copy_response(p.response_revision));
+                            }
+                        });
+                    }
+                }
+                let snapshot = |p: &AssistantPanel| {
+                    (
+                        p.request_revision,
+                        p.response_revision,
+                        p.agent_snapshot_for_test(),
+                        p.status.clone(),
+                        p.busy,
+                        p.response.clone(),
+                        p.question_reveal_pending,
+                    )
+                };
+                let before = snapshot(panel.read(cx));
+                let pending = panel.read(cx).cancellation.clone();
+                click_painted(position, window, cx);
+                assert_eq!(snapshot(panel.read(cx)), before);
+                assert!(pending.is_none_or(|token| !token.is_cancelled()));
+            })
+            .unwrap();
+        }
+    }
+
+    #[gpui_kit::test]
+    fn painted_stop_only_interrupts_its_live_run(cx: &mut TestAppContext) {
+        check_painted_control(STOP, cx);
+    }
+
+    #[gpui_kit::test]
+    fn painted_stop_and_edit_only_interrupts_its_live_run(cx: &mut TestAppContext) {
+        check_painted_control(EDIT, cx);
+    }
+}
+
+// Exercise the real dispatch and cancellation handlers without polling a CLI.
+fn park_send(
+    panel: &mut AssistantPanel,
+    cx: &mut Context<AssistantPanel>,
+) -> Arc<tokio::runtime::Runtime> {
+    assert!(matches!(
+        panel.prepared,
+        Some(PreparedAssistantRequest::Local(_))
+    ));
+    let parked = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let runtime = std::mem::replace(&mut panel.runtime, Arc::new(parked));
+    panel.send(cx);
+    assert!(panel.busy && panel.response_streaming);
+    std::mem::replace(&mut panel.runtime, runtime)
+}
+
+#[gpui_kit::test]
+async fn cancel_from_directory_check_cannot_stop_the_reviewed_ask(cx: &mut TestAppContext) {
+    use keelshell_core::{AiBackend, AiLocalAgent, AiLocalAgentWorkingDirectory};
+    let root = tempfile::tempdir().unwrap();
+    let (handle, panel) = mount(cx);
+    let obsolete = panel.update(cx, |p, cx| {
+        let mut profile = local_profile(AiLocalAgent::Codex);
+        let AiBackend::LocalAgent {
+            working_directory, ..
+        } = &mut profile.backend
+        else {
+            panic!("expected a local profile");
+        };
+        *working_directory = AiLocalAgentWorkingDirectory::Selected {
+            path: owned_selected_directory_path(root.path())
+                .to_string_lossy()
+                .into_owned(),
+        };
+        p.set_profile(
+            Some(profile),
+            Some(Zeroizing::new("fixture-key".into())),
+            cx,
+        );
+        p.prepare(cx);
+        assert!(p.checking_working_directory());
+        p.cancel_request_listener()
+    });
+    cx.wait_for(handle, Duration::from_secs(5), |_, cx| !panel.read(cx).busy)
+        .await;
+    let queued = cx
+        .update_window(handle, |_, window, cx| {
+            panel.update(cx, |p, cx| {
+                let queued = park_send(p, cx);
+                let token = p.cancellation.clone().unwrap();
+                let current = p.cancel_request_listener();
+                obsolete(p, &Default::default(), window, cx);
+                assert!(p.busy && p.response_streaming && !token.is_cancelled());
+                current(p, &Default::default(), window, cx);
+                assert!(!p.busy && token.is_cancelled() && p.local_cancel_notice.is_some());
+                queued
+            })
+        })
+        .unwrap();
+    drop(queued);
+    cx.wait_for(handle, Duration::from_secs(5), |_, cx| {
+        let p = panel.read(cx);
+        p.config_recovery_idle() && p.local_cancel_notice.is_none()
+    })
+    .await;
+}
+
+#[gpui_kit::test]
+async fn cancel_and_reply_from_failed_ask_cannot_replace_unchanged_retry(cx: &mut TestAppContext) {
+    let (handle, panel) = mount(cx);
+    let (obsolete, revision, target, queued) = panel.update(cx, |p, cx| {
+        p.set_profile(
+            Some(local_profile(keelshell_core::AiLocalAgent::Codex)),
+            Some(Zeroizing::new("fixture-key".into())),
+            cx,
+        );
+        p.prepare(cx);
+        let queued = park_send(p, cx);
+        (
+            p.cancel_request_listener(),
+            p.request_revision,
+            (p.host.clone(), p.session_id.clone()),
+            queued,
+        )
+    });
+    drop(queued);
+    cx.wait_for(handle, Duration::from_secs(5), |_, cx| {
+        panel.read(cx).config_recovery_idle()
+    })
+    .await;
+    let queued = cx
+        .update_window(handle, |_, window, cx| {
+            panel.update(cx, |p, cx| {
+                assert!(!p.response_streaming && p.response.is_empty());
+                p.prepare(cx);
+                let queued = park_send(p, cx);
+                let token = p.cancellation.clone().unwrap();
+                let current = p.cancel_request_listener();
+                obsolete(p, &Default::default(), window, cx);
+                assert!(p.busy && !token.is_cancelled());
+                assert!(!p.observe_local_text(
+                    revision,
+                    &target,
+                    LocalAskTextEvent::Delta("obsolete".into()),
+                    cx
+                ));
+                p.finish_local_reply(revision, target, Ok("obsolete".into()), true, cx);
+                assert!(p.busy && p.response_streaming && p.response.is_empty());
+                current(p, &Default::default(), window, cx);
+                assert!(!p.busy && token.is_cancelled() && p.local_cancel_notice.is_some());
+                queued
+            })
+        })
+        .unwrap();
+    drop(queued);
+    cx.wait_for(handle, Duration::from_secs(5), |_, cx| {
+        let p = panel.read(cx);
+        p.config_recovery_idle() && p.local_cancel_notice.is_none()
+    })
+    .await;
+}
+
 #[gpui_kit::test]
 async fn local_ask_disconnected_before_first_poll_releases_the_window_without_claiming_cleanup(
     cx: &mut TestAppContext,
@@ -135,6 +735,116 @@ async fn local_ask_cleanup_survives_observer_loss_and_overlapping_cancelled_requ
         assert_eq!(panel.session_id, "session-B");
         assert!(panel.response.is_empty() && panel.response_target.is_none());
     });
+}
+
+// Preserve the original operation identity even when a retry uses the same
+// host, session, profile and draft. The parked runtime cannot poll its worker.
+pub(crate) struct ParkedSharedAsk {
+    _runtime: Arc<tokio::runtime::Runtime>,
+    revision: u64,
+    target: (String, String),
+    local: bool,
+    token: RequestCancellation,
+}
+
+impl AssistantPanel {
+    pub(crate) fn open_knowledge_review_for_test(&mut self, cx: &mut Context<Self>) {
+        self.build_knowledge_preview(cx);
+    }
+
+    pub(crate) fn park_shared_ask_for_test(&mut self, cx: &mut Context<Self>) -> ParkedSharedAsk {
+        let review = self.prepare_ask_for_test(cx).expect("full Ask review");
+        let local = matches!(self.prepared, Some(PreparedAssistantRequest::Local(_)));
+        let runtime = self.confirm_ask_parked_for_test(review, cx);
+        assert!(self.busy && self.response_streaming && !self.agent.mode);
+        let ask = ParkedSharedAsk {
+            _runtime: runtime,
+            revision: self.request_revision,
+            target: (self.host.clone(), self.session_id.clone()),
+            local,
+            token: self.cancellation.clone().expect("live Ask token"),
+        };
+        if local {
+            self.observe_local_stage(ask.revision, &ask.target, LocalAskStage::CliAdmitted, cx);
+            assert!(
+                self.response_target.is_none(),
+                "first local text binds the target"
+            );
+        } else {
+            assert_eq!(self.response_target.as_ref(), Some(&ask.target));
+        }
+        ask.assert_live(self);
+        ask
+    }
+}
+
+impl ParkedSharedAsk {
+    pub(crate) fn stage(&self, p: &mut AssistantPanel, cx: &mut Context<AssistantPanel>) {
+        assert!(self.local);
+        p.observe_local_stage(
+            self.revision,
+            &self.target,
+            LocalAskStage::InputDelivered,
+            cx,
+        );
+    }
+
+    pub(crate) fn delta(&self, p: &mut AssistantPanel, cx: &mut Context<AssistantPanel>) -> bool {
+        if self.local {
+            p.observe_local_text(
+                self.revision,
+                &self.target,
+                LocalAskTextEvent::Delta("partial".into()),
+                cx,
+            )
+        } else {
+            p.append_response_delta(self.revision, &self.target, "partial", cx)
+        }
+    }
+
+    pub(crate) fn finish(&self, p: &mut AssistantPanel, cx: &mut Context<AssistantPanel>) {
+        let text = "```sh\necho reviewed\n```".to_owned();
+        if self.local {
+            p.finish_local_reply(self.revision, self.target.clone(), Ok(text), true, cx);
+        } else {
+            p.finish_reply(self.revision, self.target.clone(), Ok(text), cx);
+        }
+    }
+
+    pub(crate) fn assert_live(&self, p: &AssistantPanel) {
+        assert_eq!(p.request_revision, self.revision);
+        assert!(!self.token.is_cancelled() && p.busy && p.response_streaming && p._job.is_some());
+        assert!(p.response.is_empty() && p.suggestions.is_empty());
+        if self.local {
+            let progress = p.local_progress.as_ref().expect("current local progress");
+            assert_eq!(progress.facts, [LocalAskStage::CliAdmitted]);
+            assert!(progress.outcome.is_none());
+        }
+    }
+
+    pub(crate) fn assert_retired(&self, p: &AssistantPanel) {
+        assert!(self.token.is_cancelled());
+        assert_ne!(p.request_revision, self.revision);
+        assert!(!p.busy && !p.response_streaming && !p.preview);
+        assert!(p.cancellation.is_none() && p._job.is_none() && p.local_progress.is_none());
+        assert!(p.local_cancel_notice.is_none() && p.response_filter.is_none());
+        assert!(p.response.is_empty() && p.response_target.is_none());
+        assert!(p.prepared_review_id.is_none() && p.request_knowledge.is_none());
+        assert!(p.suggestions.is_empty() && p.pending_snippet_reviews.is_empty());
+        assert!(!p.can_copy_response(p.response_revision));
+    }
+
+    pub(crate) fn cancel_local(&self, p: &mut AssistantPanel, cx: &mut Context<AssistantPanel>) {
+        assert!(self.local);
+        p.cancel(cx);
+        assert!(self.token.is_cancelled() && p.local_cancel_notice.is_some());
+    }
+
+    pub(crate) fn finish_current(&self, p: &mut AssistantPanel, cx: &mut Context<AssistantPanel>) {
+        self.finish(p, cx);
+        assert_eq!(p.suggestions, ["echo reviewed"]);
+        assert!(p.can_copy_response(p.response_revision));
+    }
 }
 
 #[gpui_kit::test]

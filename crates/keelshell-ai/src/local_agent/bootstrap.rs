@@ -678,10 +678,11 @@ mod unix {
         configure_ask_command(
             &mut command,
             &config,
+            &frame.home,
             Some(&directory),
             credential.0.as_str(),
             frame.partial_messages,
-        );
+        )?;
         directory.recheck_child(&cancellation)?;
         directory.enter_child()?;
         // Safe exec replaces this single-thread launcher in the owned group.

@@ -155,7 +155,10 @@ pub(crate) fn mount_sized(
                 AiSettingsPanel::new(
                     &catalog,
                     &EphemeralCredentials::new(),
-                    super::AiTasks::default(),
+                    (
+                        super::AiTasks::default(),
+                        crate::workspace::AiPanelOwner::Standalone,
+                    ),
                     runtime,
                     std::env::temp_dir()
                         .join(format!("keelshell-ai-settings-{}", uuid::Uuid::new_v4()))
@@ -751,7 +754,17 @@ fn executable_edits_revoke_key_reference_and_queued_change_cannot_restore_it(
     panel.read_with(cx, |panel, _| assert!(panel.credentials.is_empty()));
 }
 
-fn parked_ai_runtime() -> Arc<tokio::runtime::Runtime> {
+pub(crate) fn replay_discovery(panel: &Entity<AiSettingsPanel>, cx: &mut gpui_kit::App) {
+    panel.update(cx, |panel, cx| {
+        panel.start_operation(OperationKind::Models, cx)
+    });
+}
+
+pub(crate) fn operation_feedback(panel: &Entity<AiSettingsPanel>, cx: &gpui_kit::App) -> String {
+    panel.read(cx).status_text(cx)
+}
+
+pub(crate) fn parked_ai_runtime() -> Arc<tokio::runtime::Runtime> {
     Arc::new(
         tokio::runtime::Builder::new_current_thread()
             .enable_all()

@@ -78,6 +78,9 @@ impl Workspace {
         drop(gate);
         if !current && !self.configuration_invalidated && self.closing.is_none() {
             self.configuration_invalidated = true;
+            if let Some(settings) = &self.ai_settings {
+                settings.update(cx, |panel, cx| panel.configuration_invalidated(cx));
+            }
             if preserve_login {
                 // A vault write can leave an encrypted entry behind while the
                 // StateStore commit is rejected. Keep the reviewable login
@@ -102,7 +105,7 @@ impl Workspace {
             self.openssh_review = None;
             self.assistant.update(cx, |panel, cx| {
                 if preserve_knowledge_review {
-                    panel.revoke_stale_knowledge_request(cx);
+                    panel.retire_request_preserving_knowledge_review(cx);
                 } else {
                     panel.invalidate_knowledge_review(cx);
                 }

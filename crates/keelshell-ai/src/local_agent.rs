@@ -7,6 +7,7 @@
 
 mod bootstrap;
 mod claude_partial;
+mod codex;
 mod config;
 mod diagnostics;
 mod directory;
@@ -386,6 +387,7 @@ impl LocalAgentConfig {
             "inference_endpoint": self.endpoint,
             "model": self.model,
             "mode": "Ask only; no CLI tools, installed hooks/plugins, skills or MCP; fixed Claude built-in metadata admitted",
+            "codex_text_instructions": (self.kind == LocalAgentKind::Codex).then_some(codex::INSTRUCTIONS),
             "credential": "explicit ephemeral API credential; subscription login not reused",
             "credential_environment_reference": self.credential_environment_reference,
             "codex_permissions": if directory.is_some() {"root deny; minimal runtime paths and reviewed directory read; command network disabled"}

@@ -24,6 +24,30 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+impl AssistantPanel {
+    pub(crate) fn prepare_ask_for_test(
+        &mut self,
+        cx: &mut gpui_kit::Context<Self>,
+    ) -> Option<uuid::Uuid> {
+        self.prepare(cx);
+        self.prepared_review_id
+    }
+
+    // Keep even a wrongly admitted request unpolled until the test drops this runtime.
+    pub(crate) fn confirm_ask_parked_for_test(
+        &mut self,
+        review_id: uuid::Uuid,
+        cx: &mut gpui_kit::Context<Self>,
+    ) -> Arc<tokio::runtime::Runtime> {
+        let runtime = std::mem::replace(
+            &mut self.runtime,
+            crate::ai_settings::tests::parked_ai_runtime(),
+        );
+        self.send_reviewed(review_id, cx);
+        std::mem::replace(&mut self.runtime, runtime)
+    }
+}
+
 fn profile(name: &str) -> NamedAiProfile {
     let mut profile = NamedAiProfile::draft(AiPreset::OpenAiCompatible);
     profile.name = name.into();

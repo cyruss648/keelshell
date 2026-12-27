@@ -1,6 +1,8 @@
 //! Owned native fixtures exercise the real selected-directory adapter/bootstrap.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "support/local_agent_codex.rs"]
+mod codex_fixture;
 #[path = "support/local_agent_fixture_lifetime.rs"]
 mod fixture_lifetime;
 
@@ -664,7 +666,7 @@ fn observed_owned_child_phases(fixture: &Fixture) -> Value {
         .filter_map(|line| {
             let row: Value = serde_json::from_str(line).ok()?;
             let phase = row["phase"].as_str()?;
-            if !["version", "help", "features", "ask"].contains(&phase) {
+            if !["version", "help", "features", "models", "ask"].contains(&phase) {
                 return None;
             }
             Some(json!({"phase":phase,"pid":row["pid"].as_u64()?}))
@@ -690,13 +692,25 @@ async fn controller() {
         assert_child_cwd(&answer["cwd"], &fixture.selected);
         assert_eq!(answer["reviewed_marker"], true);
         let records = fixture.records();
+        let phases: &[&str] = if kind == LocalAgentKind::Codex {
+            &["version", "help", "features", "models", "ask"]
+        } else {
+            &["version", "help", "ask"]
+        };
         assert_eq!(
             records
                 .iter()
-                .filter(|record| record["phase"] != "ask")
-                .count(),
-            if kind == LocalAgentKind::Codex { 3 } else { 2 },
+                .map(|record| record["phase"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            phases,
             "every real owned-byte probe is observed"
+        );
+        assert!(records.iter().all(|record| record["private_home"] == true));
+        assert!(
+            records
+                .iter()
+                .filter(|record| matches!(record["phase"].as_str(), Some("features" | "models")))
+                .all(|record| record["fixed_policy"] == true)
         );
         let ask = records
             .iter()
@@ -1008,9 +1022,14 @@ fn fixture(args: &[String], _exe: &std::path::Path, claude: bool, future: bool) 
         "help"
     } else if args.windows(2).any(|pair| pair == ["features", "list"]) {
         "features"
+    } else if args.windows(2).any(|pair| pair == ["debug", "models"]) {
+        "models"
     } else {
         "ask"
     };
+    if phase != "ask" {
+        codex_fixture::assert_probe_without_credentials();
+    }
     let home = PathBuf::from(std::env::var_os("HOME").unwrap());
     let root = if phase == "ask" {
         let model = args.windows(2).find(|pair| pair[0] == "--model").unwrap();
@@ -1071,6 +1090,14 @@ fn fixture(args: &[String], _exe: &std::path::Path, claude: bool, future: bool) 
         );
         return;
     }
+    if !claude {
+        let model = format!("directory-fixture:{}", root.display());
+        let catalog = codex_fixture::checked_catalog(args, &home, &[&model], phase != "ask");
+        if phase == "models" {
+            std::io::stdout().write_all(&catalog).unwrap();
+            return;
+        }
+    }
     if phase == "features" {
         for name in [
             "hooks",
@@ -1091,6 +1118,8 @@ fn fixture(args: &[String], _exe: &std::path::Path, claude: bool, future: bool) 
             "shell_snapshot",
             "skill_mcp_dependency_install",
             "remote_plugin",
+            "sleep_tool",
+            "api_key_model_discovery",
         ] {
             println!("{name} stable false");
         }

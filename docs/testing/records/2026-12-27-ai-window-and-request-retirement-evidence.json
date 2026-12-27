@@ -1,0 +1,1740 @@
+{
+  "ai_manifest": {
+    "changed": [
+      "crates/keelshell-ai/src/local_agent.rs",
+      "crates/keelshell-ai/src/local_agent/bootstrap.rs",
+      "crates/keelshell-ai/src/local_agent/codex.rs",
+      "crates/keelshell-ai/src/local_agent/diagnostics.rs",
+      "crates/keelshell-ai/src/local_agent/process.rs",
+      "crates/keelshell-ai/tests/local_agent_cli.rs",
+      "crates/keelshell-ai/tests/local_agent_directory_process.rs",
+      "crates/keelshell-ai/tests/local_agent_process.rs",
+      "crates/keelshell-ai/tests/support/local_agent_codex.rs"
+    ],
+    "count": 49,
+    "sha256": "80a9ce34b48979dd95cc1ecf67cb6258494dedecf9c82ea49e0a3be4efc3f634"
+  },
+  "changed_input_sha256": {
+    ".github/workflows/ci.yml": "aa3b8e960cf42c10500eab17fbaf57e38fa7e10b80e1bab77736c8ede0705911",
+    "crates/keelshell-ai/src/local_agent.rs": "eb1309a07c9933199ff3660a28ab9a206ce555657ddd697a19c933d882129799",
+    "crates/keelshell-ai/src/local_agent/bootstrap.rs": "0d511a0de176c32cb25f64bad6390199a3b03fa10f357800fc800e34311a6733",
+    "crates/keelshell-ai/src/local_agent/codex.rs": "bd200bb2707b2c5f477b58b4cb8cbd42fff3c58db0975b6b64fe8cc9dfc47e72",
+    "crates/keelshell-ai/src/local_agent/diagnostics.rs": "2245cdc1adcb5c9f52f5c0eaaf4dcdc07c3ad57d5408d6370d537737658df466",
+    "crates/keelshell-ai/src/local_agent/process.rs": "403427c2b1acf3fe291ab83bba112fe9c2e434d84d38b7e1f23f9e6eaa134e25",
+    "crates/keelshell-ai/tests/local_agent_cli.rs": "554e84729a6dbcb9b882e1e71d47367fc22d83b91581bee47b3996d6a329b127",
+    "crates/keelshell-ai/tests/local_agent_directory_process.rs": "9d8c52583967303b60ee01cb4bcae25d674bbf9268c0f740f05074d1e6d72a33",
+    "crates/keelshell-ai/tests/local_agent_process.rs": "2068688beeee6519d445360edf543ec581ea9056a0dbc3215e8d9187f74c84fc",
+    "crates/keelshell-ai/tests/support/local_agent_codex.rs": "901b919dd63fa011860dac103bc857ffa81767303e78eb02e3b08e9b57fa086b",
+    "crates/keelshell-app/src/ai_settings.rs": "b7a71c779f649c56559c59ee53236f87c7b417cefe413638f159567b4db04bfc",
+    "crates/keelshell-app/src/ai_settings/local_environment.rs": "64338e104d9baa44145ecc38b061b8da7ced84b38954cab0124005d70707fa56",
+    "crates/keelshell-app/src/ai_settings/local_environment/probe_admission_tests.rs": "339c7d12aecaa738e1dfc076a9502dec4b6323e40e500a80f953177fc949030f",
+    "crates/keelshell-app/src/ai_settings/tests.rs": "4e8439e39a31c666feb03d98be8c2873c512705d8dde23412165ebf005946449",
+    "crates/keelshell-app/src/ai_settings/vault.rs": "17bb46fb972b2ed0c4e23d7149332e054aa430a236be0fb559100129df1e70a8",
+    "crates/keelshell-app/src/ai_settings/view.rs": "39ecdf2f15d00637fcd1b24f2ef2ee0d0670ba2c2ef0a4a5004135709f3db80c",
+    "crates/keelshell-app/src/ai_settings/working_directory.rs": "ec9e360c8d65353196e3666341cc655d6af18c3a9cbb217e892d0d536b4ef8b4",
+    "crates/keelshell-app/src/assistant.rs": "05c04e0e9322fc1fe2179d44adc4614aadec052a1b3bbca8bca41446150fe60c",
+    "crates/keelshell-app/src/assistant/agent.rs": "2faa006096308243903b579e1ec7cd1f1aa9dd6b237a6701acf5e7f431185c72",
+    "crates/keelshell-app/src/assistant/knowledge_library/batch.rs": "e2600a554010a9d476d328e0b403038632bc0bb47bc7bb9ca9521399770353bc",
+    "crates/keelshell-app/src/assistant_tests.rs": "f86562a8d8a87e89a62ed75f87a57a9d60d96330e41dbdc300c70c24633769b5",
+    "crates/keelshell-app/src/assistant_tests/local_progress.rs": "9d837bea3371858738b5d8fc25d0a40e56573570e1380b8e52968739c3979c43",
+    "crates/keelshell-app/src/workspace.rs": "3a7694b3d5510d94b30c4228e8739930b74a84e6094197c0135a05a53091161a",
+    "crates/keelshell-app/src/workspace/tests/ai_metadata.rs": "2976b792c73e1ab839261ceffb78b00ab9423a07bac56355d9f35c5223c95cb8",
+    "crates/keelshell-app/src/workspace/tests/reviewed_agent/invalidation.rs": "679533357bb990b8bdeed4200fd22cd3559821442b00dc1494087b304e2c883a",
+    "crates/keelshell-app/src/workspace/updates.rs": "d506663e31de90046e4f7dbfa07f4c303ccc9cc452f7aa4674eea4ab4dc90bf6",
+    "crates/keelshell-app/src/workspace/window_configuration.rs": "9a4778f3b2ab5172070922f2aed4f0c62da1df91d0ec9f42abbba2bf5d9f75f1",
+    "scripts/check_local_agent_cli.py": "6fb942ea69dc59716096ad3112a452f4c78cf8ad6ef1679c5af0b55d37acb1f6",
+    "scripts/test_check_local_agent_cli.py": "b4e0087db9bb695318c1027d202b20e2bb347467d07dc2480569355aa812d2e4"
+  },
+  "external_provider_executed": true,
+  "installed_clients": {
+    "authentication_rejections": 2,
+    "cancelled_and_disconnected": 8,
+    "early_cancellation_tests": 4,
+    "early_cancelled_and_disconnected": 4,
+    "early_disconnection_limit_us": 5000000,
+    "external_model": false,
+    "gui": false,
+    "installed_tests": 16,
+    "level": "S2",
+    "platforms": {
+      "darwin": {
+        "authentication_tests": 1,
+        "early_cancellation": {
+          "ClaudeCode-isolated-before-headers": {
+            "authentication_verified": true,
+            "cancel_before_response_headers": true,
+            "cancelled_and_disconnected": true,
+            "cleanup_verified": true,
+            "disconnect_elapsed_us": 2663,
+            "error": "Cancelled",
+            "inference_requests": 1,
+            "protocol_completed": false,
+            "protocol_started": true,
+            "receipt_sha256": "5d3be6ac845e8b4dccdaae6671fd2154e4f8252e57f645950ce9e418e8ed6b90",
+            "request_complete": true,
+            "response_bytes_sent": 0,
+            "retry_observed": false,
+            "reviewed_input_valid": true,
+            "stages": 7,
+            "text_bytes": 0,
+            "text_events": 0,
+            "version": "2.1.358"
+          },
+          "Codex-isolated-before-headers": {
+            "authentication_verified": true,
+            "cancel_before_response_headers": true,
+            "cancelled_and_disconnected": true,
+            "cleanup_verified": true,
+            "disconnect_elapsed_us": 2270,
+            "error": "Cancelled",
+            "inference_requests": 1,
+            "protocol_completed": false,
+            "protocol_started": true,
+            "receipt_sha256": "5c3ad783f21ce4d712b25f8e5af3efe27473f18898db51e03362a9007527b11f",
+            "request_complete": true,
+            "response_bytes_sent": 0,
+            "retry_observed": false,
+            "reviewed_input_valid": true,
+            "stages": 7,
+            "text_bytes": 0,
+            "text_events": 0,
+            "version": "0.180.0"
+          }
+        },
+        "executables_sha256": {
+          "claude": "82c0947e258f28cc8531d6d37fb367f06f2731c9bc06368a54038250c34b8d89",
+          "codex": "80203a1d83c9e8ec14ae4089f33adc3cd0d9df1007498cb129f14b2fe811316c",
+          "local_agent_cli": "69fc7554a0d9d690cc943e1f639645d8eceb3606b650c9b8662411ebea96dced",
+          "local_agent_directory_process": "017083934417e2718718690298c1e4c450459ae7ac0cb76dacba129e2bd81f80"
+        },
+        "installed": {
+          "ClaudeCode-isolated": {
+            "authentication_verified": true,
+            "cancelled_and_disconnected": false,
+            "cleanup_verified": true,
+            "receipt_sha256": "520f4450bca34d168c2d700636da307903269b1c5375eef24b70403cae409632",
+            "reviewed_input_valid": true,
+            "stages": 8,
+            "text_bytes": 48,
+            "text_events": 2,
+            "version": "2.1.358"
+          },
+          "ClaudeCode-isolated-cancel": {
+            "authentication_verified": true,
+            "cancelled_and_disconnected": true,
+            "cleanup_verified": true,
+            "receipt_sha256": "195977bce4e82ebb023849ff6435cc04f2ffc2cfccd41a061bec751938197081",
+            "reviewed_input_valid": true,
+            "stages": 7,
+            "text_bytes": 25,
+            "text_events": 2,
+            "version": "2.1.358"
+          },
+          "ClaudeCode-selected": {
+            "authentication_verified": true,
+            "cancelled_and_disconnected": false,
+            "cleanup_verified": true,
+            "receipt_sha256": "bdb82cb60015e46a83dc27760a526ea97d520fa604b37d814fb1300eee6e119c",
+            "reviewed_input_valid": true,
+            "stages": 8,
+            "text_bytes": 48,
+            "text_events": 2,
+            "version": "2.1.358"
+          },
+          "ClaudeCode-selected-cancel": {
+            "authentication_verified": true,
+            "cancelled_and_disconnected": true,
+            "cleanup_verified": true,
+            "receipt_sha256": "3a93e0f5b1b335fcb8feabbbcd45f93b0452cc70982ea919e934d8abebc8aa79",
+            "reviewed_input_valid": true,
+            "stages": 7,
+            "text_bytes": 25,
+            "text_events": 2,
+            "version": "2.1.358"
+          },
+          "Codex-isolated": {
+            "authentication_verified": true,
+            "cancelled_and_disconnected": false,
+            "cleanup_verified": true,
+            "receipt_sha256": "b00609f3c8813d80ad151f1e2ac4bb8a5491faff97481a294bcc44c93959e8fc",
+            "reviewed_input_valid": true,
+            "stages": 8,
+            "text_bytes": 48,
+            "text_events": 1,
+            "version": "0.180.0"
+          },
+          "Codex-isolated-cancel": {
+            "authentication_verified": true,
+            "cancelled_and_disconnected": true,
+            "cleanup_verified": true,
+            "receipt_sha256": "c87b18e3b204fd57539b6755a75ebc2966116767603f2741cc313cc78ab1f5d8",
+            "reviewed_input_valid": true,
+            "stages": 7,
+            "text_bytes": 25,
+            "text_events": 1,
+            "version": "0.180.0"
+          },
+          "Codex-selected": {
+            "authentication_verified": true,
+            "cancelled_and_disconnected": false,
+            "cleanup_verified": true,
+            "receipt_sha256": "50fb8afe8429fd2ebf51a63f3db71198687045208596bea06ea47ae1b39d790d",
+            "reviewed_input_valid": true,
+            "stages": 8,
+            "text_bytes": 48,
+            "text_events": 1,
+            "version": "0.180.0"
+          },
+          "Codex-selected-cancel": {
+            "authentication_verified": true,
+            "cancelled_and_disconnected": true,
+            "cleanup_verified": true,
+            "receipt_sha256": "15d0838c0e2f8dcda75b5d199e09afd085eb050402790c49f4cc64f0fb8d9f81",
+            "reviewed_input_valid": true,
+            "stages": 7,
+            "text_bytes": 25,
+            "text_events": 1,
+            "version": "0.180.0"
+          }
+        },
+        "installed_report_sha256": "57a5935b0207205eaffc268939b30677bec95ad568880cc38a473148e16a4f8d",
+        "machine": "arm64",
+        "reviewed_input_tests": 3
+      },
+      "linux": {
+        "authentication_tests": 1,
+        "early_cancellation": {
+          "ClaudeCode-isolated-before-headers": {
+            "authentication_verified": true,
+            "cancel_before_response_headers": true,
+            "cancelled_and_disconnected": true,
+            "cleanup_verified": true,
+            "disconnect_elapsed_us": 6922,
+            "error": "Cancelled",
+            "inference_requests": 1,
+            "protocol_completed": false,
+            "protocol_started": true,
+            "receipt_sha256": "6fb76c1ef64a3fae5d3d72dcd2a5c4436fa913d63c6a78bf5351e08b94f7d082",
+            "request_complete": true,
+            "response_bytes_sent": 0,
+            "retry_observed": false,
+            "reviewed_input_valid": true,
+            "stages": 7,
+            "text_bytes": 0,
+            "text_events": 0,
+            "version": "2.1.358"
+          },
+          "Codex-isolated-before-headers": {
+            "authentication_verified": true,
+            "cancel_before_response_headers": true,
+            "cancelled_and_disconnected": true,
+            "cleanup_verified": true,
+            "disconnect_elapsed_us": 3950,
+            "error": "Cancelled",
+            "inference_requests": 1,
+            "protocol_completed": false,
+            "protocol_started": true,
+            "receipt_sha256": "bc6478a02231bafab334efadd0aca24a924c77c4755ca1fb5f14b836b044ae02",
+            "request_complete": true,
+            "response_bytes_sent": 0,
+            "retry_observed": false,
+            "reviewed_input_valid": true,
+            "stages": 7,
+            "text_bytes": 0,
+            "text_events": 0,
+            "version": "0.180.0"
+          }
+        },
+        "executables_sha256": {
+          "claude": "8e28298e689f84b8fbe66f09ecf9acade601a50383a2bf4631bb33dd1c21c401",
+          "codex": "d18547f82cd1c96d6610efd397cf313a64da3803bc2ee037fe20002ff65d624e",
+          "local_agent_cli": "d905a7e31ac3b2c019a1b8727a5352c88724ce9ac598b3d974233cc87cbcc194",
+          "local_agent_directory_process": "1d5c514692020373b7a9b9cbb33b5b7595f2541e68908572bd24dbf7292f8855"
+        },
+        "installed": {
+          "ClaudeCode-isolated": {
+            "authentication_verified": true,
+            "cancelled_and_disconnected": false,
+            "cleanup_verified": true,
+            "receipt_sha256": "520f4450bca34d168c2d700636da307903269b1c5375eef24b70403cae409632",
+            "reviewed_input_valid": true,
+            "stages": 8,
+            "text_bytes": 48,
+            "text_events": 2,
+            "version": "2.1.358"
+          },
+          "ClaudeCode-isolated-cancel": {
+            "authentication_verified": true,
+            "cancelled_and_disconnected": true,
+            "cleanup_verified": true,
+            "receipt_sha256": "195977bce4e82ebb023849ff6435cc04f2ffc2cfccd41a061bec751938197081",
+            "reviewed_input_valid": true,
+            "stages": 7,
+            "text_bytes": 25,
+            "text_events": 2,
+            "version": "2.1.358"
+          },
+          "ClaudeCode-selected": {
+            "authentication_verified": true,
+            "cancelled_and_disconnected": false,
+            "cleanup_verified": true,
+            "receipt_sha256": "bdb82cb60015e46a83dc27760a526ea97d520fa604b37d814fb1300eee6e119c",
+            "reviewed_input_valid": true,
+            "stages": 8,
+            "text_bytes": 48,
+            "text_events": 2,
+            "version": "2.1.358"
+          },
+          "ClaudeCode-selected-cancel": {
+            "authentication_verified": true,
+            "cancelled_and_disconnected": true,
+            "cleanup_verified": true,
+            "receipt_sha256": "3a93e0f5b1b335fcb8feabbbcd45f93b0452cc70982ea919e934d8abebc8aa79",
+            "reviewed_input_valid": true,
+            "stages": 7,
+            "text_bytes": 25,
+            "text_events": 2,
+            "version": "2.1.358"
+          },
+          "Codex-isolated": {
+            "authentication_verified": true,
+            "cancelled_and_disconnected": false,
+            "cleanup_verified": true,
+            "receipt_sha256": "b00609f3c8813d80ad151f1e2ac4bb8a5491faff97481a294bcc44c93959e8fc",
+            "reviewed_input_valid": true,
+            "stages": 8,
+            "text_bytes": 48,
+            "text_events": 1,
+            "version": "0.180.0"
+          },
+          "Codex-isolated-cancel": {
+            "authentication_verified": true,
+            "cancelled_and_disconnected": true,
+            "cleanup_verified": true,
+            "receipt_sha256": "c87b18e3b204fd57539b6755a75ebc2966116767603f2741cc313cc78ab1f5d8",
+            "reviewed_input_valid": true,
+            "stages": 7,
+            "text_bytes": 25,
+            "text_events": 1,
+            "version": "0.180.0"
+          },
+          "Codex-selected": {
+            "authentication_verified": true,
+            "cancelled_and_disconnected": false,
+            "cleanup_verified": true,
+            "receipt_sha256": "50fb8afe8429fd2ebf51a63f3db71198687045208596bea06ea47ae1b39d790d",
+            "reviewed_input_valid": true,
+            "stages": 8,
+            "text_bytes": 48,
+            "text_events": 1,
+            "version": "0.180.0"
+          },
+          "Codex-selected-cancel": {
+            "authentication_verified": true,
+            "cancelled_and_disconnected": true,
+            "cleanup_verified": true,
+            "receipt_sha256": "15d0838c0e2f8dcda75b5d199e09afd085eb050402790c49f4cc64f0fb8d9f81",
+            "reviewed_input_valid": true,
+            "stages": 7,
+            "text_bytes": 25,
+            "text_events": 1,
+            "version": "0.180.0"
+          }
+        },
+        "installed_report_sha256": "dcfe4ec5b0c890ea3a9116f2d6f7549691457281c65cbb22e4b7f3386f1a647f",
+        "machine": "aarch64",
+        "reviewed_input_tests": 3
+      }
+    },
+    "report_sha256": "4b5951aa5fbe6e302b2859bc83bc991f5871e960faa1deae18853fb26a14512b",
+    "reviewed_input_tests": 6,
+    "reviewed_input_validated": 20,
+    "user_login": false
+  },
+  "local_macos_arm64": {
+    "apple_linker_warning": "__eh_frame exceeds compact unwind encoding size",
+    "controller_validation": {
+      "catalog_rejections": 2,
+      "configured_descendants_released": 12,
+      "controller_suites_passed": 2,
+      "modes": {
+        "default": {
+          "abort": {
+            "claude_code": {
+              "connected_retries": 0,
+              "final_socket": "refused"
+            },
+            "codex": {
+              "connected_retries": 0,
+              "final_socket": "refused"
+            }
+          },
+          "raw_events": 660
+        },
+        "small_stack": {
+          "abort": {
+            "claude_code": {
+              "connected_retries": 0,
+              "final_socket": "refused"
+            },
+            "codex": {
+              "connected_retries": 0,
+              "final_socket": "refused"
+            }
+          },
+          "raw_events": 660
+        }
+      },
+      "normalized_events_per_mode": 660,
+      "observer_checked": true,
+      "readiness_checks_passed": 10
+    },
+    "nonempty_grant": {
+      "runs_after_workspace": 3,
+      "test": "workspace::tests::mcp::worker_retirement::mcp_listener_hidden_or_reopened_panel_cannot_submit_an_older_grant",
+      "test_program_sha256": "18be0d9c7509abf48b88b19f3817cd3d0e9e4ce6eeaf9e28856503bac58b0eaa"
+    },
+    "openssh_separate": {
+      "forwarding_openssh": {
+        "binary_sha256": "076df1f1c6595a129dcd3a64474ff5f542a65738ce12f961e23e521661623232",
+        "cleanup_verified": true,
+        "passed": 6,
+        "receipt_sha256": "a61ddeb2039cd92ecc09b07f157b3ab7fd299164c4129bb67ec20353389d8df3",
+        "test_names_verified": true
+      },
+      "openssh_interop": {
+        "binary_sha256": "2b272cc13d5f8a2e4b24318027ff9b0e0d1df105fa2a262ed7fdc6b8a609d5c5",
+        "cleanup_verified": true,
+        "passed": 18,
+        "receipt_sha256": "7403720d901db8efed61cbccb67f5fef35303d957d208215ee41f3f907eb56e6",
+        "test_names_verified": true
+      }
+    },
+    "owned_settings_checks": {
+      "executables_sha256": {
+        "keelshell-app": "65fa941c5eac329ae5477af7d04bee517d59ceebe4b83a9a7626ff59adde029e",
+        "local_agent_process": "7e371fad32a4809b157a0bde715fde5eaae3c7ed05179a61d1a95d1f52651e6f"
+      },
+      "platform": "darwin",
+      "report_sha256": "7c66b63bf62af096eba706dc346a472af61664c2301331814a7e7a00d6cf5b3f",
+      "runs": 3,
+      "scope": "gpui_owned_probe_fixtures",
+      "status": "passed",
+      "tests": [
+        "ai_settings::local_environment::independent_tests::independent_cli_probe_must_reject_observed_secret_metadata_before_any_job",
+        "ai_settings::local_environment::probe_admission_tests::probe_admission_legal_dual_cli_runs_only_owned_native_capability_probes",
+        "ai_settings::local_environment::reviewer_v2_tests::reviewer_v2_empty_model_and_hidden_incomplete_draft_allow_owned_capability_probe"
+      ],
+      "vendor_cli": false
+    },
+    "packaging_passed": 57,
+    "production_helper": {
+      "binary_sha256": "feb7b5291ea0b5b0714c12ffb76d177059de17d97de3e7490402e0dbb1c3ce2f",
+      "controller_sha256": "d1460849c1ab39537a32ac3598a648f17479bf4f339195d550daf2aa3397d1fd",
+      "passed": 12,
+      "receipt_sha256": "c50a7db6b472a2b031791bf7b59f708c1c229bae3e1a3e54475be23e35d8292d",
+      "tests": [
+        "release",
+        "release-replacement",
+        "wrong-frame",
+        "empty-frame",
+        "short-frame",
+        "extra-byte",
+        "missing-digest",
+        "malformed-digest",
+        "same-path-replacement",
+        "same-json-new-bytes",
+        "trailing-arg",
+        "timeout"
+      ],
+      "timeout_checked": true,
+      "timeout_elapsed_ms": 31208
+    },
+    "run_companion": {
+      "app_is_test_program": true,
+      "executables_sha256": {
+        "keelshell-app": "65fa941c5eac329ae5477af7d04bee517d59ceebe4b83a9a7626ff59adde029e",
+        "keelshell-mcp": "ec894fbb3fa75489e4709ee1a3de36cc59ae784f6e48cf587629f8e3ce4f97ee"
+      },
+      "platform": "darwin",
+      "receipt_sha256": "edfa7151500309640b1bd757dd247f8451e0860a445f95d87bff76bdd5923ef6",
+      "runs_after_workspace": 3,
+      "scope": "gpui_companion_owned_loopback",
+      "status": "passed",
+      "test": "workspace::tests::mcp::companion_process::mcp_companion_process_connects_to_granted_loopback_ssh"
+    },
+    "stage": {
+      "binary_sha256": "feb7b5291ea0b5b0714c12ffb76d177059de17d97de3e7490402e0dbb1c3ce2f",
+      "installed": false,
+      "manifest_sha256": "2c61bcbca95c7451be397e6df0dc964cfd943e7af216dd767deb4d0d64f41d98",
+      "mcp_binary_sha256": "043a3723c849bdfe2292a93be548c05f101fae3f40c205b1729f19c419699406",
+      "signed_by_packaging_script": false,
+      "target": "aarch64-apple-darwin"
+    },
+    "staged_companion": {
+      "app_is_test_program": true,
+      "executables_sha256": {
+        "keelshell-app": "18be0d9c7509abf48b88b19f3817cd3d0e9e4ce6eeaf9e28856503bac58b0eaa",
+        "keelshell-mcp": "043a3723c849bdfe2292a93be548c05f101fae3f40c205b1729f19c419699406"
+      },
+      "platform": "darwin",
+      "receipt_sha256": "624e02b6aecc8fa08a1475e7f994c2883557cd5645e739fb16a32fdb450b6f36",
+      "runs_after_workspace": 3,
+      "scope": "workspace_test_app_staged_companion",
+      "status": "passed",
+      "test": "workspace::tests::mcp::companion_process::mcp_companion_process_connects_to_granted_loopback_ssh"
+    },
+    "targeted_script_tests_also_in_workspace": 22,
+    "toolchain": "1.100.1",
+    "window_regressions": {
+      "held_before_repair": {
+        "history-cut-red": {
+          "failures": 1,
+          "log_sha256": "5c5278158bfe1f121b89d2a62be4829a646778b0e63694c76bb9718d5d51c351"
+        },
+        "history-red": {
+          "failures": 1,
+          "log_sha256": "ce834ea69c37e1ef9791e12bfdd57b25a49585b088716e7ce95233838c76f9a1"
+        },
+        "knowledge-red": {
+          "failures": 1,
+          "log_sha256": "21abf0fe7c8ef6c640bf5f97babbeaedbb77ca13d8eb7bd94988c995edbce2a3"
+        },
+        "retire-red": {
+          "failures": 29,
+          "log_sha256": "f73f5636f49063418fbe03b18196a929e8cc79f9750d91979f46b1fb50f09674"
+        }
+      },
+      "inventory_sha256": "f05ef15a55757848ba6dd8fdff09f18719582ed4a564eeedd7de86ccc3a3533b",
+      "new_tests": 29,
+      "passed_on_candidate": 30,
+      "prior_tests_strengthened": 1,
+      "tests": [
+        "assistant::tests::local_progress::agent_retirement::interruption_keeps_confirmed_steps_and_unknown_effects",
+        "assistant::tests::local_progress::agent_retirement::painted_stop_and_edit_only_interrupts_its_live_run",
+        "assistant::tests::local_progress::agent_retirement::painted_stop_only_interrupts_its_live_run",
+        "assistant::tests::local_progress::agent_retirement::replaced_handle_discards_partial_stream_and_old_receipts",
+        "assistant::tests::local_progress::agent_retirement::stop_discards_partial_stream_and_old_receipts",
+        "assistant::tests::local_progress::agent_retirement::stopped_stream_rechecks_directory_and_rejected_target_cancels_that_check",
+        "assistant::tests::local_progress::agent_retirement::target_refusal_or_loss_revokes_the_complete_unsent_review",
+        "assistant::tests::local_progress::cancel_and_reply_from_failed_ask_cannot_replace_unchanged_retry",
+        "assistant::tests::local_progress::cancel_from_directory_check_cannot_stop_the_reviewed_ask",
+        "workspace::tests::ai_metadata::shared_ai_busy_write_releases_apply_and_preserves_the_draft_for_retry",
+        "workspace::tests::ai_metadata::shared_ai_commit_blocks_a_reviewed_ask_before_the_sibling_notification",
+        "workspace::tests::ai_metadata::shared_ai_commit_blocks_discovery_and_test_from_an_open_settings_draft",
+        "workspace::tests::ai_metadata::shared_ai_commit_blocks_explicit_environment_reads",
+        "workspace::tests::ai_metadata::shared_ai_commit_discards_late_key_header_and_encrypted_reference",
+        "workspace::tests::ai_metadata::shared_ai_commit_preserves_the_question_but_only_current_profiles_can_send",
+        "workspace::tests::ai_metadata::shared_ai_commit_rejects_a_stale_native_directory_chooser",
+        "workspace::tests::ai_metadata::shared_ai_commit_rejects_new_key_and_request_vault_prompts",
+        "workspace::tests::ai_metadata::shared_ai_commit_retires_an_inflight_cli_probe_without_releasing_its_task_early",
+        "workspace::tests::ai_metadata::shared_ai_commit_retires_inflight_first_local_text",
+        "workspace::tests::ai_metadata::shared_ai_commit_retires_inflight_local_progress",
+        "workspace::tests::ai_metadata::shared_ai_commit_retires_inflight_local_retry_only_on_its_own_callback",
+        "workspace::tests::ai_metadata::shared_ai_commit_retires_inflight_local_suggestion",
+        "workspace::tests::ai_metadata::shared_ai_commit_retires_inflight_provider_delta",
+        "workspace::tests::ai_metadata::shared_ai_commit_retires_inflight_provider_retry_only_on_its_own_callback",
+        "workspace::tests::ai_metadata::shared_ai_commit_retires_inflight_provider_suggestion",
+        "workspace::tests::ai_metadata::shared_ai_commit_retires_open_prompt_before_vault_submission",
+        "workspace::tests::ai_metadata::shared_ai_knowledge_conflict_keeps_the_review_but_revokes_ask",
+        "workspace::tests::ai_metadata::shared_ai_notification_cancels_vault_write_and_retains_uncertainty",
+        "workspace::tests::ai_metadata::shared_ai_update_history_waits_for_active_windows_and_retiring_tasks",
+        "workspace::tests::reviewed_agent::invalidation::reviewed_agent_user_invalidation_revokes_paused_write_in_current_turn"
+      ]
+    },
+    "workspace": {
+      "application": {
+        "binary_sha256": "18be0d9c7509abf48b88b19f3817cd3d0e9e4ce6eeaf9e28856503bac58b0eaa",
+        "ignored": 3,
+        "inventory": 1604,
+        "inventory_sha256": "7341156ac553f6c3c8f65feacf7db5536bca9318b03c6a8cf4b663edfaecef06",
+        "passed": 1601
+      },
+      "controllers_separate": 3,
+      "failed": 0,
+      "ignored": 89,
+      "local_check_log": "06f28b7fae2c9f33b1cd222a8fb6090f4fe1c3155f4711409a59a5727b8d5f9f",
+      "passed": 3791,
+      "scripts": {
+        "registered": 578,
+        "skipped": 3
+      },
+      "suites": 107
+    },
+    "workspace_sha256": "da68fadfbbc6367bc9de57914c84a05355a909c18371c2d408120bdcb68da05f"
+  },
+  "macos_native_process_gate": {
+    "checker_sha256": "2a75bb112ef788bfed1f4dbffa44461359e44af609759c2f2308386a90986586",
+    "earlier_attempts": [
+      {
+        "accepted": false,
+        "app_and_fixture_groups_clear": true,
+        "observed_client_groups_clear": false,
+        "reason": "TIMEOUT",
+        "receipt_sha256": "c2705d630b797ea1213ba83d25d3c854925c58b14f1232ff4473bf1fd06a9688",
+        "scratch_empty": true,
+        "stderr_bytes": 0,
+        "temporary_auth_removed": true
+      },
+      {
+        "accepted": false,
+        "app_and_fixture_groups_clear": true,
+        "observed_client_groups_clear": true,
+        "reason": "PEER_EFFECTS",
+        "receipt_sha256": "e227e9c0f684fbe63e842bb5fe909229e20cb932edf345838d6b79ed286e87ea",
+        "scratch_empty": true,
+        "stderr_bytes": 0,
+        "temporary_auth_removed": true
+      },
+      {
+        "accepted": false,
+        "app_and_fixture_groups_clear": true,
+        "observed_client_groups_clear": false,
+        "reason": "PEER_EFFECTS",
+        "receipt_sha256": "1bde685d950ab1daa8c3c30d5b36e4f62c83b034bb555233b824c8a7806d909d",
+        "scratch_empty": true,
+        "stderr_bytes": 0,
+        "temporary_auth_removed": true
+      },
+      {
+        "accepted": false,
+        "app_and_fixture_groups_clear": true,
+        "observed_client_groups_clear": true,
+        "reason": "EXTRA_DATA",
+        "receipt_sha256": "9985af6a1e4906d0fae3350ad095e3d2048b54c4b1c8fa7678773594507b7911",
+        "scratch_empty": true,
+        "stderr_bytes": 0,
+        "temporary_auth_removed": true
+      },
+      {
+        "accepted": false,
+        "app_and_fixture_groups_clear": true,
+        "observed_client_groups_clear": false,
+        "reason": "PEER_EFFECTS",
+        "receipt_sha256": "a70086e1b74e768c557c5d7fa2f6eb8f1959a6811c90ff1ba10bf29c6738d795",
+        "scratch_empty": true,
+        "stderr_bytes": 0,
+        "temporary_auth_removed": true
+      },
+      {
+        "accepted": false,
+        "app_and_fixture_groups_clear": true,
+        "observed_client_groups_clear": true,
+        "reason": "TIMEOUT",
+        "receipt_sha256": "7588c8b14b6407b1801622ca6f1ffda2507f207e633e034051124e52710674fa",
+        "scratch_empty": true,
+        "stderr_bytes": 0,
+        "temporary_auth_removed": true
+      },
+      {
+        "accepted": false,
+        "app_and_fixture_groups_clear": true,
+        "observed_client_groups_clear": true,
+        "reason": "PROCESS_OUTPUT",
+        "receipt_sha256": "fe397f0ac8db7269f360e0b6f40dcd2a488ec73a7bf22d9261a19e211f79fede",
+        "scratch_empty": true,
+        "stderr_bytes": 115,
+        "temporary_auth_removed": true
+      }
+    ],
+    "evidence": {
+      "app_exit_zero": 6,
+      "app_sha256": "feb7b5291ea0b5b0714c12ffb76d177059de17d97de3e7490402e0dbb1c3ce2f",
+      "authenticated_inference_requests": 8,
+      "direct_source_manifest_receipts": 4,
+      "forced_exits": 0,
+      "groups_clear": 6,
+      "inference_requests": 8,
+      "package_sha256": "2c61bcbca95c7451be397e6df0dc964cfd943e7af216dd767deb4d0d64f41d98",
+      "platform": "macOS-arm64",
+      "receipt_count": 6,
+      "reviewed_input_valid": 8,
+      "rows": [
+        {
+          "client": "codex",
+          "elapsed_ms": 109001,
+          "first_response_bytes": 0,
+          "first_retired_before_retry": true,
+          "groups_cleared": 14,
+          "health_requests": 0,
+          "inference_requests": 2,
+          "language": "en",
+          "observed_cli_processes": 5,
+          "observed_descendants": 12,
+          "receipt_sha256": "8770b7730ea4ad5d3825e3fe7140f8f999aa484d8fbb314e31457eb1788cff31",
+          "retry_response_bytes": 1900,
+          "retry_stream_held_ms": 5030,
+          "retry_terminal_sent": true,
+          "role": "ask",
+          "scratch_removed": true,
+          "service_arm_to_peer_eof_ms": 3024,
+          "synthetic_auth_absent": true,
+          "verified_backups": 1,
+          "verify_sha256": "da048ae3d6c292d541b82248ca7e693ea2e3a14135dff8fb0f0e62a3a77ce01b"
+        },
+        {
+          "client": "claude",
+          "elapsed_ms": 74022,
+          "first_response_bytes": 0,
+          "first_retired_before_retry": true,
+          "groups_cleared": 7,
+          "health_requests": 0,
+          "inference_requests": 2,
+          "language": "zh-CN",
+          "observed_cli_processes": 4,
+          "observed_descendants": 8,
+          "receipt_sha256": "c66d6678642e6f54d82ef6b4afbdf4490b4846a42ff641c2091f7cc0118f2652",
+          "retry_response_bytes": 994,
+          "retry_stream_held_ms": 5013,
+          "retry_terminal_sent": true,
+          "role": "ask",
+          "scratch_removed": true,
+          "service_arm_to_peer_eof_ms": 2859,
+          "synthetic_auth_absent": true,
+          "verified_backups": 1,
+          "verify_sha256": "d2d3906b852ba52ba6744c197a1e46ca8c8e979fa3d49a6de86a1d6eb8b0bc74"
+        },
+        {
+          "configured_endpoint_connections": 0,
+          "external_marker_ms": {
+            "first": 22862,
+            "review": 71214,
+            "stale": 62717
+          },
+          "language": "zh-CN",
+          "only_profile_name_changed": true,
+          "receipt_sha256": "ca68690f2cd13244b3df10c8bb1ef3237d9f65c3c0797a6d43a4ecf2725253df",
+          "role": "two_windows",
+          "scratch_removed": true,
+          "stale_to_review_state_and_backup_unchanged": true,
+          "verified_backups": 1,
+          "verify_sha256": "070055eb2dff5c81312997497041327cd1f4fd09dd0b631f750cb9d2b0d74e71"
+        },
+        {
+          "configured_endpoint_connections": 0,
+          "external_marker_ms": {
+            "first": 29560,
+            "review": 75876,
+            "stale": 68008
+          },
+          "language": "en",
+          "only_profile_name_changed": true,
+          "receipt_sha256": "025e1d7a7f89287ed650012fd7a6e089519181ac4fcafd9149fb37af52f3198d",
+          "role": "two_windows",
+          "scratch_removed": true,
+          "stale_to_review_state_and_backup_unchanged": true,
+          "verified_backups": 1,
+          "verify_sha256": "de0a6c6c805ca67d8ab6a42d3901d5e914db6be06bc392aa73aac0d1d03fa963"
+        },
+        {
+          "app_and_ssh_live_during_cleanup": true,
+          "auth_removed": true,
+          "cli_groups_cleared": 2,
+          "client": "codex",
+          "disconnect_to_cleanup_ms": 46,
+          "elapsed_ms": 107554,
+          "first_disconnected_before_completion": true,
+          "first_message_to_disconnect_ms": 11635,
+          "inference_requests": 2,
+          "language": "en",
+          "messages_sent": 2,
+          "network": "fixture",
+          "receipt_sha256": "9d26363523d5f8bb2a99391ee721a6c999ae72a58599436cd76be9eecd407ec3",
+          "requested_control": "stop",
+          "role": "agent",
+          "second_message_to_terminal_ms": 1541,
+          "second_terminal_sent": true,
+          "ssh": {
+            "active_channels": 0,
+            "authenticated": 1,
+            "channels_closed": 30,
+            "disconnected": 1,
+            "forward": 0,
+            "monitor_exec": 28,
+            "non_monitor_exec": 0,
+            "sftp": 1,
+            "terminal_data_bytes": 0
+          },
+          "temp_empty": true,
+          "terminal_to_cleanup_ms": 46,
+          "verified_backups": 2,
+          "verify_sha256": "fec8703cbde78bee7bc6034a25da057d0c0cbcd085b3f1b49d24470916aba174"
+        },
+        {
+          "app_and_ssh_live_during_cleanup": true,
+          "auth_removed": true,
+          "cli_groups_cleared": 2,
+          "client": "codex",
+          "disconnect_to_cleanup_ms": 44,
+          "elapsed_ms": 104237,
+          "first_disconnected_before_completion": true,
+          "first_message_to_disconnect_ms": 11090,
+          "inference_requests": 2,
+          "language": "zh-CN",
+          "messages_sent": 2,
+          "network": "fixture",
+          "receipt_sha256": "4a2f94fc1c3a3bd9ba4c2cb458b7bd007faf28e46889e4f7e202ef211ffa4d05",
+          "requested_control": "edit",
+          "role": "agent",
+          "second_message_to_terminal_ms": 1504,
+          "second_terminal_sent": true,
+          "ssh": {
+            "active_channels": 0,
+            "authenticated": 1,
+            "channels_closed": 28,
+            "disconnected": 1,
+            "forward": 0,
+            "monitor_exec": 26,
+            "non_monitor_exec": 0,
+            "sftp": 1,
+            "terminal_data_bytes": 0
+          },
+          "temp_empty": true,
+          "terminal_to_cleanup_ms": 44,
+          "verified_backups": 2,
+          "verify_sha256": "cfa30a3ab09657ce3c2dd5ca5509961bdabd00820b863cb9e932c197ca0eb82e"
+        }
+      ],
+      "source_manifest_sha256": "f3fd9ed483dd4da16464a0638e33a2a42a7152d8270177f636184097731ce125",
+      "tool_free_requests": 8,
+      "ui_observed": false,
+      "verified": 6,
+      "verify_exit_zero": 6
+    },
+    "validated_payload_sha256": "26918cc61e0d6cdfaed46e01c83a81d542cf72b3d235590bdd33e8f11e226dd9",
+    "validator_test": {
+      "negative": 3062,
+      "positive": 6,
+      "sha256": "7d98aeb72f85377d16ba9741474b5dd203999113877b11fb73850089268336a5"
+    }
+  },
+  "mcp_default_denial": {
+    "linux_arm64": {
+      "checker_sha256": "edae4fb2fe76e480dc96d203a4f449109e5e75171b0a2c79000ff1a141e2219e",
+      "evidence": {
+        "build_status_sha256": "d22683130f6663e0fd16b7d136dc78ddf5795d50960d45e68fd34311ba34eb82",
+        "catalog": 8,
+        "cli_exits_zero": 6,
+        "cli_rounds": {
+          "claude": 3,
+          "codex": 3
+        },
+        "client_eof_observed": false,
+        "code": "DISABLED",
+        "codex_metadata_warnings": 3,
+        "companion_eof_exits_zero_including_preflight": 7,
+        "companion_sha256": "f47e9881308b9ca8359e8a5e43ad68817ecab510459fb6fc85afb0004fad58d3",
+        "companion_tests": 109,
+        "containers_retired": 8,
+        "desktop": false,
+        "direct_preflight_posts": 0,
+        "direct_preflight_queries": 1,
+        "external_model": false,
+        "failed": 0,
+        "forced_retirements": 0,
+        "grants": false,
+        "ignored": 0,
+        "login": false,
+        "matched_model_followup": true,
+        "matched_second_posts": 6,
+        "one_shot": true,
+        "plan_sha256": "de6fd98e0c1442f5b1ceb7419a6e7428a5cbf4e9c0b5c2c827d7940596a278c9",
+        "preflight_status_sha256": "9e2e47be592e0f48438c359d298dbf648f48fdb36ed93d8ca6d226c5dc7a32fa",
+        "processes": 8,
+        "queries_per_round": 1,
+        "relay_owner_exit": null,
+        "relay_owner_gone_before_final": true,
+        "relay_worker_exits_zero": 6,
+        "sha256": "1138122b796074196928e9e6f46a0b3c3818d37e4fe3a7b08ff47c04d17441af",
+        "synthetic_posts": 12
+      },
+      "validated_payload_sha256": "88edaae24037b5815fbc2beb03c88e69b12fb4801a69f5671f4c72283ac06a90"
+    },
+    "macos_arm64": {
+      "claude": {
+        "client_eof_observed": false,
+        "independent_readback": true,
+        "input_sha256": "4baeaba05e2b42240e83cc7fb36bfa544351320d2c238435f8f96458dfbf4e60",
+        "rounds": [
+          {
+            "client_exit": 0,
+            "denial_returned": false,
+            "desktop_grant": false,
+            "posts": 1,
+            "receipt_sha256": "0900bc7427b9232abaa8b39f508020e1a37f867452bc4dff6ad6b0a4f47ed7e8",
+            "relay_exit": 0,
+            "scratch_removed": true,
+            "session_queries": 0,
+            "stage": "catalog",
+            "ticket_sha256": "ad7cdb99452898fc0f0d13d520b790dd16d058d6cdd27d3f41a37e92ffe14041",
+            "tools_listed": 8,
+            "verified_children_retired": true
+          },
+          {
+            "client_exit": 0,
+            "denial_returned": true,
+            "desktop_grant": false,
+            "posts": 2,
+            "receipt_sha256": "687ec20e5aa054581cdf430b00c8689fb2306462c5589d70a1d6ede3b3b72335",
+            "relay_exit": 0,
+            "scratch_removed": true,
+            "session_queries": 1,
+            "stage": "once",
+            "ticket_sha256": "6e84387b6446cc87619af7352d680cfa822778985d4da37d02cefaa57ad0d394",
+            "tools_listed": 8,
+            "verified_children_retired": true
+          }
+        ],
+        "version": "2.1.358"
+      },
+      "codex": {
+        "children_clear": null,
+        "cleanup_scope": "client_group_and_readers_only",
+        "cli_exit": 1,
+        "cli_stderr": "unexpected",
+        "cli_stderr_framing": "alias_with_extra",
+        "cli_stderr_marker": "eperm_text",
+        "cli_version_exit": 0,
+        "client_eof_observed": false,
+        "companion_absent": null,
+        "error_code": null,
+        "forced": false,
+        "hello_observed": false,
+        "input_sha256": "b3379d4275452b2fcd50e026045f7b06e0f7fc75cb028642c9ae7495c17b847b",
+        "issued": false,
+        "listeners_closed": true,
+        "managed_preferences_failure": false,
+        "model_connections_accepted": 0,
+        "posts": 0,
+        "process_group_empty": true,
+        "receipt_sha256": "e51baeeb536a59402bd33e44a121efb17a8ac3c31858d05edbbb3b21f78419f6",
+        "relay_absent": null,
+        "relay_group_empty": null,
+        "scratch_removed": false,
+        "stage": "catalog",
+        "status": "BLOCKED",
+        "step": "discovery",
+        "ticket_sha256": "3b862ebbe718b325538fa5c075d6634f4d3bc56baac09effefe05ef91ab73115",
+        "version": "0.180.0",
+        "version_stderr": "path_aliases_warning",
+        "workers_joined": true
+      }
+    }
+  },
+  "native_desktop_executed": true,
+  "native_desktop_scope": "macOS arm64 development package only",
+  "parent": "af5ba844487c10817dd28844d1c5ee156d1d0f44",
+  "parent_ci": {
+    "adapters_loaded_from_matching_commit": true,
+    "combined_sha256": "ec49fa0d2c55e359c214de92baa9ad5ad61c7e7eac25f722e48d751e81077432",
+    "runs": {
+      "Quality": {
+        "attempt": 1,
+        "passed": {
+          "native (macos-26)": {
+            "companion": true,
+            "controllers": {
+              "configured_descendants_released": 12,
+              "controller_suites_passed": 2,
+              "observer_checked": true,
+              "readiness_checks_passed": 10
+            },
+            "job": 160986928720,
+            "log_sha256": "e7a07727225f0bde928ac5206f2daa38bd581f9dc6fe03faf9d9c00bdad867ca",
+            "probe_cases": 3,
+            "workspace": {
+              "ignored": 89,
+              "passed": 3756,
+              "suites": 107
+            }
+          },
+          "native (ubuntu-24.04)": {
+            "companion": true,
+            "controllers": {
+              "configured_descendants_released": 12,
+              "controller_suites_passed": 2,
+              "observer_checked": true,
+              "readiness_checks_passed": 10
+            },
+            "job": 160986928792,
+            "log_sha256": "19e4b3927436b3611b98105e4c9540aa07aa935bcd359c372ee22736bde28a47",
+            "probe_cases": 3,
+            "workspace": {
+              "ignored": 90,
+              "passed": 3746,
+              "suites": 107
+            }
+          },
+          "native (windows-2025)": {
+            "actual_windows_cli": {
+              "architecture": "x64",
+              "authentication_tests": 1,
+              "cancelled_and_disconnected": 4,
+              "passed": 8,
+              "report_sha256": "120e8d577d8844770f7e70c67436ff4741c29c806152ccac966548c5cfb61aab",
+              "success": 4,
+              "versions": {
+                "ClaudeCode": "2.1.358",
+                "Codex": "0.180.0"
+              }
+            },
+            "ai_library": {
+              "inventory_sha256": "fa6999dbdd2fcd9bcb6fd13a5f3b5d0a3abc52fb4ffe656f2f750dfd4143e799",
+              "passed": 138,
+              "receipt_sha256": "2156f8fcc51d8564e65356ad76e8f247f7fc500f16a95458e253788ac572e096"
+            },
+            "companion": true,
+            "controllers": {
+              "configured_descendants_released": 12,
+              "controller_suites_passed": 2,
+              "observer_checked": true,
+              "readiness_checks_passed": 10
+            },
+            "early_cancellation": {
+              "observed_retry": false,
+              "receipt_sha256": "9640d7fe72cfd15998d8b159c1d66f81994a86579e486acf06ee04fa5edf62cd",
+              "response_bytes": 0,
+              "tests": 2
+            },
+            "job": 160986928855,
+            "log_sha256": "4d9b172b78568721d2324e822e9ffdb104a4c7ea6ce6ac0042fe7b83ea63bec7",
+            "probe_cases": 3,
+            "workspace": {
+              "ignored": 87,
+              "passed": 3725,
+              "suites": 107
+            }
+          },
+          "windows-arm-cli": {
+            "actual_windows_cli": {
+              "architecture": "arm64",
+              "authentication_tests": 1,
+              "cancelled_and_disconnected": 4,
+              "passed": 8,
+              "report_sha256": "863eeae6e7b0435b3e3b904bf267e029209b623d87279dd3fc7ca47d5963668e",
+              "success": 4,
+              "versions": {
+                "ClaudeCode": "2.1.358",
+                "Codex": "0.180.0"
+              }
+            },
+            "ai_library": {
+              "inventory_sha256": "fa6999dbdd2fcd9bcb6fd13a5f3b5d0a3abc52fb4ffe656f2f750dfd4143e799",
+              "passed": 138,
+              "receipt_sha256": "f0f7ee9eda95b258e47c76146ab63119cb7900a2513d1f130b6a8e210904cafe"
+            },
+            "companion": true,
+            "controllers": {
+              "configured_descendants_released": 12,
+              "controller_suites_passed": 2,
+              "observer_checked": true,
+              "readiness_checks_passed": 10
+            },
+            "early_cancellation": {
+              "observed_retry": false,
+              "receipt_sha256": "4f6a92a070a3620dc6fc604037e74acd06956294ab071b90869e93110ceecc9c",
+              "response_bytes": 0,
+              "tests": 2
+            },
+            "job": 160986928472,
+            "log_sha256": "8f86e4f018706af56ec910c35e94f864824dcf8b3a8294e108f113b0a4591aaa",
+            "probe_cases": 3
+          }
+        },
+        "url": "https://github.com/cyruss648/keelshell/actions/runs/52065145754"
+      },
+      "Windows OpenSSH monitor integration": {
+        "attempt": 1,
+        "passed": {
+          "Actual Windows OpenSSH and original remote processes": {
+            "job": 160986926760,
+            "log_sha256": "7b434488cb0113093fe7283e448a51aef8352599aff2621088955d2c22a1fa08"
+          }
+        },
+        "url": "https://github.com/cyruss648/keelshell/actions/runs/52065145284"
+      },
+      "Windows monitor integration": {
+        "attempt": 1,
+        "passed": {
+          "Actual collectors and independent Windows APIs": {
+            "job": 160986928241,
+            "log_sha256": "f2755ed01a0114851d262a61c6ee1145d153e722e033abe3a34c1a0676b27357"
+          }
+        },
+        "skipped": "Isolated OpenSSH prerequisites (HOLD until terminal proof)",
+        "url": "https://github.com/cyruss648/keelshell/actions/runs/52065145828"
+      }
+    },
+    "tree": "376db156e7e61e4a802d3ad4e7c55ca2fb172ba6",
+    "windows_arm64_listener": {
+      "gpui": 7,
+      "ipc": 2
+    },
+    "windows_supplement": {
+      "ui24-arm2": "91ae1013b50422951a9f09820e0304efcb443d4e0739ee886c52678a4a9c076d",
+      "ui24-listener-proof": "345779bdd931fe00ae26879eb29f0f5a9599d79ca677b19ef9cc661ea8a43683"
+    }
+  },
+  "previous_candidate_only": {
+    "applies_to_final_candidate": false,
+    "mcp": {
+      "checker_sha256": "f23001117c899f67f6a24cc44105dff6c426710d49fbfe4385fc307a8e1fdd68",
+      "evidence": {
+        "controlled_approval": {
+          "approvals": 12,
+          "clients_per_scenario": 2,
+          "codex_direct_relay_exit_observed": false,
+          "codex_synthetic_metadata_warning": true,
+          "containers_removed": 12,
+          "exits_sha256": "c49edf5a952d9d834b274b0e8c4d4dd0da084c303a7da3f91eadd8ebd3f88619",
+          "failures": 0,
+          "gui_acceptance": false,
+          "level": "S2",
+          "live_account": false,
+          "model_service": "owned_synthetic_loopback",
+          "private_gpui_test_context": true,
+          "real_shell_execution": false,
+          "receipt_count": 24,
+          "receipt_sha256": "edb9fe0eb69f34db82cf87feab6d2198de68e2f1eb5208e707a49f2696fc0025",
+          "rejections": 12,
+          "rounds_with_groups_cleared": 24,
+          "rpc": 168,
+          "scenarios": {
+            "after-command": {
+              "calls": 4,
+              "clients": {
+                "claude": 3,
+                "codex": 3
+              },
+              "final_history_post": 5,
+              "pending_history_post": 4,
+              "posts": 5,
+              "rpc": 6
+            },
+            "after-file": {
+              "calls": 6,
+              "clients": {
+                "claude": 3,
+                "codex": 3
+              },
+              "final_history_post": 7,
+              "pending_history_post": 5,
+              "posts": 7,
+              "rpc": 8
+            },
+            "after-reject-command": {
+              "calls": 5,
+              "clients": {
+                "claude": 3,
+                "codex": 3
+              },
+              "final_history_post": 6,
+              "pending_history_post": 5,
+              "posts": 6,
+              "rpc": 7
+            },
+            "after-reject-file": {
+              "calls": 5,
+              "clients": {
+                "claude": 3,
+                "codex": 3
+              },
+              "final_history_post": 6,
+              "pending_history_post": 5,
+              "posts": 6,
+              "rpc": 7
+            }
+          },
+          "supervisor_and_wrapper_zero": 24,
+          "synthetic_posts": 144,
+          "tool_calls": 120
+        },
+        "default_denial": {
+          "linux_arm64": {
+            "catalog": 8,
+            "cli_rounds": {
+              "claude": 3,
+              "codex": 3
+            },
+            "client_eof_observed": false,
+            "code": "DISABLED",
+            "codex_warning_observed": true,
+            "companion_sha256": "f47e9881308b9ca8359e8a5e43ad68817ecab510459fb6fc85afb0004fad58d3",
+            "companion_tests": 109,
+            "containers_retired": 8,
+            "desktop": false,
+            "direct_preflights": 1,
+            "external_model": false,
+            "failed_builds_excluded": 1,
+            "grants": false,
+            "level": "S2",
+            "login": false,
+            "matched_model_followup": true,
+            "one_shot": true,
+            "processes": 8,
+            "queries_per_round": 1,
+            "relay_owner_exit_recorded": false,
+            "sha256": "06c5f8e3bf3b1412c672f1cf0141d94fa3b439bb4859478b7f55915b1db86059",
+            "synthetic_posts": 12,
+            "transport": "stdio_interposer",
+            "virtualized": true
+          }
+        },
+        "interrupt": {
+          "client_initiated_eof": "unverified",
+          "codex_receipt_sha256": "dbf87996559f5e85921a11d16185beef7693d832422f9b3303870481c241c176",
+          "direct_receipt_sha256": "846c9a5715e2a0e3016b67c0c6ca8d7a363972cd746a698378faa783aae58e1b",
+          "linux_arm64_codex": {
+            "cli_exit": 1,
+            "desktop_revoked": 3,
+            "max_dispatch_to_channel_check_ms": 28,
+            "max_dispatch_to_observation_ms": 10,
+            "metadata_warning": true,
+            "notifications": 3,
+            "relay_exit_status_recorded": false,
+            "relay_socket_eof_observed": 3,
+            "relay_stdin_eof_at_snapshot": 0,
+            "rounds": 3,
+            "stopped_with_companion_input_open": 3
+          },
+          "macos_arm64_claude_direct": {
+            "cli_exit": 0,
+            "cli_result": "error",
+            "companion_exit": "SIGINT",
+            "max_held_to_exit_observation_ms": 2,
+            "max_realpath_to_channel_check_ms": 16,
+            "no_effects": 3,
+            "old_lease_disabled": 3,
+            "rounds": 3,
+            "stdio_frames_observed": false
+          },
+          "macos_arm64_claude_one_shot": {
+            "cleanup_confirmed": 3,
+            "cli_exit": 0,
+            "cli_result": "error",
+            "direct_path": false,
+            "max_drained_ms": 82,
+            "notice_acked": 3,
+            "notice_bytes_each": 485,
+            "receipt_sha256": "0cc2584a8ef890f919eee47a5a22ceabf33d4118773724613c42eaee8f7c2704",
+            "relay_exit": 0,
+            "relay_notice_after_cli_max_us": 6424,
+            "relay_notice_after_cli_min_us": 3983,
+            "relay_socket_eof_observed": 3,
+            "relay_stdin_eof_observed": 0,
+            "rounds": 3,
+            "stopped_with_input_open": 3,
+            "worker_ack_after_cli_max_us": 14897
+          },
+          "mode": "isolated_synthetic_gpui",
+          "outer_command_exit_zero": 9,
+          "owned_containers_removed": 3,
+          "paired_audit_sha256": "615398e8529d11e302302979baa7f317952315a8fb5f2ac8f1cfa23fb9896347",
+          "paired_controller_exit_zero": 6,
+          "paired_supervisor_exit_recorded": false,
+          "protocol_completion": "unverified",
+          "real_service": false
+        },
+        "private_build": {
+          "additional_ignored_fixtures": 10,
+          "additional_public_tests": 29,
+          "binaries": {
+            "keelshell-app": "c8189064d25e1cd5098f5f44b803f962cfbd0ae418f6ebdd16a6fbb1ba29e903",
+            "keelshell-mcp": "cb399b42afdd4651ce4756914266767e130a300f195fc36ec8dc2119f10a7217"
+          },
+          "build_sha256": "3b7483d7cc7e768c84773eaedc4d23fad6b3a27d5f06bc145b4081644298596e",
+          "checks_sha256": "a9e00d9d1bce048b0dec5ade1ea0463625198689a28f534ad0169e2b536378c6",
+          "cold": true,
+          "companion_smoke": 3,
+          "count": 815,
+          "delta_sha256": "c88af7b8ba06bb34544e68c0e95ec55abca380932ae3fea67f57a6c4bd0c0400",
+          "ignored": 13,
+          "inventory_sha256": "3b97470ba30b29ef193d55bef33a734635ae245e703975f863586af0484c313b",
+          "lifetime": 1,
+          "post_verified": true,
+          "public_additions_sha256": "3fb1bd24ae71fb0a3f3c48a70bf36eb9cc69afe5c1ddf3bd15e229e875f7eb28",
+          "public_registered": 1604,
+          "registered": 1614,
+          "source_sha256": "5428e630251260cb78f16e4acadaf44bc3c97e65e1c6d17a63d677a21ebb1c71",
+          "structured_case_receipts": {
+            "companion0": "8e5b0bac2d2c59eafcc837587f0fae4484e1b782435e303ae8d38b3e8832df20",
+            "companion1": "686c50dd4cfb13eddec93fd9af5108225ecc09de25bc2fc449aa43c1a7b22faa",
+            "companion2": "a5db87b6535c3b82a200a99d2b77720d7cd385c6fcbe9115a8d4e15406b870aa",
+            "lifetime": "6daf0820dcffd9edf3b0b5d1f6c01f04a0f7301b2f70b0befe55b65daf8bc8ac"
+          },
+          "summary_sha256": "c0dbb094347e9f73ccb4ecc1c02dc8bd5367c726409c03c7297ee835cc70e48b"
+        }
+      },
+      "validated_payload_sha256": "259d2682c1ed89b4c8680e6003d6e5bdfdc631e72cc4dddf465d651369e76556"
+    },
+    "source_sha256": "88d2d5c3b4324bf40ca1ab47957558779d4553ac85284570d9d6ce5fd43b843e"
+  },
+  "real_gateway": {
+    "checker_sha256": "2f229eb8394dcf1986df81b5b0066deb45a366bfa2de780403ebd3caa500e84f",
+    "evidence": {
+      "api_negative": [
+        {
+          "case": "rejection",
+          "category": "Authentication",
+          "delta_observed": null,
+          "error": "HttpStatus(401)",
+          "http_status": 401,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "ChatCompletions"
+        },
+        {
+          "case": "rejection",
+          "category": "Authentication",
+          "delta_observed": null,
+          "error": "HttpStatus(401)",
+          "http_status": 401,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "Responses"
+        },
+        {
+          "case": "rejection",
+          "category": "Authentication",
+          "delta_observed": null,
+          "error": "HttpStatus(401)",
+          "http_status": 401,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "AnthropicMessages"
+        },
+        {
+          "case": "rate_limited",
+          "category": "RateLimited",
+          "delta_observed": null,
+          "error": "HttpStatus(429)",
+          "http_status": 429,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "ChatCompletions"
+        },
+        {
+          "case": "rate_limited",
+          "category": "RateLimited",
+          "delta_observed": null,
+          "error": "HttpStatus(429)",
+          "http_status": 429,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "Responses"
+        },
+        {
+          "case": "rate_limited",
+          "category": "RateLimited",
+          "delta_observed": null,
+          "error": "HttpStatus(429)",
+          "http_status": 429,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "AnthropicMessages"
+        },
+        {
+          "case": "timeout",
+          "category": "Timeout",
+          "delta_observed": null,
+          "error": "Timeout",
+          "http_status": null,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "ChatCompletions"
+        },
+        {
+          "case": "timeout",
+          "category": "Timeout",
+          "delta_observed": null,
+          "error": "Timeout",
+          "http_status": null,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "Responses"
+        },
+        {
+          "case": "timeout",
+          "category": "Timeout",
+          "delta_observed": null,
+          "error": "Timeout",
+          "http_status": null,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "AnthropicMessages"
+        },
+        {
+          "case": "cancelled",
+          "category": "Cancelled",
+          "delta_observed": true,
+          "error": "Cancelled",
+          "http_status": null,
+          "mode": "stream",
+          "platform": "macos",
+          "protocol": "ChatCompletions"
+        },
+        {
+          "case": "cancelled",
+          "category": "Cancelled",
+          "delta_observed": true,
+          "error": "Cancelled",
+          "http_status": null,
+          "mode": "stream",
+          "platform": "macos",
+          "protocol": "Responses"
+        },
+        {
+          "case": "cancelled",
+          "category": "Cancelled",
+          "delta_observed": true,
+          "error": "Cancelled",
+          "http_status": null,
+          "mode": "stream",
+          "platform": "macos",
+          "protocol": "AnthropicMessages"
+        },
+        {
+          "case": "empty_response",
+          "category": "InvalidResponse",
+          "delta_observed": null,
+          "error": "EmptyReply",
+          "http_status": null,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "ChatCompletions"
+        },
+        {
+          "case": "empty_response",
+          "category": "InvalidResponse",
+          "delta_observed": null,
+          "error": "EmptyReply",
+          "http_status": null,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "Responses"
+        },
+        {
+          "case": "empty_response",
+          "category": "InvalidResponse",
+          "delta_observed": null,
+          "error": "EmptyReply",
+          "http_status": null,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "AnthropicMessages"
+        },
+        {
+          "case": "model_error",
+          "category": "UnsupportedEndpoint",
+          "delta_observed": null,
+          "error": "HttpStatus(404)",
+          "http_status": 404,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "ChatCompletions"
+        },
+        {
+          "case": "model_error",
+          "category": "UnsupportedEndpoint",
+          "delta_observed": null,
+          "error": "HttpStatus(404)",
+          "http_status": 404,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "Responses"
+        },
+        {
+          "case": "model_error",
+          "category": "UnsupportedEndpoint",
+          "delta_observed": null,
+          "error": "HttpStatus(404)",
+          "http_status": 404,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "AnthropicMessages"
+        }
+      ],
+      "api_success": [
+        {
+          "answer_bytes": 22,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "ChatCompletions"
+        },
+        {
+          "answer_bytes": 27,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "Responses"
+        },
+        {
+          "answer_bytes": 26,
+          "mode": "non_stream",
+          "platform": "macos",
+          "protocol": "AnthropicMessages"
+        },
+        {
+          "answer_bytes": 29,
+          "completed": true,
+          "mode": "stream",
+          "platform": "macos",
+          "protocol": "ChatCompletions",
+          "sse": true
+        },
+        {
+          "answer_bytes": 34,
+          "completed": true,
+          "mode": "stream",
+          "platform": "macos",
+          "protocol": "Responses",
+          "sse": true
+        },
+        {
+          "answer_bytes": 33,
+          "completed": true,
+          "mode": "stream",
+          "platform": "macos",
+          "protocol": "AnthropicMessages",
+          "sse": true
+        }
+      ],
+      "batches": {
+        "api": 12,
+        "cli": 4,
+        "failed": 0,
+        "interrupted": false,
+        "linux": 2,
+        "local_cleanup": 16,
+        "macos": 14,
+        "returncode_zero": 16,
+        "total": 16,
+        "unknown": 0
+      },
+      "cli": [
+        {
+          "after_first_ms": 8,
+          "answer_bytes": 23,
+          "arch": "arm64",
+          "cancelled_after_first_delta": false,
+          "case": "success",
+          "client": "Codex",
+          "close_ok": true,
+          "deltas": 1,
+          "elapsed_ms": 1650,
+          "exact_event_reconstruction": true,
+          "marker_bytes": 23,
+          "marker_length_match": true,
+          "platform": "macos",
+          "pre_terminal": true,
+          "protocol_completed": true,
+          "result": "Ok",
+          "scratch_removed": true,
+          "validated_frames": 5,
+          "version": "0.180.0"
+        },
+        {
+          "after_first_ms": 21,
+          "arch": "arm64",
+          "cancelled_after_first_delta": true,
+          "case": "cancelled",
+          "client": "Codex",
+          "close_ok": true,
+          "deltas": 1,
+          "elapsed_ms": 2269,
+          "exact_event_reconstruction": null,
+          "observed_bytes": 23,
+          "platform": "macos",
+          "pre_terminal": true,
+          "protocol_completed": false,
+          "result": "Cancelled",
+          "scratch_removed": true,
+          "validated_frames": null,
+          "version": "0.180.0"
+        },
+        {
+          "after_first_ms": 172,
+          "answer_bytes": 24,
+          "arch": "arm64",
+          "cancelled_after_first_delta": false,
+          "case": "success",
+          "client": "ClaudeCode",
+          "close_ok": true,
+          "deltas": 2,
+          "elapsed_ms": 5915,
+          "exact_event_reconstruction": true,
+          "marker_bytes": 24,
+          "marker_length_match": true,
+          "platform": "macos",
+          "pre_terminal": true,
+          "protocol_completed": true,
+          "result": "Ok",
+          "scratch_removed": true,
+          "validated_frames": 45,
+          "version": "2.1.358"
+        },
+        {
+          "after_first_ms": 5,
+          "arch": "arm64",
+          "cancelled_after_first_delta": true,
+          "case": "cancelled",
+          "client": "ClaudeCode",
+          "close_ok": true,
+          "deltas": 1,
+          "elapsed_ms": 3938,
+          "exact_event_reconstruction": null,
+          "observed_bytes": 2,
+          "platform": "macos",
+          "pre_terminal": true,
+          "protocol_completed": false,
+          "result": "Cancelled",
+          "scratch_removed": true,
+          "validated_frames": null,
+          "version": "2.1.358"
+        },
+        {
+          "after_first_ms": 32,
+          "answer_bytes": 23,
+          "arch": "aarch64",
+          "cancelled_after_first_delta": false,
+          "case": "success",
+          "client": "Codex",
+          "close_ok": true,
+          "deltas": 1,
+          "elapsed_ms": 16272,
+          "exact_event_reconstruction": true,
+          "marker_bytes": 23,
+          "marker_length_match": true,
+          "platform": "linux",
+          "pre_terminal": true,
+          "protocol_completed": true,
+          "result": "Ok",
+          "scratch_removed": true,
+          "validated_frames": 5,
+          "version": "0.180.0"
+        },
+        {
+          "after_first_ms": 10,
+          "arch": "aarch64",
+          "cancelled_after_first_delta": true,
+          "case": "cancelled",
+          "client": "Codex",
+          "close_ok": true,
+          "deltas": 1,
+          "elapsed_ms": 5028,
+          "exact_event_reconstruction": null,
+          "observed_bytes": 23,
+          "platform": "linux",
+          "pre_terminal": true,
+          "protocol_completed": false,
+          "result": "Cancelled",
+          "scratch_removed": true,
+          "validated_frames": null,
+          "version": "0.180.0"
+        },
+        {
+          "after_first_ms": 3806,
+          "answer_bytes": 1198,
+          "arch": "aarch64",
+          "cancelled_after_first_delta": false,
+          "case": "success",
+          "client": "ClaudeCode",
+          "close_ok": true,
+          "deltas": 95,
+          "elapsed_ms": 11060,
+          "exact_event_reconstruction": true,
+          "marker_bytes": 24,
+          "marker_length_match": false,
+          "platform": "linux",
+          "pre_terminal": true,
+          "protocol_completed": true,
+          "result": "Ok",
+          "scratch_removed": true,
+          "validated_frames": 146,
+          "version": "2.1.358"
+        },
+        {
+          "after_first_ms": 7,
+          "arch": "aarch64",
+          "cancelled_after_first_delta": true,
+          "case": "cancelled",
+          "client": "ClaudeCode",
+          "close_ok": true,
+          "deltas": 1,
+          "elapsed_ms": 6630,
+          "exact_event_reconstruction": null,
+          "observed_bytes": 1,
+          "platform": "linux",
+          "pre_terminal": true,
+          "protocol_completed": false,
+          "result": "Cancelled",
+          "scratch_removed": true,
+          "validated_frames": null,
+          "version": "2.1.358"
+        }
+      ],
+      "format_exception": {
+        "answer_bytes": 1198,
+        "client": "ClaudeCode",
+        "format_followed": false,
+        "marker_bytes": 24,
+        "platform": "linux"
+      },
+      "hashes": {
+        "ai_sha256": "80a9ce34b48979dd95cc1ecf67cb6258494dedecf9c82ea49e0a3be4efc3f634",
+        "linux_program_sha256": "6b4a6739a39f3d62d4e878aea7c11ae2cf8da35bab377a561cd381df6ceb6141",
+        "loopback_sha256": "4b5951aa5fbe6e302b2859bc83bc991f5871e960faa1deae18853fb26a14512b",
+        "macos_program_sha256": "f4f2b51a5c39f873a8a0aacf4ed96722e554ebe3fd1a182b21b538d2483cc8bd",
+        "runner_sha256": "4f14b809a6b35ba10f1cc79e49560f7f7a1e166498512606f60c37558b87eba6",
+        "source_sha256": "f3fd9ed483dd4da16464a0638e33a2a42a7152d8270177f636184097731ce125",
+        "suite_sha256": "2d1c461e03ec7666c407fcfc459505ae32358aff060a7feacc1b9ad72b246f19",
+        "summary_sha256": "dc62a55e256852a47e113be456e740ca5ca07d527d0c3034bbcbe6280578c60d",
+        "verified_sha256": "69540b7a45bf5e37c0ab4ba1dbd91d6134e648c5c2b542fb012c17166baff170"
+      },
+      "observations": {
+        "api": 24,
+        "api_cancel_after_delta": 3,
+        "cli": 8,
+        "cli_cancel_after_first_delta": 4,
+        "cli_success_exact_reconstruction": 4
+      },
+      "scope": "live_gateway_synthetic_prompts",
+      "status": "PASS"
+    },
+    "validated_payload_sha256": "5552f20aee62efad3462296ef2f5164fc7fdaa17dfbb45bece6fa1e9f6f11fc9"
+  },
+  "registry": [
+    {
+      "completed_at_utc": "2026-12-27T08:04:05Z",
+      "counts": {
+        "local_packages": 6,
+        "registry_packages": 39,
+        "requirements": 127,
+        "workspace_members": 6
+      },
+      "report_sha256": "0541c62b3b8c42219a4be40011e653d11f208ce93ebb2df64b5e67ce26d747ef",
+      "source_kind": "crates.io official sparse index",
+      "status": "passed"
+    },
+    {
+      "completed_at_utc": "2026-12-27T09:17:47Z",
+      "counts": {
+        "local_packages": 6,
+        "registry_packages": 39,
+        "requirements": 127,
+        "workspace_members": 6
+      },
+      "report_sha256": "5082fc24e4d9a87971a236ed249f1976021438afd4631d35db9505bd1265e57f",
+      "source_kind": "crates.io official sparse index",
+      "status": "passed"
+    }
+  ],
+  "schema": "keelshell-p1-04-19",
+  "source_manifest": {
+    "count": 765,
+    "sha256": "f3fd9ed483dd4da16464a0638e33a2a42a7152d8270177f636184097731ce125"
+  },
+  "test_source_snapshot": {
+    "count": 707,
+    "sha256": "6af0df958f3df1c8c4601525d0f4690799a0d413ce916f2ebfebaa24f962e03e"
+  }
+}

@@ -43,10 +43,12 @@ def observations(folder, *, before_headers=False):
                 if not cancel:
                     stages.insert(-1, "ProtocolCompleted")
                 result = "Err(Cancelled)" if cancel else "Ok(())"
+                path, model = (("/v1/responses", "gpt-6-sol") if adapter == "Codex"
+                               else ("/v1/messages?beta=true", "claude-sonnet-4-6"))
                 data = {"kind": adapter, "selected_directory": mode == "selected",
                         "cancellation_requested": cancel, "complete_answer": not cancel,
                         "error": "Cancelled" if cancel else None, "probe_version": "99.22.5",
-                        "version": None if cancel else "99.22.5",
+                        "version": None if cancel else "99.22.5", "frames": None if cancel else 3,
                         "inference_transport": "owned loopback SSE fixture",
                         "diagnostics": [f"ResultBeforeClose {{ result: {result} }}",
                                         "CloseResult { result: Ok(()) }"],
@@ -54,24 +56,23 @@ def observations(folder, *, before_headers=False):
                         "project_hook_or_mcp_program_started": False, "scratch_removed": True,
                         "text_matches_answer_prefix": True, "text_bytes": 3, "text_events": 1,
                         "observed_stages": stages,
-                        "requests": [{"inference": True, "auth_valid": True,
+                        "requests": [{"method": "POST", "path": path, "model": model,
+                                      "inference": True, "auth_valid": True, "reviewed_input_valid": True,
                                       "explicit_context_present": True,
                                       "explicit_ssh_selection_present": mode == "selected",
                                       "unreviewed_file_canary_present": False, "tools": [],
                                       "directory_canaries": [False] * 6,
-                                      "credential_in_body": False, "cancel_after_text_event": cancel,
-                                      "peer_disconnected_after_cancel": cancel}],
-                        "extra_vendor_text": PRIVATE}
+                                      "credential_in_body": False}]}
+                request = data["requests"][0]
+                if cancel:
+                    request.update(cancel_after_text_event=not before_headers,
+                                   peer_disconnected_after_cancel=True)
                 if before_headers:
                     name = f"{adapter}-isolated-before-headers"
                     data.update(cancel_before_response_headers=True, text_events=0, text_bytes=0,
-                                text_matches_answer_prefix=False, frames=None)
-                    path, model = (("/v1/responses", "gpt-6-sol") if adapter == "Codex"
-                                   else ("/v1/messages?beta=true", "claude-sonnet-4-6"))
-                    data["requests"][0].update(method="POST", path=path, model=model,
-                                               request_complete=True, response_bytes_sent=0,
-                                               cancel_after_text_event=False, retry_observed=False,
-                                               disconnect_elapsed_us=5_000_000)
+                                text_matches_answer_prefix=False)
+                    request.update(request_complete=True, response_bytes_sent=0, retry_observed=False,
+                                   disconnect_elapsed_us=5_000_000)
                     if adapter == "ClaudeCode":
                         stages.remove("ProtocolStarted")
                         data["requests"].insert(0, {"method": "HEAD", "path": "/api/hello",
@@ -79,14 +80,34 @@ def observations(folder, *, before_headers=False):
                 (folder / f"{name}.json").write_text(json.dumps(data), encoding="utf-8")
 
 
-def early_output():
-    lines = ["running 2 tests"]
-    for adapter in ("claude", "codex"):
-        name = f"installed_{adapter}_cancels_in_flight_and_cleans_isolation"
+REVIEW_TESTS = {
+    "fixture_binds_sole_user_input_to_reviewed_context",
+    "fixture_rejects_spoofed_or_replayed_reviewed_input",
+    "fixture_rejects_tools_in_every_inference_envelope",
+}
+
+
+def fixture_output():
+    lines = ["running 12 tests"]
+    lines.extend(f"test {name} ... ok" for name in sorted(REVIEW_TESTS | {check.AUTH_TEST}))
+    lines.extend(f"test {name} ... ignored, opt-in: installed native CLI and owned loopback service only"
+                 for name in sorted(check.INSTALLED))
+    lines.append("test result: ok. 4 passed; 0 failed; 8 ignored; 0 measured; 0 filtered out;"
+                 " finished in 0.00s")
+    return "\r\n".join(lines) + "\r\n\r\n"
+
+
+def installed_output(*, before_headers=False):
+    names = (["installed_claude_cancels_in_flight_and_cleans_isolation",
+              "installed_codex_cancels_in_flight_and_cleans_isolation"]
+             if before_headers else sorted(check.INSTALLED))
+    passed, filtered = (2, 10) if before_headers else (8, 4)
+    lines = [f"running {passed} tests"]
+    for name in names:
         lines.extend([f"test {name} ... ", "running 1 test", f"test {name} ... ok",
-                      "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out;"
+                      "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out;"
                       " finished in 0.42s", "ok"])
-    lines.append("test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out;"
+    lines.append(f"test result: ok. {passed} passed; 0 failed; 0 ignored; 0 measured; {filtered} filtered out;"
                  " finished in 0.99s")
     return "\r\n".join(lines) + "\r\n\r\n"
 
@@ -113,6 +134,22 @@ class LocalAgentCliTests(unittest.TestCase):
                         [*inventory, "other: test", summary], [*inventory, "8 tests, 1 benchmark"]):
             with self.assertRaises(check.CheckFailed):
                 check.check_inventory("\n".join(changed), check.INSTALLED)
+
+        self.assertEqual(check.REVIEW_TESTS, REVIEW_TESTS)
+        output = fixture_output()
+        check.check_fixture_result(output)
+        check.check_fixture_result(output.replace("\r\n", "\n"))
+        for name in sorted(REVIEW_TESTS | {check.AUTH_TEST}):
+            for changed in (output.replace(name, "unknown"), output.replace(name, sorted(check.INSTALLED)[0]),
+                            output.replace(f"{name} ... ok", f"{name} ... ignored")):
+                with self.assertRaises(check.CheckFailed):
+                    check.check_fixture_result(changed)
+        for changed in (output + output, output.replace("4 passed", "1 passed"),
+                        output.replace("0 filtered", "3 filtered"), output.replace("8 ignored", "7 ignored"),
+                        output.replace("0 failed", "1 failed"), output.replace("12 tests", "9 tests"),
+                        output.replace(sorted(REVIEW_TESTS)[0], sorted(REVIEW_TESTS)[1])):
+            with self.assertRaises(check.CheckFailed):
+                check.check_fixture_result(changed)
 
     def test_real_login_and_case_selector_are_not_inherited(self):
         with tempfile.TemporaryDirectory() as scratch, patch.dict(
@@ -167,24 +204,84 @@ class LocalAgentCliTests(unittest.TestCase):
             with self.assertRaises(check.CheckFailed):
                 check.cases(root)
 
+    def test_inference_receipts_require_reviewed_input_for_each_post(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            ordinary, early = Path(scratch) / "ordinary", Path(scratch) / "early"
+            ordinary.mkdir()
+            early.mkdir()
+            observations(ordinary)
+            observations(early, before_headers=True)
+            installed = check.cases(ordinary)
+            head = {"method": "HEAD", "path": "/api/hello", "inference": False, "auth_valid": True}
+            for folder, prior in ((ordinary, None), (early, installed)):
+                for path in sorted(folder.glob("*.json")):
+                    original = path.read_bytes()
+                    data = json.loads(original)
+                    post = data["requests"][-1]
+                    missing = {k: v for k, v in post.items() if k != "reviewed_input_valid"}
+                    variants = [[missing], [head, missing], [dict(head, reviewed_input_valid=True), post],
+                                [dict(head, auth_valid=1), post], [dict(head, inference=0), post],
+                                [dict(head, path="/other"), post], [post, post], [dict(post, method="HEAD")],
+                                [dict(post, path="/other")], [dict(post, model=PRIVATE)],
+                                [dict(post, additional_tools=[])], [dict(post, input={"additional_tools": []})],
+                                [dict(post, extra_vendor_text=PRIVATE)]]
+                    variants.extend(([post, head], [head, post, head], [head, head, post]))
+                    if data["kind"] == "Codex":
+                        variants.append([head, post])
+                    for value in (False, 0, 1, 1.0, "true", None, [], {}):
+                        variants.append([dict(post, reviewed_input_valid=value)])
+                    if folder == ordinary:
+                        variants.append([dict(post, request_complete=True)])
+                        if not data["cancellation_requested"]:
+                            variants.append([dict(post, cancel_after_text_event=False)])
+                    for index, requests in enumerate(variants):
+                        path.write_text(json.dumps({**data, "requests": requests}), encoding="utf-8")
+                        with self.subTest(case=path.stem, variant=index), self.assertRaises(check.CheckFailed):
+                            check.cases(folder, installed=prior)
+                    duplicate = original.replace(b'"reviewed_input_valid": true',
+                                                 b'"reviewed_input_valid": false, "reviewed_input_valid": true')
+                    self.assertNotEqual(original, duplicate)
+                    path.write_bytes(duplicate)
+                    with self.assertRaisesRegex(check.CheckFailed, "^duplicate_receipt_field$"):
+                        check.cases(folder, installed=prior)
+                    frames = 1 if data["cancellation_requested"] else True
+                    path.write_text(json.dumps({**data, "frames": frames}), encoding="utf-8")
+                    with self.subTest(case=path.stem, invalid_frames=frames):
+                        with self.assertRaisesRegex(check.CheckFailed, "^invalid_frames$"):
+                            check.cases(folder, installed=prior)
+                    path.write_text(json.dumps({**data, "extra_vendor_text": PRIVATE}), encoding="utf-8")
+                    with self.subTest(case=path.stem, extra="top"), redirect_stdout(io.StringIO()) as output:
+                        result = check.write_report(
+                            None, lambda: {"status": "passed", "rows": check.cases(folder, installed=prior)})
+                        self.assertEqual(result, 1)
+                        self.assertNotIn(PRIVATE, output.getvalue())
+                        self.assertEqual(json.loads(output.getvalue())["status"], "failed")
+                    valid = ([post], [head, post]) if data["kind"] == "ClaudeCode" else ([post],)
+                    for requests in valid:
+                        path.write_text(json.dumps({**data, "requests": requests}), encoding="utf-8")
+                        row = check.cases(folder, installed=prior)[path.stem]
+                        with self.subTest(case=path.stem, request_count=len(requests)):
+                            self.assertIs(row.get("reviewed_input_valid"), True)
+                    path.write_bytes(original)
+
     def test_before_headers_requires_both_filtered_parent_cases(self):
-        output = early_output()
-        check.check_early_result(output)
-        check.check_early_result(output.replace("\r\n", "\n"))
+        output = installed_output(before_headers=True)
+        check.check_installed_result(output, before_headers=True)
+        check.check_installed_result(output.replace("\r\n", "\n"), before_headers=True)
         for bad in ("", output + output, output.replace("codex", "claude"),
                     output.replace("claude", "unknown"),
                     output.replace("... ok", "... FAILED"),
                     output.replace("running 1 test", "failures:"),
                     output.replace("... ok", "... ok\n\ntest result: FAILED."),
                     output.replace("1 passed", "0 passed", 1),
-                    output.replace("8 filtered", "7 filtered", 1),
+                    output.replace("11 filtered", "8 filtered", 1),
                     output.replace("0 failed", "1 failed", 1),
                     output.replace("claude", "codex", 1),
                     output.replace("\r\nok\r\n", "\r\n", 1),
-                    output.replace("2 passed", "1 passed"), output.replace("7 filtered", "6 filtered"),
+                    output.replace("2 passed", "1 passed"), output.replace("10 filtered", "7 filtered"),
                     output.replace("0 ignored", "1 ignored"), output + "test result: FAILED.\n"):
             with self.assertRaisesRegex(check.CheckFailed, "^early_cancellation_count$"):
-                check.check_early_result(bad)
+                check.check_installed_result(bad, before_headers=True)
 
     def test_before_headers_is_distinct_from_cancellation_after_a_delta(self):
         with tempfile.TemporaryDirectory() as scratch:
@@ -327,10 +424,11 @@ class LocalAgentCliTests(unittest.TestCase):
             if label == "cargo":
                 return contents(artifact(check.TEST), artifact(check.LAUNCHER))
             if label in ("inventory", "ignored_inventory"):
-                names = check.INSTALLED | ({check.AUTH_TEST} if label == "inventory" else set())
+                names = check.INSTALLED | (REVIEW_TESTS | {check.AUTH_TEST} if label == "inventory" else set())
                 return "\n".join(f"{name}: test" for name in names) + f"\n{len(names)} tests, 0 benchmarks"
             if label == "auth":
-                return "test result: ok. 1 passed; 0 failed; 8 ignored;"
+                self.assertEqual(command[1:], ["--test-threads=1"])
+                return fixture_output()
             if label == "early_cancellation":
                 self.assertEqual(command[1:], ["--ignored", "--exact", *sorted(check.EARLY_CANCEL),
                                               "--test-threads=1"])
@@ -343,31 +441,40 @@ class LocalAgentCliTests(unittest.TestCase):
                 observations(root, before_headers=True)
                 if leftover:
                     (root.parent / "temp" / "leftover").touch()
-                return early_output()
+                return installed_output(before_headers=True)
             self.assertEqual(label, "installed")
             self.assertIn("--ignored", command)
             root = Path(options["env"]["KEELSHELL_CLI_FIXTURE_RECEIPT_DIR"])
             regular.append(root.parent)
             root.mkdir()
             observations(root)
-            return f"test result: ok. {passed} passed; 0 failed; 0 ignored;"
+            return installed
 
         with patch.object(check, "run", side_effect=run), patch.object(
             check, "native", side_effect=lambda path, _: path
         ), patch.object(check, "windows_architecture", return_value="x64"), patch.object(
             check, "verify_pe"
         ), patch.object(check, "digest", return_value="fixed"), patch.object(
-            check, "source_digest", side_effect=["old", "new", *["fixed"] * 4]
+            check, "source_digest", side_effect=lambda: next(digests, "fixed")
         ):
             regular = []
+            digests = iter(["old", "new"])
             leftover = False
-            passed = 8
+            good = installed = installed_output()
             with self.assertRaisesRegex(check.CheckFailed, "^inputs_changed$"):
                 check.verify(Path("one"), Path("two"))
-            passed = 7
-            with self.assertRaisesRegex(check.CheckFailed, "^installed_count$"):
-                check.verify(Path("one"), Path("two"))
-            passed = 8
+            first, second = sorted(check.INSTALLED)[:2]
+            for index, installed in enumerate((
+                good.replace("8 passed", "7 passed"), good.replace("4 filtered", "1 filtered"),
+                good.replace("11 filtered", "8 filtered", 1), good.replace("1 passed", "0 passed", 1),
+                good + good, good.replace(first, second), good.replace(first, second, 1),
+                good.replace("... ok", "... FAILED", 1), good.replace("... ok", "... ignored", 1),
+                good.replace("running 1 test", "running 2 tests", 1),
+                good.replace("\r\nok\r\n", "\r\n", 1), good.splitlines()[-1],
+            )):
+                with self.subTest(index=index), self.assertRaisesRegex(check.CheckFailed, "^installed_count$"):
+                    check.verify(Path("one"), Path("two"))
+            installed = good.replace("\r\n", "\n")
             leftover = True
             with self.assertRaisesRegex(check.CheckFailed, "^early_fixture_cleanup$"):
                 check.verify(Path("one"), Path("two"))
@@ -375,6 +482,9 @@ class LocalAgentCliTests(unittest.TestCase):
             report = check.verify(Path("one"), Path("two"))
             self.assertEqual(len(report["installed"]), 8)
             self.assertEqual(report["authentication_tests"], 1)
+            self.assertEqual(report["reviewed_input_tests"], 3)
+            for row in (*report["installed"].values(), *report["early_cancellation"].values()):
+                self.assertIs(row["reviewed_input_valid"], True)
             self.assertEqual(report["early_cancellation_tests"], 2)
             self.assertEqual(len(report["early_cancellation"]), 2)
             self.assertNotIn(PRIVATE, json.dumps(report))

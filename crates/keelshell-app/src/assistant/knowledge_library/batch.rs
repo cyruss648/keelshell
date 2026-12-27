@@ -6,6 +6,14 @@ impl super::super::AssistantPanel {
     pub(crate) fn revoke_stale_knowledge_request(&mut self, cx: &mut Context<Self>) {
         self.knowledge_context_changed(cx);
     }
+
+    pub(crate) fn retire_request_preserving_knowledge_review(&mut self, cx: &mut Context<Self>) {
+        // A save conflict can invalidate the window even without a selection
+        // change. Preserve its local review and notice, never the network turn.
+        self.stop_agent(cx);
+        self.clear_request_state();
+        cx.notify();
+    }
 }
 
 impl KnowledgeLibrary {

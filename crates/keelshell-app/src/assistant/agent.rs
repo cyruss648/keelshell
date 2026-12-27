@@ -119,13 +119,15 @@ impl AssistantPanel {
     pub(crate) fn agent_preview_for_test(&self) -> Option<String> {
         self.prepared.as_ref().map(|p| p.preview_json().to_owned())
     }
+    fn active_agent_id(&self) -> Option<Uuid> {
+        self.agent
+            .run
+            .as_ref()
+            .filter(|run| self.agent.mode && !run.phase().is_terminal())
+            .map(AgentRun::id)
+    }
     pub(super) fn agent_active(&self) -> bool {
-        self.agent.mode
-            && self
-                .agent
-                .run
-                .as_ref()
-                .is_some_and(|run| !run.phase().is_terminal())
+        self.active_agent_id().is_some()
     }
     pub(super) fn obsolete_agent_question_change(&self, cx: &App) -> bool {
         self.agent_active() && self.agent.question.as_str() == self.prompt.read(cx).value().as_ref()
@@ -141,14 +143,27 @@ impl AssistantPanel {
             return;
         }
         self.invalidate_request(cx);
+        // Stopping can mark a dispatched action unknown. Release the run on
+        // switch, but do not replace that warning with a routine mode notice.
+        let unknown = self.agent.run.as_ref().is_some_and(|run| {
+            run.phase() == AgentPhase::OutcomeUnknown
+                || run
+                    .steps()
+                    .iter()
+                    .any(|step| step.outcome() == Some(&AgentOutcome::Unknown))
+        });
         self.agent = AgentPanelState {
             mode,
             ..Default::default()
         };
-        self.status = Message::new(
-            "模式已切换；请核对目标、配置和完整请求。",
-            "Mode changed; review the target, profile and complete request.",
-        );
+        self.status = if unknown {
+            unknown_outcome_notice()
+        } else {
+            Message::new(
+                "模式已切换；请核对目标、配置和完整请求。",
+                "Mode changed; review the target, profile and complete request.",
+            )
+        };
         cx.notify();
     }
     pub(super) fn prepare_agent_question(&mut self, cx: &mut Context<Self>) -> Option<String> {
@@ -233,29 +248,22 @@ impl AssistantPanel {
         cancellation: Option<RequestCancellation>,
         cx: &mut Context<Self>,
     ) {
-        if !self
-            .agent
-            .run
-            .as_ref()
-            .is_some_and(|run| run.id() == run_id && !run.phase().is_terminal())
-        {
+        if self.active_agent_id() != Some(run_id) {
             if let Some(cancellation) = cancellation {
                 cancellation.cancel();
             }
             return;
         }
-        let accepted = cancellation
-            .as_ref()
-            .is_some_and(|token| !token.is_cancelled());
+        let Some(cancellation) = cancellation.filter(|token| !token.is_cancelled()) else {
+            // Admission can fail after a preview or directory job was created.
+            self.agent_target_lost(run_id, cx);
+            return;
+        };
         self.revoke_agent_backend(run_id, cx);
-        self.agent.backend = cancellation.map(|token| (run_id, token));
-        self.agent.target_admitted = accepted;
-        if accepted {
-            self.prompt
-                .update(cx, |input, cx| input.set_readonly(true, cx));
-        } else {
-            self.lose_agent_target(cx);
-        }
+        self.agent.backend = Some((run_id, cancellation));
+        self.agent.target_admitted = true;
+        self.prompt
+            .update(cx, |input, cx| input.set_readonly(true, cx));
         cx.notify();
     }
     pub(super) fn begin_agent_round(&mut self, cx: &mut Context<Self>) -> bool {
@@ -354,11 +362,17 @@ impl AssistantPanel {
         }
     }
     pub(super) fn stop_agent(&mut self, cx: &mut Context<Self>) {
+        self.end_agent(AgentRun::stop, cx);
+    }
+    pub(super) fn lose_agent_target(&mut self, cx: &mut Context<Self>) {
+        self.end_agent(AgentRun::lose_target, cx);
+    }
+    fn end_agent(&mut self, end: fn(&mut AgentRun), cx: &mut Context<Self>) {
         if let Some(run) = &mut self.agent.run {
             let run_id = run.id();
             let active = !run.phase().is_terminal();
             if active {
-                run.stop();
+                end(run);
             }
             self.revoke_agent_backend(run_id, cx);
             if active {
@@ -369,66 +383,54 @@ impl AssistantPanel {
         self.agent.original_file = None;
         self.agent.file_preparing = false;
     }
-    pub(super) fn lose_agent_target(&mut self, cx: &mut Context<Self>) {
-        if let Some(run) = &mut self.agent.run {
-            run.lose_target();
-            let run_id = run.id();
-            self.revoke_agent_backend(run_id, cx);
-            cx.emit(AssistantEvent::AgentStop { run_id });
-        }
-        self.agent.target_admitted = false;
-        self.agent.original_file = None;
-        self.agent.file_preparing = false;
-    }
-    fn edit_agent_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.invalidate_request(cx);
-        // Stopping the run removes the active controls above the question.
-        // Let render schedule the anchor after that layout is current.
-        self.question_reveal_pending = true;
-        self.prompt.update(cx, |input, cx| input.focus(window, cx));
-        self.status = Message::new(
-            "已停止旧 Agent，可以编辑问题；下一次需要重新审核。",
-            "The previous Agent stopped. Edit the question and review again before starting.",
-        );
-        cx.notify();
-    }
     pub(super) fn agent_question_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div().when(self.agent_active(), |view| {
             view.child(
                 Button::new("assistant-edit-agent-question")
                     .ghost()
                     .label(t(cx, "编辑问题并停止", "Stop and edit question"))
-                    .on_click(
-                        cx.listener(|panel, _, window, cx| panel.edit_agent_question(window, cx)),
-                    ),
+                    .on_click(cx.listener(self.agent_stop_listener(true))),
             )
         })
     }
-    fn stop_agent_button(&mut self, cx: &mut Context<Self>) {
-        self.stop_agent(cx);
-        self.request_revision = self.request_revision.wrapping_add(1);
-        if let Some(cancellation) = self.cancellation.take() {
-            cancellation.cancel();
+    // A rendered stop follows the same run across phase changes. It cannot
+    // cancel a later run, an Ask, or replace a terminal notice.
+    fn agent_stop_listener(
+        &self,
+        edit: bool,
+    ) -> impl Fn(&mut Self, &ClickEvent, &mut Window, &mut Context<Self>) + use<> {
+        let rendered = self.active_agent_id();
+        move |panel, _, window, cx| {
+            if rendered.is_none() || panel.active_agent_id() != rendered {
+                return;
+            }
+            panel.stop_agent(cx);
+            panel.clear_request_state();
+            if edit {
+                // Reveal the question after the old controls leave the layout.
+                panel.question_reveal_pending = true;
+                panel.prompt.update(cx, |input, cx| input.focus(window, cx));
+            }
+            panel.status = if panel
+                .agent
+                .run
+                .as_ref()
+                .is_some_and(|run| run.phase() == AgentPhase::OutcomeUnknown)
+            {
+                unknown_outcome_notice()
+            } else if edit {
+                Message::new(
+                    "已停止旧 Agent，可以编辑问题；下一次需要重新审核。",
+                    "The previous Agent stopped. Edit the question and review again before starting.",
+                )
+            } else {
+                Message::new(
+                    "Agent 已停止。新的请求需要重新审核和确认。",
+                    "This Agent stopped. Review and confirm any new request before sending.",
+                )
+            };
+            cx.notify();
         }
-        self._job = None;
-        self.busy = false;
-        self.prepared = None;
-        self.prepared_key = None;
-        self.preview = false;
-        self.status = if self
-            .agent
-            .run
-            .as_ref()
-            .is_some_and(|run| run.phase() == AgentPhase::OutcomeUnknown)
-        {
-            unknown_outcome_notice()
-        } else {
-            Message::new(
-                "Agent 已停止。新的请求需要重新审核和确认。",
-                "This Agent stopped. Review and confirm any new request before sending.",
-            )
-        };
-        cx.notify();
     }
     fn agent_review_binding(&self) -> Option<(Uuid, Uuid, ReviewStage)> {
         let run = self.agent.run.as_ref()?;
@@ -624,22 +626,9 @@ impl AssistantPanel {
         cx.notify();
     }
     pub(crate) fn agent_target_lost(&mut self, run_id: Uuid, cx: &mut Context<Self>) {
-        if self
-            .agent
-            .run
-            .as_ref()
-            .is_some_and(|r| r.id() == run_id && !r.phase().is_terminal())
-        {
+        if self.active_agent_id() == Some(run_id) {
             self.lose_agent_target(cx);
-            self.request_revision = self.request_revision.wrapping_add(1);
-            if let Some(cancel) = self.cancellation.take() {
-                cancel.cancel();
-            }
-            self._job = None;
-            self.busy = false;
-            self.prepared = None;
-            self.prepared_key = None;
-            self.preview = false;
+            self.clear_request_state();
             self.status = Message::new(
                 "捕获的会话／路线／信任已失效；此 Agent 已停止。已发起操作的结果可能未知。",
                 "The captured session/route/trust is stale. This Agent stopped; dispatched action outcomes may be unknown.",
@@ -658,7 +647,7 @@ impl AssistantPanel {
         Button::new("assistant-stop-agent")
             .ghost()
             .label(t(cx, "停止 Agent", "Stop Agent"))
-            .on_click(cx.listener(|panel, _, _, cx| panel.stop_agent_button(cx)))
+            .on_click(cx.listener(self.agent_stop_listener(false)))
             .into_any_element()
     }
     pub(super) fn agent_controls(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -915,11 +904,13 @@ impl AssistantPanel {
         view.into_any_element()
     }
 }
+pub(super) const UNKNOWN_OUTCOME: (&str, &str) = (
+    "远端操作结果未知，Agent 已停止。操作可能仍有影响，请独立核对远端状态。应用不会自动重试。",
+    "The remote outcome is unknown. This Agent stopped. Please verify any remote effects independently. The operation will not be retried automatically.",
+);
+
 fn unknown_outcome_notice() -> Message {
-    Message::new(
-        "远端操作结果未知，Agent 已停止。操作可能仍有影响，请独立核对远端状态。应用不会自动重试。",
-        "The remote outcome is unknown. This Agent stopped. Please verify any remote effects independently. The operation will not be retried automatically.",
-    )
+    Message::new(UNKNOWN_OUTCOME.0, UNKNOWN_OUTCOME.1)
 }
 
 fn phase_message(phase: AgentPhase) -> Message {

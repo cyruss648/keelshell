@@ -21,6 +21,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::i18n::{Message, t};
+use crate::workspace::AiPanelOwner;
 
 mod inference;
 mod local_environment;
@@ -160,6 +161,7 @@ pub struct AiSettingsPanel {
     clear_key_pending: bool,
     vault_path: PathBuf,
     vault_prompt: Option<VaultPrompt>,
+    retired_vault_write: bool,
     models: Vec<String>,
     status: Message,
     revision: u64,
@@ -168,6 +170,7 @@ pub struct AiSettingsPanel {
     operation_revision: u64,
     cancellation: Option<RequestCancellation>,
     ai_tasks: AiTasks,
+    owner: AiPanelOwner,
     runtime: Arc<Runtime>,
     _job: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -186,7 +189,7 @@ impl AiSettingsPanel {
     pub(crate) fn new(
         catalog: &AiProfileCatalog,
         credentials: &EphemeralCredentials,
-        ai_tasks: AiTasks,
+        (ai_tasks, owner): (AiTasks, AiPanelOwner),
         runtime: Arc<Runtime>,
         vault_path: PathBuf,
         window: &mut Window,
@@ -389,6 +392,7 @@ impl AiSettingsPanel {
             clear_key_pending: false,
             vault_path,
             vault_prompt: None,
+            retired_vault_write: false,
             models: Vec::new(),
             status: Message::new(
                 "先选择或新建配置。发现模型与测试仅在你点击后联网。",
@@ -400,6 +404,7 @@ impl AiSettingsPanel {
             operation_revision: 0,
             cancellation: None,
             ai_tasks,
+            owner,
             runtime,
             _job: None,
             _subscriptions: subscriptions,
@@ -1020,8 +1025,39 @@ impl AiSettingsPanel {
         self.load_editor(window, cx);
     }
 
+    pub(crate) fn configuration_invalidated(&mut self, cx: &mut Context<Self>) {
+        self.cancel_operation(false, cx);
+        // A completed encrypted write can race the foreground invalidation.
+        // Retire the reference and keep that uncertainty visible until close.
+        self.retired_vault_write |= self.vault_write_pending();
+        self.cancel_vault();
+        self.models.clear();
+        self.local_directory_checked = None;
+        self.status = AiPanelOwner::stale_notice();
+        cx.notify();
+    }
+
+    fn status_text(&self, cx: &App) -> String {
+        if self.retired_vault_write {
+            return t(
+                cx,
+                "配置已失效。未应用凭据关联，已开始写入的密文可能保留。请重新加载配置并核对凭据库。",
+                "Configuration is stale. The credential link was not applied. An encrypted entry may remain. Reload and check the vault.",
+            ).to_owned();
+        }
+        self.status.render(cx)
+    }
+
+    fn admit_configuration(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.owner.current(cx) {
+            return true;
+        }
+        self.configuration_invalidated(cx);
+        false
+    }
+
     fn start_local_probe(&mut self, cx: &mut Context<Self>) {
-        if self.vault_prompt.is_some() {
+        if self.vault_prompt.is_some() || !self.admit_configuration(cx) {
             return;
         }
         self.sync_editor(cx);
@@ -1083,7 +1119,9 @@ impl AiSettingsPanel {
         result: Result<LocalAgentProbe, LocalAgentError>,
         cx: &mut Context<Self>,
     ) {
-        if revision != self.operation_revision || self.operation != Some(OperationKind::LocalProbe)
+        if revision != self.operation_revision
+            || self.operation != Some(OperationKind::LocalProbe)
+            || !self.admit_configuration(cx)
         {
             return;
         }
@@ -1141,7 +1179,7 @@ impl AiSettingsPanel {
     }
 
     fn apply(&mut self, cx: &mut Context<Self>) {
-        if self.saving || self.vault_busy() {
+        if self.saving || self.vault_busy() || !self.admit_configuration(cx) {
             return;
         }
         self.sync_editor(cx);
@@ -1266,7 +1304,7 @@ impl AiSettingsPanel {
             self.start_local_probe(cx);
             return;
         }
-        if self.vault_prompt.is_some() {
+        if self.vault_prompt.is_some() || !self.admit_configuration(cx) {
             return;
         }
         self.sync_editor(cx);
@@ -1413,7 +1451,7 @@ impl AiSettingsPanel {
         result: Result<OperationResult, AiError>,
         cx: &mut Context<Self>,
     ) {
-        if revision != self.operation_revision {
+        if revision != self.operation_revision || !self.admit_configuration(cx) {
             return;
         }
         self.operation = None;

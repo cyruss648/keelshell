@@ -16,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
     process::Stdio,
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -27,9 +27,11 @@ use std::{
 use keelshell_ai::{
     ContextDraft, LocalAgentClient, LocalAgentConfig, LocalAgentCredential, LocalAgentKind,
     LocalAgentLimits, LocalAgentWorkingDirectory, LocalAskDiagnostic, LocalAskDiagnostics,
-    LocalAskErrorKind, LocalAskProgress, LocalAskStage, LocalAskTextEvent, RequestCancellation,
+    LocalAskErrorKind, LocalAskProgress, LocalAskStage, LocalAskTextEvent, PreparedLocalAsk,
+    RequestCancellation,
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tokio::process::Command;
 
 const DIRECTORY_CANARIES: [&str; 6] = [
@@ -65,6 +67,7 @@ fn model(kind: LocalAgentKind) -> &'static str {
 }
 
 struct Server {
+    review: Arc<OnceLock<ReviewedInput>>,
     endpoint: String,
     text_observed: mpsc::Sender<()>,
     stop: Arc<AtomicBool>,
@@ -87,6 +90,8 @@ impl Server {
         let stop = Arc::new(AtomicBool::new(false));
         let ending = stop.clone();
         let (text_observed, first_delta) = mpsc::channel();
+        let review = Arc::new(OnceLock::new());
+        let approved = Arc::clone(&review);
         let handle = thread::spawn(move || {
             let deadline = Instant::now() + Duration::from_secs(55);
             let mut recorded = Vec::new();
@@ -103,7 +108,17 @@ impl Server {
                 stream.set_read_timeout(Some(Duration::from_secs(3)))?;
                 stream.set_write_timeout(Some(Duration::from_secs(3)))?;
                 let before_headers = outcome == Outcome::CancelBeforeHeaders;
-                let mut receipt = read_request(&mut stream, kind)?;
+                let mut receipt = read_request(&mut stream, kind, approved.get())?;
+                if !allowed_next_request(kind, &recorded, &receipt)
+                    || receipt["auth_valid"] != true
+                    || (receipt["inference"] == true && receipt["reviewed_input_valid"] != true)
+                {
+                    // Preserve the sanitized failure. Never release a synthetic
+                    // answer or a successful early-cancellation observation.
+                    recorded.push(receipt);
+                    cancellation.cancel();
+                    break;
+                }
                 if receipt["inference"] == false {
                     recorded.push(receipt);
                     stream.write_all(
@@ -172,6 +187,7 @@ impl Server {
             Ok(recorded)
         });
         Self {
+            review,
             endpoint,
             text_observed,
             stop,
@@ -335,7 +351,290 @@ fn fixture_rejects_missing_substituted_or_competing_authentication() {
     }
 }
 
-fn read_request(stream: &mut TcpStream, kind: LocalAgentKind) -> io::Result<Value> {
+// Value drops earlier duplicate fields. Check every object before using it
+// for evidence, including the keys of nested metadata and untrusted messages.
+struct UniqueKeys;
+
+impl<'de> serde::Deserialize<'de> for UniqueKeys {
+    fn deserialize<D: serde::Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
+        decoder.deserialize_any(Self)
+    }
+}
+
+impl<'de> serde::de::Visitor<'de> for UniqueKeys {
+    type Value = Self;
+
+    fn expecting(&self, fmt: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        fmt.write_str("JSON with unique object keys")
+    }
+
+    fn visit_map<M: serde::de::MapAccess<'de>>(self, mut map: M) -> Result<Self, M::Error> {
+        let mut keys = std::collections::BTreeSet::new();
+        while let Some(key) = map.next_key::<String>()? {
+            if !keys.insert(key) {
+                return Err(serde::de::Error::custom("duplicate JSON key"));
+            }
+            map.next_value::<Self>()?;
+        }
+        Ok(self)
+    }
+
+    fn visit_seq<S: serde::de::SeqAccess<'de>>(self, mut seq: S) -> Result<Self, S::Error> {
+        while seq.next_element::<Self>()?.is_some() {}
+        Ok(self)
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<Self, E> {
+        Ok(self)
+    }
+    fn visit_str<E>(self, _: &str) -> Result<Self, E> {
+        Ok(self)
+    }
+    fn visit_u64<E>(self, _: u64) -> Result<Self, E> {
+        Ok(self)
+    }
+    fn visit_i64<E>(self, _: i64) -> Result<Self, E> {
+        Ok(self)
+    }
+    fn visit_f64<E>(self, _: f64) -> Result<Self, E> {
+        Ok(self)
+    }
+    fn visit_unit<E>(self) -> Result<Self, E> {
+        Ok(self)
+    }
+}
+
+// Keep only the fingerprint of the known, approved stdin in the fixture.
+// No received bytes, client-generated text or fingerprints enter receipts.
+struct ReviewedInput {
+    fingerprint: [u8; 32],
+    codex_instructions: Option<String>,
+    selected_directory: bool,
+}
+
+impl ReviewedInput {
+    fn bind(review: &PreparedLocalAsk, selected_directory: bool) -> Option<Self> {
+        let stdin = review.preview_stdin();
+        let preview: Value = serde_json::from_str(review.preview_json()).ok()?;
+        let codex_instructions = match review.config().kind() {
+            LocalAgentKind::Codex => Some(preview["codex_text_instructions"].as_str()?.to_owned()),
+            LocalAgentKind::ClaudeCode => None,
+        };
+        let frame: Value = serde_json::from_str(stdin).ok()?;
+        let selections = if selected_directory {
+            json!([{"label":"SSH","text":SSH_SELECTION}])
+        } else {
+            json!([])
+        };
+        let expected = json!({"question":QUESTION,"selections":selections}).to_string();
+        if frame.as_object()?.len() != 2
+            || frame["instructions"].as_str()?.is_empty()
+            || frame["selected_context"].as_str()? != expected
+            || serde_json::from_str::<UniqueKeys>(stdin).is_err()
+        {
+            return None;
+        }
+        Some(Self {
+            fingerprint: Sha256::digest(stdin.as_bytes()).into(),
+            codex_instructions,
+            selected_directory,
+        })
+    }
+
+    fn matches(&self, text: &str) -> bool {
+        // The adapter writes the exact approved bytes and a single LF.
+        text.strip_suffix('\n').is_some_and(|stdin| {
+            self.fingerprint == <[u8; 32]>::from(Sha256::digest(stdin.as_bytes()))
+        })
+    }
+
+    fn valid(&self, kind: LocalAgentKind, raw: &str, request: &Value, body: &str) -> bool {
+        if request["stream"] != true
+            || request["model"] != model(kind)
+            || body.matches(QUESTION).count() != 1
+            || body.matches(SSH_SELECTION).count() != usize::from(self.selected_directory)
+            || body.matches("selected_context").count() != 1
+            || serde_json::from_str::<UniqueKeys>(raw).is_err()
+            || !safe_options(request, kind, true)
+        {
+            return false;
+        }
+        let (field, other) = match kind {
+            LocalAgentKind::Codex => ("input", "messages"),
+            LocalAgentKind::ClaudeCode => ("messages", "input"),
+        };
+        let Some(items) = request[field].as_array() else {
+            return false;
+        };
+        if request.get(other).is_some() || items.is_empty() {
+            return false;
+        }
+        // Codex renders the single-model catalog's text instruction as the
+        // first developer message. An unrelated string elsewhere cannot bind it.
+        if kind == LocalAgentKind::Codex
+            && self
+                .codex_instructions
+                .as_deref()
+                .is_none_or(|instruction| {
+                    instruction.is_empty()
+                        || body.matches(instruction).count() != 1
+                        || items[0]["role"] != "developer"
+                        || items[0]["content"] != json!([{"type":"input_text","text":instruction}])
+                })
+        {
+            return false;
+        }
+        let last = items.len() - 1;
+        let mut environment_seen = false;
+        for (index, item) in items.iter().enumerate() {
+            if !item.as_object().is_some_and(|fields| {
+                fields
+                    .keys()
+                    .all(|k| matches!(k.as_str(), "type" | "role" | "id" | "content"))
+            }) || item.get("type").is_some_and(|value| value != "message")
+                || item.get("id").is_some_and(|id| {
+                    kind != LocalAgentKind::Codex || id.as_str().is_none_or(str::is_empty)
+                })
+            {
+                return false;
+            }
+            let direct = match &item["content"] {
+                Value::String(text) => Some(text.as_str()),
+                Value::Array(parts)
+                    if !parts.is_empty() && parts.iter().all(|part| text_part(kind, part)) =>
+                {
+                    match parts.as_slice() {
+                        [part] => part["text"].as_str(),
+                        _ => None,
+                    }
+                }
+                _ => return false,
+            };
+            if index == last {
+                return item["role"] == "user" && direct.is_some_and(|text| self.matches(text));
+            }
+            // No prior turns. Codex can add developer/system text and a
+            // separate environment record before the single approved frame.
+            if kind != LocalAgentKind::Codex || environment_seen {
+                return false;
+            }
+            match item["role"].as_str() {
+                Some("developer" | "system") => {}
+                Some("user") if direct.is_some_and(environment_context) => environment_seen = true,
+                _ => return false,
+            }
+        }
+        false
+    }
+}
+
+fn text_part(kind: LocalAgentKind, part: &Value) -> bool {
+    let expected = match kind {
+        LocalAgentKind::Codex => "input_text",
+        LocalAgentKind::ClaudeCode => "text",
+    };
+    part["type"] == expected
+        && part["text"].is_string()
+        && part.as_object().is_some_and(|fields| {
+            fields.keys().all(|k| {
+                matches!(k.as_str(), "type" | "text")
+                    || (kind == LocalAgentKind::ClaudeCode
+                        && k == "cache_control"
+                        && part[k] == json!({"type":"ephemeral"}))
+            })
+        })
+}
+
+fn environment_context(text: &str) -> bool {
+    let Some(inner) = text
+        .trim()
+        .strip_prefix("<environment_context>")
+        .and_then(|v| v.strip_suffix("</environment_context>"))
+    else {
+        return false;
+    };
+    !inner.contains("<environment_context>") && !inner.contains("</environment_context>")
+}
+
+fn tool_marker(name: &str) -> bool {
+    name.contains("tool")
+        || name.starts_with("mcp_")
+        || name.starts_with("function")
+        || name.ends_with("_call")
+        || name.ends_with("_call_output")
+        || matches!(name, "namespace" | "custom" | "call_id")
+}
+
+// Codex can place an additional tool catalog in input even when tools at
+// the top is empty. Inspect objects, including non-user metadata, recursively.
+// Passive protocol options do not authorize any tool definitions or calls.
+fn safe_options(value: &Value, kind: LocalAgentKind, root: bool) -> bool {
+    match value {
+        Value::Array(values) => values.iter().all(|item| safe_options(item, kind, false)),
+        Value::Object(fields) => fields.iter().all(|(name, value)| match name.as_str() {
+            // The sole message branch is closed separately by ReviewedInput.
+            "input" => root && kind == LocalAgentKind::Codex,
+            "messages" => root && kind == LocalAgentKind::ClaudeCode,
+            "system" => {
+                root && kind == LocalAgentKind::ClaudeCode
+                    && (value.is_string()
+                        || value.as_array().is_some_and(|parts| {
+                            !parts.is_empty() && parts.iter().all(|part| text_part(kind, part))
+                        }))
+            }
+            "instructions" => false,
+            "metadata" | "client_metadata" => {
+                root && value
+                    .as_object()
+                    .is_some_and(|fields| fields.values().all(Value::is_string))
+                    && safe_options(value, kind, false)
+            }
+            "prompt" | "role" | "content" | "message" | "history" | "input_text"
+            | "output_text" | "output" | "turns" | "prior_messages" => false,
+            "id" => value.is_string(),
+            "cache_control" => {
+                kind == LocalAgentKind::ClaudeCode && root && value == &json!({"type":"ephemeral"})
+            }
+            "tools" => root && value.as_array().is_some_and(Vec::is_empty),
+            "tool_choice" => {
+                root && (matches!(value.as_str(), Some("auto" | "none"))
+                    || value.as_object().is_some_and(|v| {
+                        v.len() == 1 && matches!(value["type"].as_str(), Some("auto" | "none"))
+                    }))
+            }
+            "parallel_tool_calls" => root && value.is_boolean(),
+            "previous_response_id" | "conversation" | "conversation_id" => value.is_null(),
+            "type" => value
+                .as_str()
+                .is_some_and(|name| name != "message" && !tool_marker(name)),
+            _ => !tool_marker(name) && safe_options(value, kind, false),
+        }),
+        _ => true,
+    }
+}
+
+// Only Claude may probe once before inference. Reject retries or a second
+// health check before issuing any synthetic response.
+fn allowed_next_request(kind: LocalAgentKind, prior: &[Value], next: &Value) -> bool {
+    match prior {
+        [] => {
+            next["inference"] == true
+                || (kind == LocalAgentKind::ClaudeCode && next["inference"] == false)
+        }
+        [health] => {
+            kind == LocalAgentKind::ClaudeCode
+                && health["inference"] == false
+                && next["inference"] == true
+        }
+        _ => false,
+    }
+}
+
+fn read_request(
+    stream: &mut TcpStream,
+    kind: LocalAgentKind,
+    review: Option<&ReviewedInput>,
+) -> io::Result<Value> {
     let mut bytes = Vec::new();
     let mut chunk = [0; 8192];
     let header_end = loop {
@@ -357,7 +656,7 @@ fn read_request(stream: &mut TcpStream, kind: LocalAgentKind) -> io::Result<Valu
     let auth_valid = explicit_auth(kind, headers, health_check);
     let length = request_length(headers, health_check).ok_or(io::ErrorKind::InvalidData)?;
     if health_check {
-        if bytes.len() != header_end {
+        if kind != LocalAgentKind::ClaudeCode || bytes.len() != header_end {
             return Err(io::ErrorKind::InvalidData.into());
         }
         return Ok(
@@ -365,10 +664,7 @@ fn read_request(stream: &mut TcpStream, kind: LocalAgentKind) -> io::Result<Valu
             "auth_valid":auth_valid}),
         );
     }
-    let path = match kind {
-        LocalAgentKind::Codex => "/v1/responses",
-        LocalAgentKind::ClaudeCode => "/v1/messages?beta=true",
-    };
+    let path = inference_path(kind);
     if !headers.starts_with(&format!("POST {path} ")) {
         return Err(io::ErrorKind::InvalidData.into());
     }
@@ -384,6 +680,22 @@ fn read_request(stream: &mut TcpStream, kind: LocalAgentKind) -> io::Result<Valu
     }
     let raw = std::str::from_utf8(&bytes[header_end..header_end + length])
         .map_err(|_| io::ErrorKind::InvalidData)?;
+    inference_receipt(kind, raw, auth_valid, review)
+}
+
+fn inference_path(kind: LocalAgentKind) -> &'static str {
+    match kind {
+        LocalAgentKind::Codex => "/v1/responses",
+        LocalAgentKind::ClaudeCode => "/v1/messages?beta=true",
+    }
+}
+
+fn inference_receipt(
+    kind: LocalAgentKind,
+    raw: &str,
+    auth_valid: bool,
+    review: Option<&ReviewedInput>,
+) -> io::Result<Value> {
     let request: Value = serde_json::from_str(raw).map_err(|_| io::ErrorKind::InvalidData)?;
     let body = request.to_string();
     let contains = |key: &str| raw.contains(key) || body.contains(key);
@@ -394,7 +706,9 @@ fn read_request(stream: &mut TcpStream, kind: LocalAgentKind) -> io::Result<Valu
         _ => json!("unexpected tools"),
     };
     Ok(json!({
-        "method":"POST", "path":path, "inference":true, "tools":tools,
+        "method":"POST", "path":inference_path(kind), "inference":true, "tools":tools,
+        "reviewed_input_valid":auth_valid && !contains("keelshell-unreviewed-") && !contains(EXPLICIT_TOKEN)
+            && review.is_some_and(|binding|binding.valid(kind,raw,&request,&body)),
         "model": (request["model"] == model(kind)).then_some(model(kind)),
         "auth_valid":auth_valid,
         "credential_in_body": ([EXPLICIT_TOKEN, LOGIN_CANARY, ENV_CANARY]
@@ -404,6 +718,291 @@ fn read_request(stream: &mut TcpStream, kind: LocalAgentKind) -> io::Result<Valu
         "directory_canaries":DIRECTORY_CANARIES.map(contains),
         "explicit_ssh_selection_present":body.contains(SSH_SELECTION)
     }))
+}
+
+// The same serializer as the opt-in path, with no spawn, account, socket
+// or filesystem access. Directory admission itself stays in the real tests.
+fn synthetic_request(kind: LocalAgentKind, selected: bool) -> (ReviewedInput, Value, &'static str) {
+    let base = Path::new(if cfg!(windows) {
+        r"C:\fixture"
+    } else {
+        "/fixture"
+    });
+    let config = LocalAgentConfig::new(kind, base.join("native.exe"), base, model(kind)).unwrap();
+    let context = if selected {
+        ContextDraft::new(QUESTION).add_selection("SSH", SSH_SELECTION)
+    } else {
+        ContextDraft::new(QUESTION)
+    };
+    let review = config.prepare(context, &[], 8192).unwrap();
+    let stdin = review.preview_stdin();
+    let binding = ReviewedInput::bind(&review, selected).unwrap();
+    assert!(ReviewedInput::bind(&review, !selected).is_none());
+    let sent = format!("{stdin}\n");
+    let mut body = json!({"model":model(kind),"stream":true,"tools":[]});
+    let field = match kind {
+        LocalAgentKind::Codex => {
+            body["parallel_tool_calls"] = json!(true);
+            body["tool_choice"] = json!("auto");
+            body["input"] = json!([
+             {"type":"message","id":"a","role":"developer","content":[{"type":"input_text","text":binding.codex_instructions}]},
+             {"type":"message","id":"b","role":"user","content":[{"type":"input_text","text":"<environment_context>fixture</environment_context>"}]},
+             {"type":"message","id":"c","role":"user","content":[{"type":"input_text","text":sent}]}
+            ]);
+            "input"
+        }
+        LocalAgentKind::ClaudeCode => {
+            body["system"] = json!([{"type":"text","text":"fixture metadata"}]);
+            body["messages"] = json!([{"role":"user","content":[
+                {"type":"text","text":sent,"cache_control":{"type":"ephemeral"}}
+            ]}]);
+            "messages"
+        }
+    };
+    (binding, body, field)
+}
+
+fn admitted(kind: LocalAgentKind, binding: &ReviewedInput, request: &Value) -> bool {
+    let evidence = inference_receipt(kind, &request.to_string(), true, Some(binding)).unwrap();
+    let safe = evidence.to_string();
+    for marker in [
+        QUESTION,
+        SSH_SELECTION,
+        EXPLICIT_TOKEN,
+        "unknown-fixture-content",
+    ] {
+        assert!(!safe.contains(marker));
+    }
+    evidence["reviewed_input_valid"] == true
+}
+
+#[test]
+fn fixture_binds_sole_user_input_to_reviewed_context() {
+    let head = json!({"inference":false});
+    let post = json!({"inference":true});
+    for kind in [LocalAgentKind::Codex, LocalAgentKind::ClaudeCode] {
+        let claude = kind == LocalAgentKind::ClaudeCode;
+        assert_eq!(allowed_next_request(kind, &[], &head), claude);
+        assert!(allowed_next_request(kind, &[], &post));
+        assert_eq!(
+            allowed_next_request(kind, std::slice::from_ref(&head), &post),
+            claude
+        );
+        for next in [&head, &post] {
+            assert!(!allowed_next_request(
+                kind,
+                std::slice::from_ref(&post),
+                next
+            ));
+            assert!(!allowed_next_request(
+                kind,
+                &[head.clone(), post.clone()],
+                next
+            ));
+        }
+        assert!(!allowed_next_request(
+            kind,
+            std::slice::from_ref(&head),
+            &head
+        ));
+        for selected in [false, true] {
+            let (binding, mut request, field) = synthetic_request(kind, selected);
+            assert!(admitted(kind, &binding, &request));
+            request["metadata"] = json!({"user_id":"fixture metadata"});
+            if claude {
+                request["system"] = json!([
+                    {"type":"text","text":"fixture metadata"},
+                    {"type":"text","text":"fixture metadata","cache_control":{"type":"ephemeral"}},
+                    {"type":"text","text":"fixture metadata","cache_control":{"type":"ephemeral"}}
+                ]);
+            }
+            assert!(admitted(kind, &binding, &request));
+            let raw = request.to_string();
+            for (auth, review) in [(true, None), (false, Some(&binding))] {
+                assert!(
+                    inference_receipt(kind, &raw, auth, review).unwrap()["reviewed_input_valid"]
+                        == false
+                );
+            }
+            // A second declaration cannot hide behind a later empty catalog.
+            let duplicate = raw.replacen('{', r#"{"tools":[{}],"#, 1);
+            assert!(
+                inference_receipt(kind, &duplicate, true, Some(&binding)).unwrap()["reviewed_input_valid"]
+                    == false
+            );
+            request.as_object_mut().unwrap().remove("tools");
+            let target = request[field].as_array_mut().unwrap().last_mut().unwrap();
+            let stdin = target["content"][0]["text"].clone();
+            target["content"] = stdin;
+            assert!(admitted(kind, &binding, &request));
+        }
+    }
+}
+
+#[test]
+fn fixture_rejects_spoofed_or_replayed_reviewed_input() {
+    for kind in [LocalAgentKind::Codex, LocalAgentKind::ClaudeCode] {
+        let (binding, request, field) = synthetic_request(kind, true);
+        let target = request[field].as_array().unwrap().last().unwrap();
+        let stdin = target["content"][0]["text"].as_str().unwrap();
+        let (isolated, _, _) = synthetic_request(kind, false);
+        assert!(!admitted(kind, &isolated, &request));
+        if kind == LocalAgentKind::Codex {
+            let mut omitted = request.clone();
+            omitted[field].as_array_mut().unwrap().remove(0);
+            assert!(!admitted(kind, &binding, &omitted));
+            omitted["instructions"] = json!(binding.codex_instructions);
+            assert!(!admitted(kind, &binding, &omitted));
+            let mut changed = request.clone();
+            changed[field][0]["content"][0]["text"] = json!("substituted");
+            assert!(!admitted(kind, &binding, &changed));
+            let mut duplicate = request.clone();
+            duplicate[field]
+                .as_array_mut()
+                .unwrap()
+                .insert(1, request[field][0].clone());
+            assert!(!admitted(kind, &binding, &duplicate));
+        }
+        let mut fake = request.clone();
+        for value in [
+            stdin.replace(QUESTION, "other"),
+            stdin.replace("SSH", "other"),
+            stdin.replace(SSH_SELECTION, "unknown-fixture-content"),
+            stdin.replace("instructions", "metadata"),
+            format!("prefix {stdin}"),
+            format!("{stdin}\nextra"),
+            format!("{stdin}{stdin}"),
+            stdin.trim_end().to_owned(),
+            format!("{stdin}\n"),
+            format!("{}\r\n", stdin.trim_end()),
+        ] {
+            let last = fake[field].as_array_mut().unwrap().last_mut().unwrap();
+            last["content"] = json!(value);
+            assert!(!admitted(kind, &binding, &fake));
+        }
+        for role in ["system", "developer", "assistant", "tool"] {
+            fake[field] =
+                json!([{"role":role,"content":stdin},{"role":"user","content":"unrelated"}]);
+            assert!(!admitted(kind, &binding, &fake));
+        }
+        for part in [
+            json!({"type":"text","annotation":stdin}),
+            json!({"type":"input_text","text":"unrelated","metadata":stdin}),
+            json!({"type":"output_text","text":stdin}),
+        ] {
+            fake[field] = json!([{"role":"user","content":[part]}]);
+            assert!(!admitted(kind, &binding, &fake));
+        }
+        let hidden = json!({"role":"user","content":"unknown-fixture-content"});
+        for bad in [
+            hidden.clone(),
+            json!({"type":"ephemeral","id":hidden}),
+            json!([]),
+        ] {
+            let mut copy = request.clone();
+            let last = copy[field].as_array_mut().unwrap().last_mut().unwrap();
+            last["id"] = bad.clone();
+            assert!(!admitted(kind, &binding, &copy));
+            let mut copy = request.clone();
+            let last = copy[field].as_array_mut().unwrap().last_mut().unwrap();
+            last["content"][0]["cache_control"] = bad;
+            assert!(!admitted(kind, &binding, &copy));
+        }
+        for (key, value) in [
+            ("metadata", hidden.clone()),
+            ("metadata", json!({"messages":[hidden]})),
+            ("client_metadata", json!({"input":[hidden]})),
+            ("prompt", json!({"id":"other"})),
+            (
+                "system",
+                json!([{"type":"text","text":"metadata","cache_control":hidden}]),
+            ),
+            ("system", json!([hidden])),
+            (
+                "other",
+                json!({"nested":[{"content":"unknown-fixture-content"}]}),
+            ),
+            ("other", json!({"nested":[{"input":[hidden]}]})),
+            ("other", json!({"nested":[{"messages":[hidden]}]})),
+            ("other", json!({"nested":[{"prompt":"other"}]})),
+            ("stream", json!(false)),
+            ("stream", json!(1)),
+            ("model", json!("other")),
+            ("previous_response_id", json!("previous")),
+            ("conversation", json!({"id":"previous"})),
+            ("metadata", json!({"annotation":QUESTION})),
+            ("system", json!(SSH_SELECTION)),
+            ("metadata", json!({"annotation":LOGIN_CANARY})),
+            ("metadata", json!({"annotation":EXPLICIT_TOKEN})),
+            (field, json!([target, target])),
+            (
+                field,
+                json!([{"role":"user","content":"previous question"},target]),
+            ),
+            (
+                field,
+                json!([{"role":"user","content":"<environment_context>missing end"},target]),
+            ),
+            (
+                field,
+                json!([target,{"role":"assistant","content":"older reply"}]),
+            ),
+        ] {
+            let mut copy = request.clone();
+            copy[key] = value;
+            assert!(!admitted(kind, &binding, &copy));
+        }
+        fake[field] = json!([{"role":"user","content":"unrelated"}]);
+        fake["metadata"] = json!({"text":stdin});
+        assert!(!admitted(kind, &binding, &fake));
+    }
+}
+
+#[test]
+fn fixture_rejects_tools_in_every_inference_envelope() {
+    let catalog = json!([{"type":"namespace","name":"unknown-fixture-content","tools":[{"type":"function"}]}]);
+    let extra = json!({"type":"additional_tools","id":"a","role":"developer","tools":catalog});
+    for kind in [LocalAgentKind::Codex, LocalAgentKind::ClaudeCode] {
+        let (binding, request, field) = synthetic_request(kind, false);
+        for (key, value) in [
+            ("tools", catalog.clone()),
+            ("tools", json!(false)),
+            ("tool_choice", json!("required")),
+            ("functions", json!([{}])),
+            ("metadata", json!({"nested":[{"tools":catalog}]})),
+            ("system", json!([{"type":"tool_result"}])),
+        ] {
+            let mut copy = request.clone();
+            copy[key] = value;
+            assert!(!admitted(kind, &binding, &copy));
+        }
+        for item in [
+            extra.clone(),
+            json!({"type":"additional_tools","tools":[]}),
+            json!({"type":"function_call"}),
+            json!({"type":"function_call_output"}),
+            json!({"role":"user","content":[{"type":"tool_use"}]}),
+            json!({"role":"user","content":[{"type":"tool_result"}]}),
+            json!({"role":"developer","content":"metadata","tools":catalog}),
+            json!({"role":"user","content":[{"type":"input_text","text":"metadata","extra":extra}]}),
+        ] {
+            let mut copy = request.clone();
+            copy[field].as_array_mut().unwrap().insert(0, item);
+            assert!(!admitted(kind, &binding, &copy));
+        }
+        for nested in [
+            "tool_use",
+            "tool_result",
+            "server_tool_use",
+            "web_search_call",
+            "mcp_call",
+            "custom_tool_call_output",
+        ] {
+            let mut copy = request.clone();
+            copy["metadata"] = json!({"nested":[{"type":nested}]});
+            assert!(!admitted(kind, &binding, &copy));
+        }
+    }
 }
 
 fn sse(kind: LocalAgentKind, cancel: bool) -> String {
@@ -739,6 +1338,9 @@ async fn native_cli(name: &str, kind: LocalAgentKind, selected_directory: bool, 
         assert!(!review.preview_stdin().contains(canary));
     }
 
+    let approved =
+        ReviewedInput::bind(&review, selected_directory).expect("unexpected Ask review shape");
+    assert!(server.review.set(approved).is_ok());
     let (progress, observations) = LocalAskProgress::channel_with_events();
     let (diagnostics, facts) = LocalAskDiagnostics::channel();
     let mut text = String::new();
@@ -797,6 +1399,7 @@ async fn native_cli(name: &str, kind: LocalAgentKind, selected_directory: bool, 
         save_receipt(kind, selected_directory, cancel, &receipt);
     }
 
+    verify_requests(kind, selected_directory, outcome, &requests);
     assert!(scratch_removed);
     assert!(!project_started, "project hook or MCP program started");
     assert_eq!(
@@ -832,7 +1435,6 @@ async fn native_cli(name: &str, kind: LocalAgentKind, selected_directory: bool, 
     assert_eq!(cancellation.is_cancelled(), cancel);
     if let Some(directory) = early_dir {
         assert!(text_events == 0 && text.is_empty());
-        verify_requests(kind, selected_directory, outcome, &requests);
         root.close().unwrap();
         let mut receipt = receipt;
         receipt["cancel_before_response_headers"] = json!(true);
@@ -852,7 +1454,6 @@ async fn native_cli(name: &str, kind: LocalAgentKind, selected_directory: bool, 
         assert_eq!(reply.version(), probe.version());
         assert!(reply.text() == ANSWER && text == ANSWER);
     }
-    verify_requests(kind, selected_directory, outcome, &requests);
     root.close().unwrap();
 }
 
@@ -862,13 +1463,23 @@ fn verify_requests(
     outcome: Outcome,
     requests: &[Value],
 ) {
-    assert!(requests.iter().all(|entry| entry["auth_valid"] == true));
+    assert!(
+        requests
+            .iter()
+            .enumerate()
+            .all(|(i, entry)| entry["auth_valid"] == true
+                && allowed_next_request(kind, &requests[..i], entry))
+    );
     let inference: Vec<_> = requests
         .iter()
         .filter(|entry| entry["inference"] == true)
         .collect();
     assert_eq!(inference.len(), 1, "exactly one local inference request");
     let request = inference[0];
+    assert!(
+        request["reviewed_input_valid"] == true,
+        "CLI must send only the approved Ask frame and no tools"
+    );
     assert_eq!(request["model"], model(kind));
     assert_eq!(request["credential_in_body"], false);
     assert_eq!(request["explicit_context_present"], true);
@@ -916,6 +1527,7 @@ fn save_receipt(kind: LocalAgentKind, selected_directory: bool, cancel: bool, re
             serde_json::to_vec_pretty(receipt).unwrap(),
         )
         .unwrap();
+        return;
     }
     println!("{receipt}");
 }

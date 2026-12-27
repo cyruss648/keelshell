@@ -42,6 +42,12 @@ impl AiSettingsPanel {
         self.vault_prompt.as_ref().is_some_and(|prompt| prompt.busy)
     }
 
+    pub(super) fn vault_write_pending(&self) -> bool {
+        self.vault_prompt
+            .as_ref()
+            .is_some_and(|p| p.busy && p.action == VaultAction::Save)
+    }
+
     pub(super) fn cancel_vault(&mut self) {
         self.vault_prompt = None;
     }
@@ -52,7 +58,7 @@ impl AiSettingsPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.saving || self.vault_busy() {
+        if self.saving || self.vault_busy() || !self.admit_configuration(cx) {
             return;
         }
         self.sync_editor(cx);
@@ -116,7 +122,7 @@ impl AiSettingsPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.saving || self.vault_busy() {
+        if self.saving || self.vault_busy() || !self.admit_configuration(cx) {
             return;
         }
         self.sync_editor(cx);
@@ -224,7 +230,7 @@ impl AiSettingsPanel {
     }
 
     fn submit_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.saving || self.vault_busy() {
+        if self.saving || self.vault_busy() || !self.admit_configuration(cx) {
             return;
         }
         self.sync_editor(cx);
@@ -288,7 +294,7 @@ impl AiSettingsPanel {
         let job = crate::runtime_bridge::spawn(
             &self.runtime,
             cx.background_executor().clone(),
-            async move {
+            self.ai_tasks.track(async move {
                 tokio::task::spawn_blocking(move || {
                     if let Some(purpose) = purpose {
                         return ai_credentials::operate_request(
@@ -312,7 +318,7 @@ impl AiSettingsPanel {
                 })
                 .await
                 .unwrap_or(Err(Error::VaultCrypto))
-            },
+            }),
         );
         cx.spawn_in(window, async move |this, cx| {
             let result = job.await.unwrap_or(Err(Error::VaultCrypto));
@@ -338,6 +344,10 @@ impl AiSettingsPanel {
             .as_ref()
             .is_some_and(|prompt| prompt.id == id && !prompt.cancelled.load(Ordering::Acquire))
         {
+            return;
+        }
+        if !self.admit_configuration(cx) {
+            self.focus.focus(window, cx);
             return;
         }
         if revision != self.revision || self.profile() != Some(profile) {
@@ -549,6 +559,81 @@ fn vault_error(error: &Error) -> Message {
             "凭据操作失败；请检查凭据库权限和配置。未发送请求。",
             "Credential operation failed. Check vault permissions and configuration. No request was sent.",
         ),
+    }
+}
+
+#[cfg(test)]
+impl AiSettingsPanel {
+    pub(crate) fn open_vault_for_test(
+        &mut self,
+        action: VaultAction,
+        header: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Arc<AtomicBool>> {
+        if action == VaultAction::Save {
+            self.key.update(cx, |field, cx| {
+                field.set_value("owned-window-key", window, cx)
+            });
+        }
+        if header {
+            self.begin_request_vault(
+                crate::ai_request_options::SecretPurpose::Header("x-project".into()),
+                action,
+                window,
+                cx,
+            );
+        } else {
+            self.begin_vault(action, window, cx);
+        }
+        self.vault_prompt
+            .as_ref()
+            .map(|prompt| prompt.cancelled.clone())
+    }
+
+    pub(crate) fn submit_parked_vault_for_test(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Arc<tokio::runtime::Runtime> {
+        let prompt = self
+            .vault_prompt
+            .as_ref()
+            .unwrap_or_else(|| panic!("owned prompt"));
+        for input in [&prompt.master, &prompt.confirmation] {
+            input.update(cx, |field, cx| {
+                field.set_value("owned-test-input", window, cx)
+            });
+        }
+        // Do not poll the vault operation or access a credential store.
+        let old = std::mem::replace(&mut self.runtime, super::tests::parked_ai_runtime());
+        self.submit_vault(window, cx);
+        std::mem::replace(&mut self.runtime, old)
+    }
+
+    pub(crate) fn deliver_vault_for_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::ai_request_options::RequestSecret;
+        let prompt = self
+            .vault_prompt
+            .as_ref()
+            .unwrap_or_else(|| panic!("pending operation"));
+        assert!(prompt.busy);
+        let profile = self.profile().cloned().unwrap_or_else(|| panic!("profile"));
+        let key = Zeroizing::new("owned-late-result".to_owned());
+        let result = match (prompt.action, &prompt.purpose) {
+            (VaultAction::Save, _) => Completion::Saved(Uuid::new_v4()),
+            (_, Some(_)) => Completion::RequestUnlocked(RequestSecret::Header(key)),
+            _ => Completion::Unlocked(key),
+        };
+        self.finish_vault(prompt.id, self.revision, &profile, Ok(result), window, cx);
+        assert_eq!(self.profile(), Some(&profile));
+        assert!(self.vault_prompt.is_none());
+        assert!(
+            !self
+                .credentials
+                .all_secrets()
+                .contains(&"owned-late-result")
+        );
     }
 }
 

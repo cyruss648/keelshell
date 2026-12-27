@@ -160,6 +160,10 @@ pub enum LocalAskOperation {
     ScratchTemporaryCreate,
     /// Write the empty isolated-workspace marker.
     ScratchMarkerWrite,
+    /// Write the isolated text-only model catalog for Codex.
+    ScratchCatalogWrite,
+    /// Join the worker checking the isolated catalog after the CLI probes.
+    ScratchCatalogCheckWorker,
     /// Join the scratch creation worker.
     ScratchCreateWorker,
     /// Remove the owned scratch tree.

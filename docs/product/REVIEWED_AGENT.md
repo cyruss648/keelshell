@@ -11,6 +11,15 @@
 5. 检查固定的目标、理由及完整内容。批准只授权这个操作；拒绝不会执行。文件替换先明确读取原文用于桌面审核，再批准写入。原文不会因此隐式发送到模型。文本支持两轴滚动，批准／拒绝与停止位于固定操作区。
 6. 查看确认结果，再审核下一轮完整请求。命令的非零退出码仍作为已确认的执行结果显示；超时、连接变化或取消后不确定的操作显示未知，并停止这一轮任务。模型结论保持为模型文本，不能当作系统已验证的事实。
 
+## 停止或重新提问
+
+**停止 Agent** 和 **编辑问题并停止** 只作用于点击时仍在运行的原任务。
+停止或失去目标后，临时回答、进度和未使用的审核随即失效。原任务保留已确认步骤和未确认的远端结果。
+选择编辑后可以修改问题，下一轮仍需重新预览和确认。
+
+远端命令或写入一旦发出，停止无法保证撤回。切回普通问答时如果看到结果未知的提示，
+请独立核对远端状态。不要直接重复执行。关闭窗口前仍须等后台工作释放。
+
 ## 文件确认和异常处理
 
 “读取原文”只允许取回这一步所需的内容。读回后请检查目标和完整替换内容，再明确批准写入。
@@ -45,6 +54,11 @@ Claude Code 和 Codex CLI 使用已准入的无工具单轮适配器。**Agent �
 已核对[Claude Code 程序化接口](https://code.claude.com/docs/en/headless)及[Codex 非交互接口](https://learn.chatgpt.com/docs/non-interactive-mode)：前者的许可模式不能单独作为禁止所有读取的证明；因此本候选复用已验证的工具关闭适配器，在 KeelShell 内建立人工审批边界。供应商账户、模型质量、真实 CLI 新工作流及跨平台桌面需要各自原生证据。
 
 ## Evidence and English usage
+
+**Stop Agent** and **Stop and edit question** apply only to the run that displayed those controls.
+Stopping discards provisional text and unused approvals. Check confirmed steps and any unknown outcome
+before starting again. A warning about an operation already sent to the host remains visible when switching
+back to Ask. Check the host independently before retrying.
 
 Select the SSH context explicitly, choose a shared API or local CLI profile, and switch to Agent. Review every complete inference request before sending. Each validated round proposes one action or a final summary. Approve or reject each exact action separately; file replacement requires retrieving and reviewing the complete original before write approval. Review the desktop result before preparing the next request. Stopping or losing the captured session ends the run; unknown remote outcomes cannot be retried automatically.
 
