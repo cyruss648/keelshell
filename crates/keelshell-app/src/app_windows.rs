@@ -596,6 +596,16 @@ pub(crate) async fn open(
 /// Explicit application Quit is deferred out of the active action dispatch.
 /// The selected workspace presents one aggregate review before any revocation.
 pub(crate) fn request_quit(cx: &mut App) {
+    show_quit_review(cx, false);
+}
+
+/// An AppKit quit may arrive while the owning window is in the background.
+#[cfg(target_os = "macos")]
+pub(crate) fn request_system_quit(cx: &mut App) {
+    show_quit_review(cx, true);
+}
+
+fn show_quit_review(cx: &mut App, bring_forward: bool) {
     let active = cx.active_window().map(|window| window.window_id());
     let registrations: Vec<_> = cx
         .try_global::<Stores>()
@@ -616,6 +626,10 @@ pub(crate) fn request_quit(cx: &mut App) {
     if let Some(owner) = owner {
         cx.defer(move |cx| {
             let _ = owner.window.update(cx, |_, window, cx| {
+                if bring_forward {
+                    cx.activate(true);
+                    window.activate_window();
+                }
                 let _ = owner.workspace.update(cx, |view, cx| {
                     view.request_window_close(CloseIntent::Quit, window, cx)
                 });

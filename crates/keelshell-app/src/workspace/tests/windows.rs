@@ -799,6 +799,156 @@ fn busy_save_refuses_close_without_revocation(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn cli_probes_outlive_cancel_and_escape_until_their_window_can_close_or_recover(
+    cx: &mut TestAppContext,
+) {
+    use crate::ai_settings::tests::{local_profile, queue_local_probe};
+
+    let fixture = mount(cx, Vec::new());
+    let tasks = fixture.workspace.update(cx, |view, cx| {
+        let profile = local_profile();
+        view.state.settings.ai_profiles = AiProfileCatalog {
+            active_id: Some(profile.id),
+            profiles: vec![profile],
+        };
+        assert!(view.window_maintenance_idle(cx));
+        view.assistant.read(cx).local_cli_tasks.clone()
+    });
+    let mut pending = Vec::new();
+    for escape in [false, true] {
+        let (queued, token) = cx
+            .update_window(fixture.window, |_, window, cx| {
+                fixture
+                    .workspace
+                    .update(cx, |view, cx| view.open_ai_settings(window, cx));
+                window.render_frame(cx);
+                window.simulate_next_frame(cx);
+                window.render_frame(cx);
+                let panel = fixture
+                    .workspace
+                    .read(cx)
+                    .ai_settings
+                    .clone()
+                    .unwrap_or_else(|| panic!("settings panel"));
+                let queued = queue_local_probe(&panel, window, cx);
+                drop(panel);
+                window.render_frame(cx);
+                fixture
+                    .workspace
+                    .read(cx)
+                    .modal_focus
+                    .clone()
+                    .focus(window, cx);
+                window.press("enter", cx);
+                assert_eq!(
+                    fixture.workspace.read(cx).active_modal(),
+                    Some(ModalKind::AiSettings)
+                );
+                assert!(!queued.1.is_cancelled());
+                if escape {
+                    window.press("escape", cx);
+                } else {
+                    window.click("ai-operation-cancel", cx);
+                    window.render_frame(cx);
+                    assert!(queued.1.is_cancelled());
+                    window.click("ai-settings-cancel", cx);
+                }
+                window.render_frame(cx);
+                window.simulate_next_frame(cx);
+                window.render_frame(cx);
+                queued
+            })
+            .checked("cancel or drop settings while the real probe is queued");
+        cx.wait_for(fixture.window, Duration::from_secs(5), |_, cx| {
+            token.is_cancelled() && fixture.workspace.read(cx).ai_settings.is_none()
+        })
+        .await;
+        pending.push(queued);
+        assert_eq!(tasks.pending(), pending.len());
+        cx.update_window(fixture.window, |_, window, cx| {
+            fixture.workspace.update(cx, |view, cx| {
+                assert!(view.active_modal().is_none());
+                assert!(!view.window_maintenance_idle(cx));
+                assert!(!view.profile_sync_maintenance_idle(cx));
+                view.open_configuration_recovery(window, cx);
+                assert!(view.configuration_recovery.is_none());
+                for intent in [CloseIntent::Window, CloseIntent::Quit, CloseIntent::Install] {
+                    view.request_window_close(intent, window, cx);
+                    assert!(view.close_review.is_none() && view.closing.is_none());
+                    assert!(view.status.render(cx).contains("AI / Agent"));
+                }
+            });
+        })
+        .checked("closed settings cannot let a pending CLI operation bypass review");
+    }
+    let ask = tasks.track(std::future::pending::<()>());
+    assert_eq!(tasks.pending(), 3);
+    drop(pending);
+    assert_eq!(tasks.pending(), 1);
+    assert!(
+        !fixture
+            .workspace
+            .read_with(cx, |view, cx| view.window_maintenance_idle(cx))
+    );
+    drop(ask);
+    assert!(
+        fixture
+            .workspace
+            .read_with(cx, |view, cx| view.window_maintenance_idle(cx))
+    );
+    review(&fixture, CloseIntent::Quit, cx);
+}
+
+#[gpui_kit::test]
+fn unfinished_local_ask_blocks_recovery_close_and_aggregate_consent(cx: &mut TestAppContext) {
+    let first = mount(cx, Vec::new());
+    let hold = |fixture: &Fixture, cx: &TestAppContext| {
+        fixture.workspace.read_with(cx, |view, cx| {
+            assert!(view.window_maintenance_idle(cx));
+            view.assistant
+                .read(cx)
+                .local_cli_tasks
+                .track(std::future::pending::<()>())
+        })
+    };
+    let pending = hold(&first, cx);
+    cx.update_window(first.window, |_, window, cx| {
+        first.workspace.update(cx, |view, cx| {
+            assert!(!view.window_maintenance_idle(cx));
+            view.open_configuration_recovery(window, cx);
+            assert!(view.configuration_recovery.is_none());
+            for intent in [CloseIntent::Window, CloseIntent::Quit, CloseIntent::Install] {
+                view.request_window_close(intent, window, cx);
+                assert!(view.close_review.is_none() && view.closing.is_none());
+                assert!(view.status.render(cx).contains("AI / Agent"));
+            }
+        });
+    })
+    .checked("reject closing or recovering while a cancelled local Ask is still running");
+    drop(pending);
+    first
+        .workspace
+        .read_with(cx, |view, cx| assert!(view.window_maintenance_idle(cx)));
+
+    let second = open_empty(&first, cx);
+    let ticket = review(&first, CloseIntent::Quit, cx);
+    let sibling = hold(&second, cx);
+    cx.update_window(first.window, |_, window, cx| {
+        first.workspace.update(cx, |view, cx| {
+            view.confirm_window_close(ticket, window, cx);
+            assert!(view.close_review.is_none() && view.closing.is_none());
+            assert!(!view.app_windows.read(cx).quitting);
+            view.request_window_close(CloseIntent::Quit, window, cx);
+            assert!(view.close_review.is_none());
+        });
+        assert!(second.workspace.read(cx).closing.is_none());
+    })
+    .checked("revalidate all participating windows before acting on an earlier review");
+    drop(sibling);
+    assert_ne!(ticket, review(&first, CloseIntent::Quit, cx));
+}
+
+#[gpui_kit::test]
 fn aggregate_quit_cancel_and_sibling_stale_draft_leave_all_windows_running(
     cx: &mut TestAppContext,
 ) {

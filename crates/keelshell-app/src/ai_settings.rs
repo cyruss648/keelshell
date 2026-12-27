@@ -23,6 +23,7 @@ use zeroize::Zeroizing;
 use crate::i18n::{Message, t};
 
 mod inference;
+mod local_cli_tasks;
 mod local_environment;
 mod request_options;
 #[cfg(test)]
@@ -32,6 +33,7 @@ pub(crate) mod tests;
 mod vault;
 mod view;
 mod working_directory;
+pub(crate) use local_cli_tasks::LocalCliTasks;
 use vault::VaultPrompt;
 
 /// Temporary keys indexed by profile identity. Never serialize or debug this map.
@@ -166,6 +168,7 @@ pub struct AiSettingsPanel {
     operation: Option<OperationKind>,
     operation_revision: u64,
     cancellation: Option<RequestCancellation>,
+    local_cli_tasks: LocalCliTasks,
     runtime: Arc<Runtime>,
     _job: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -181,9 +184,10 @@ fn field(value: &str, placeholder: &str, window: &mut Window, cx: &mut App) -> E
 
 impl AiSettingsPanel {
     /// Copy the current settings into an isolated draft, including temporary keys.
-    pub fn new(
+    pub(crate) fn new(
         catalog: &AiProfileCatalog,
         credentials: &EphemeralCredentials,
+        local_cli_tasks: LocalCliTasks,
         runtime: Arc<Runtime>,
         vault_path: PathBuf,
         window: &mut Window,
@@ -396,6 +400,7 @@ impl AiSettingsPanel {
             operation: None,
             operation_revision: 0,
             cancellation: None,
+            local_cli_tasks,
             runtime,
             _job: None,
             _subscriptions: subscriptions,
@@ -1061,10 +1066,11 @@ impl AiSettingsPanel {
         let job = crate::runtime_bridge::spawn(
             &self.runtime,
             cx.background_executor().clone(),
-            async move { LocalAgentClient.probe(&config, &cancellation).await },
+            self.local_cli_tasks
+                .track(async move { LocalAgentClient.probe(&config, &cancellation).await }),
         );
         self._job = Some(cx.spawn(async move |this, cx| {
-            let result = job.await.unwrap_or(Err(LocalAgentError::PipeFailed));
+            let result = job.await.unwrap_or(Err(LocalAgentError::CleanupFailed));
             let _ = this.update(cx, |panel, cx| {
                 panel.finish_local_probe(revision, result, cx)
             });
@@ -1078,7 +1084,8 @@ impl AiSettingsPanel {
         result: Result<LocalAgentProbe, LocalAgentError>,
         cx: &mut Context<Self>,
     ) {
-        if revision != self.operation_revision {
+        if revision != self.operation_revision || self.operation != Some(OperationKind::LocalProbe)
+        {
             return;
         }
         self.operation = None;
@@ -1229,10 +1236,15 @@ impl AiSettingsPanel {
         if let Some(cancellation) = self.cancellation.take() {
             cancellation.cancel();
         }
-        self.operation = None;
+        let operation = self.operation.take();
         self.operation_revision = self.operation_revision.wrapping_add(1);
         self._job = None;
-        if show_status {
+        if show_status && operation == Some(OperationKind::LocalProbe) {
+            self.status = Message::new(
+                "已请求取消 CLI 检查，未发送推理请求。",
+                "CLI check cancellation requested. No inference request was sent.",
+            );
+        } else if show_status {
             self.status = Message::new(
                 "已取消本地请求；服务端可能已处理已发送的测试。",
                 "Local request cancelled; the provider may already have processed a sent test.",

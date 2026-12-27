@@ -8,10 +8,14 @@ publish.workspace = true
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-app-kit.workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true
 
-# Native ABI calls are confined to the Windows module. The public interface and
+# Native ABI calls are confined to audited platform modules. The public interface and
 # every other workspace crate retain their prohibition of unsafe application code.
 [lints.rust]
 unsafe_code = "deny"

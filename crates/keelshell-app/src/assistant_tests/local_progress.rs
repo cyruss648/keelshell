@@ -18,6 +18,126 @@ fn begin(panel: &mut AssistantPanel) -> (u64, (String, String)) {
 }
 
 #[gpui_kit::test]
+async fn local_ask_disconnected_before_first_poll_releases_the_window_without_claiming_cleanup(
+    cx: &mut TestAppContext,
+) {
+    let (window, panel) = mount(cx);
+    for cancel in [true, false] {
+        // The real send path queues the operation, but this runtime never runs
+        // it. Dropping the runtime disconnects the bridge without launching a CLI.
+        let queued = panel.update(cx, |panel, cx| {
+            panel.set_profile(
+                Some(local_profile(keelshell_core::AiLocalAgent::Codex)),
+                Some(Zeroizing::new("fixture-key".into())),
+                cx,
+            );
+            panel.prepare(cx);
+            assert!(matches!(
+                panel.prepared,
+                Some(PreparedAssistantRequest::Local(_))
+            ));
+            let parked = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let runtime = std::mem::replace(&mut panel.runtime, Arc::new(parked));
+            panel.send(cx);
+            assert!(panel.busy);
+            if cancel {
+                panel.cancel(cx);
+                assert!(!panel.busy && panel.local_cancel_notice.is_some());
+            }
+            assert!(!panel.config_recovery_idle());
+            std::mem::replace(&mut panel.runtime, runtime)
+        });
+        drop(queued);
+        cx.wait_for(window, Duration::from_secs(5), |_, cx| {
+            let panel = panel.read(cx);
+            panel.config_recovery_idle() && panel.local_cancel_notice.is_none()
+        })
+        .await;
+        panel.read_with(cx, |panel, _| {
+            assert!(
+                panel
+                    .status
+                    .translations()
+                    .1
+                    .contains("cleanup could not be confirmed")
+            );
+            assert!(panel.response.is_empty() && panel.suggestions.is_empty());
+            assert!(!panel.can_copy_response(panel.response_revision));
+        });
+    }
+}
+
+#[gpui_kit::test]
+async fn local_ask_cleanup_survives_observer_loss_and_overlapping_cancelled_requests(
+    cx: &mut TestAppContext,
+) {
+    let (window, panel) = mount(cx);
+    let (entered, observed) = std::sync::mpsc::channel();
+    let launch = |panel: &mut AssistantPanel, cx: &mut Context<AssistantPanel>| {
+        let (revision, target) = begin(panel);
+        let cancellation = panel.cancellation.clone().unwrap();
+        let (release, hold) = tokio::sync::oneshot::channel();
+        let entered = entered.clone();
+        let (_, events) = LocalAskProgress::channel();
+        let mut bridge = crate::runtime_bridge::spawn_local_ask(
+            &panel.runtime,
+            cx.background_executor().clone(),
+            events,
+            panel.local_cli_tasks.track(async move {
+                let _ = tokio::time::timeout(Duration::from_secs(15), async move {
+                    cancellation.wait_cancelled().await;
+                    let _ = entered.send(());
+                    let _ = hold.await;
+                })
+                .await;
+            }),
+        );
+        panel._job = Some(cx.spawn(async move |_, _| {
+            let _ = bridge.next().await;
+        }));
+        assert!(panel.append_local_response_delta(revision, &target, "first fragment", cx));
+        release
+    };
+    let (old, newer, status) = panel.update(cx, |panel, cx| {
+        let old = launch(panel, cx);
+        panel.cancel(cx);
+        assert!(!panel.busy && !panel.config_recovery_idle());
+        panel.prepare(cx);
+        assert!(panel._job.is_none() && panel.local_cancel_notice.is_none());
+        assert!(!panel.config_recovery_idle());
+        let newer = launch(panel, cx);
+        panel.set_context("edited".into(), "other host".into(), "session-B".into(), cx);
+        assert!(!panel.busy && panel._job.is_none() && !panel.config_recovery_idle());
+        (old, newer, panel.status.clone())
+    });
+    let mut cleaning = 0;
+    cx.wait_for(window, Duration::from_secs(5), |_, _| {
+        cleaning += observed.try_iter().count();
+        cleaning == 2
+    })
+    .await;
+    newer.send(()).unwrap();
+    cx.wait_for(window, Duration::from_secs(5), |_, cx| {
+        panel.read(cx).local_cli_tasks.pending() == 1
+    })
+    .await;
+    assert!(!panel.read_with(cx, |panel, _| panel.config_recovery_idle()));
+    old.send(()).unwrap();
+    cx.wait_for(window, Duration::from_secs(5), |_, cx| {
+        panel.read(cx).config_recovery_idle()
+    })
+    .await;
+    panel.read_with(cx, |panel, _| {
+        assert_eq!(panel.status, status);
+        assert_eq!(panel.session_id, "session-B");
+        assert!(panel.response.is_empty() && panel.response_target.is_none());
+    });
+}
+
+#[gpui_kit::test]
 fn local_progress_admits_exact_owner_once_and_finalizing_does_not_regress(cx: &mut TestAppContext) {
     let (_, panel) = mount(cx);
     panel.update(cx, |panel, cx| {

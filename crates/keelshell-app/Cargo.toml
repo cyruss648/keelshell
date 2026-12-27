@@ -31,6 +31,9 @@ keelshell-mcp.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 image.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+keelshell-platform.workspace = true
+
 [dev-dependencies]
 tokio-util.workspace = true
 gpui-kit = { workspace = true, features = ["test-support"] }

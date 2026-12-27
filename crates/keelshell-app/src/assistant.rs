@@ -42,7 +42,8 @@ pub(crate) mod knowledge_library;
 
 use crate::{
     ai_settings::{
-        EphemeralCredentials, local_agent_config, local_agent_error, provider_error, uses_api_key,
+        EphemeralCredentials, LocalCliTasks, local_agent_config, local_agent_error, provider_error,
+        uses_api_key,
     },
     i18n::{Message, t},
 };
@@ -437,6 +438,7 @@ pub struct AssistantPanel {
     runtime: Arc<Runtime>,
     cancellation: Option<RequestCancellation>,
     _job: Option<Task<()>>,
+    pub(crate) local_cli_tasks: LocalCliTasks,
     // Explicit cancellation revokes the answer immediately. Its old observer
     // may replace only its own "stopping" notice with a cleanup outcome.
     local_cancel_notice: Option<(u64, Message)>,
@@ -537,6 +539,7 @@ impl AssistantPanel {
             runtime,
             cancellation: None,
             _job: None,
+            local_cli_tasks: LocalCliTasks::default(),
             local_cancel_notice: None,
             prompt,
             content_scroll,
@@ -1120,9 +1123,9 @@ impl AssistantPanel {
         cx.notify();
     }
 
-    /// Whether configuration replacement can proceed without cancelling active inference.
+    /// Whether configuration replacement and window close can proceed.
     pub(crate) fn config_recovery_idle(&self) -> bool {
-        !self.busy && !self.agent_active()
+        !self.busy && !self.agent_active() && self.local_cli_tasks.pending() == 0
     }
 
     pub(crate) fn window_close_draft(&self, cx: &App) -> SharedString {
@@ -1572,7 +1575,7 @@ impl AssistantPanel {
                     &self.runtime,
                     cx.background_executor().clone(),
                     receiver,
-                    async move {
+                    self.local_cli_tasks.track(async move {
                         let credential =
                             LocalAgentCredential::new(key.as_ref().map_or("", |key| key.as_str()))?;
                         LocalAgentClient
@@ -1584,7 +1587,7 @@ impl AssistantPanel {
                             )
                             .await
                             .map(|reply| reply.text().to_owned())
-                    },
+                    }),
                 );
                 self._job = Some(cx.spawn(async move |this, cx| {
                     loop {
@@ -1624,7 +1627,8 @@ impl AssistantPanel {
                                     Ok(crate::runtime_bridge::LocalAskEvent::Complete(result)) => {
                                         result
                                     }
-                                    _ => Err(LocalAgentError::PipeFailed),
+                                    // A disconnected worker supplied no final process result.
+                                    _ => Err(LocalAgentError::CleanupFailed),
                                 };
                                 let closed =
                                     std::iter::from_fn(|| cleanup.try_recv().ok()).any(|event| {

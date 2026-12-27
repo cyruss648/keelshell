@@ -111,13 +111,15 @@ where
     let service = match startup {
         Some(Ok(Ok(service))) => service,
         _ => {
-            io_tasks.stop();
+            // EOF can overtake the async completion of a line already read by
+            // the client. Signal both actors, but let the writer acknowledge
+            // that one initialization flush within the existing join budget.
+            // Dropping IoTasks still aborts both actors on timeout.
+            closed.cancel();
             tokio::time::timeout(Duration::from_secs(2), io_tasks.join())
                 .await
                 .map_err(|_| StdioFailure::Shutdown)??;
             let externally_cancelled = startup.is_none() && !io_tasks.input_ended();
-            // Join first: a writer already inside poll_flush must publish its
-            // real completion before we classify simultaneous input closure.
             let initialized_eof = io_tasks.input_ended() && io_tasks.initialization_flushed();
             return if (externally_cancelled || initialized_eof)
                 && !io_tasks.failed()
@@ -198,10 +200,7 @@ struct BoundedWriter<W> {
 impl<W: AsyncWrite + Unpin> BoundedWriter<W> {
     fn check_closing(&mut self, cx: &mut Context<'_>) -> io::Result<()> {
         if self.closing.as_mut().poll(cx).is_ready() {
-            Err(io::Error::new(
-                io::ErrorKind::BrokenPipe,
-                "MCP input closed",
-            ))
+            Err(channel::closed_error())
         } else {
             Ok(())
         }
@@ -227,9 +226,8 @@ impl<W: AsyncWrite + Unpin> AsyncWrite for BoundedWriter<W> {
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        if let Err(error) = self.check_closing(cx) {
-            return Poll::Ready(Err(error));
-        }
+        // The writer actor owns flush cancellation. Only it knows whether
+        // these bytes are a complete InitializeResult or an ordinary reply.
         match Pin::new(&mut self.inner).poll_flush(cx) {
             Poll::Ready(Ok(())) => {
                 self.budget.flushed(self.pending_flush);

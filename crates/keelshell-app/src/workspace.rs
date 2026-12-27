@@ -1872,6 +1872,7 @@ impl Workspace {
             AiSettingsPanel::new(
                 &self.state.settings.ai_profiles,
                 &self.ai_credentials,
+                self.assistant.read(cx).local_cli_tasks.clone(),
                 self.runtime.clone(),
                 self.store.path().with_file_name("vault.json"),
                 window,

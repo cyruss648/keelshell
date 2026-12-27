@@ -42,6 +42,8 @@ pub(crate) mod protocol_diagnostics;
 mod reviewed_agent;
 mod session_tabs;
 mod startup_restore;
+#[cfg(target_os = "macos")]
+mod system_quit;
 pub(super) mod windows;
 mod workbench_layout;
 

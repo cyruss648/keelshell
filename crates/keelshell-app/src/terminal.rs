@@ -174,7 +174,7 @@ pub fn shutdown_and_quit(cx: &mut App) {
         for error in failures {
             eprintln!("Terminal shutdown: {error}");
         }
-        cx.update(|cx| cx.quit());
+        cx.update(crate::finish_quit);
     })
     .detach();
 }

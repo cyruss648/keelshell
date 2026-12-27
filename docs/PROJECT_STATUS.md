@@ -8,6 +8,14 @@
 
 ## 当前总览
 
+### 2026-12-27 普通退出和伴随程序
+
+本轮工作区 3,658 项通过、89 项忽略，另有 OpenSSH 24 项和打包 57 项通过。
+macOS 原生问答覆盖两款 CLI、中英文、隔离与指定目录，共八组。MCP 授权控件两组均通过。
+Linux arm64 在相同的 1,080 次实际进程样本中未再出现初始化失败。
+详见[本轮验收记录](testing/records/2026-12-27-quit-and-mcp-startup.md)。
+父提交的 Ubuntu 失败保留。安装与关闭交界的三项 P2 见[改造计划](REMEDIATION_PLAN.md)。
+
 ### 2026-12-27 本地智能体验收
 
 P1-04 接续 `a57e210d` 上的流式改造。[本轮安装验收记录](testing/records/2026-12-27-local-agent-acceptance.md)

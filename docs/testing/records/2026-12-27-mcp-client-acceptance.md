@@ -1,5 +1,8 @@
 # P1-04 外部客户端、桌面授权与进程回收
 
+后续 [B12 与初始化复测](2026-12-27-quit-and-mcp-startup.md)另按新构建记录。
+下文 B11 的本机结果保留，`9a219dc2` 对应的 Ubuntu 任务失败。
+
 本轮从 [98b5584b](https://github.com/cyruss648/keelshell/commit/98b5584bb1e602203efa354cf9147dffa61b777e)
 继续。应用内 Ask 的增量正文、首段取消、登录隔离、真实网关和上一版原生 CI 见
 [安装环境记录](2026-12-27-local-agent-acceptance.md)。应用内问答继续禁用工具。

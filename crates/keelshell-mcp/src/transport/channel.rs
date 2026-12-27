@@ -73,6 +73,7 @@ impl MessageTransport {
             writer,
             outgoing_rx,
             closed.clone(),
+            input_ended.clone(),
             failed.clone(),
             initialization_flushed.clone(),
         ));
@@ -199,6 +200,9 @@ async fn read_messages<R: AsyncRead + Send + Unpin>(
             result = reader.read_until(b'\n', &mut line) => result,
         };
         match read {
+            // A read can itself observe revocation before returning EOF. It
+            // must not turn an already cancelled connection into a flush wait.
+            Ok(_) if closed.is_cancelled() => return,
             Ok(0) => break,
             Ok(_) if !line.ends_with(b"\n") => break,
             Ok(_) => {}
@@ -248,6 +252,7 @@ async fn write_messages<W: AsyncWrite + Send + Unpin>(
     mut writer: W,
     mut outgoing: mpsc::Receiver<OutputJob>,
     closed: CancellationToken,
+    input_ended: Arc<AtomicBool>,
     failed: Arc<AtomicBool>,
     initialization_flushed: Arc<AtomicBool>,
 ) {
@@ -263,25 +268,47 @@ async fn write_messages<W: AsyncWrite + Send + Unpin>(
                 if matches!(&response.result, ServerResult::InitializeResult(_))
         );
         let mut bytes = BytesMut::new();
-        let result = tokio::select! {
-            biased;
-            _ = closed.cancelled() => Err(closed_error()),
-            result = async {
-                codec.encode(job.message, &mut bytes).map_err(io::Error::from)?;
-                writer.write_all(&bytes).await?;
-                writer.flush().await
-            } => result,
-        };
-        // The client observes startup at the successful response flush. The SDK
-        // may still be asleep on its acknowledgement when input EOF arrives.
+        let result = async {
+            codec
+                .encode(job.message, &mut bytes)
+                .map_err(io::Error::from)?;
+            tokio::select! {
+                biased;
+                _ = closed.cancelled() => return Err(closed_error()),
+                result = writer.write_all(&bytes) => result?,
+            }
+            // A reader may already have the complete initialization line
+            // while stdout's blocking worker still owes its flush result.
+            // On normal EOF only, finish the same flush. Do not start a
+            // second write, drain queued replies, or infer success from EOF.
+            let flush = writer.flush();
+            tokio::pin!(flush);
+            tokio::select! {
+                biased;
+                _ = closed.cancelled() => {
+                    if initialization && input_ended.load(Ordering::Acquire)
+                        && !failed.load(Ordering::Acquire)
+                    {
+                        flush.await
+                    } else {
+                        Err(closed_error())
+                    }
+                }
+                result = &mut flush => result,
+            }
+        }
+        .await;
         if result.is_ok() && initialization {
             initialization_flushed.store(true, Ordering::Release);
         }
         if let Some(flushed) = job.flushed {
             let _ = flushed.send(result.as_ref().map(|_| ()).map_err(|_| closed_error()));
         }
-        if result.is_err() {
-            if !closed.is_cancelled() {
+        if let Err(error) = result {
+            // The authenticated stream can cancel the connection in the same
+            // poll that reports an I/O failure. Only our own cancellation
+            // marker is a deliberate stop, even for a real BrokenPipe.
+            if !error.get_ref().is_some_and(|source| source.is::<Closed>()) {
                 failed.store(true, Ordering::Release);
                 closed.cancel();
             }
@@ -290,8 +317,12 @@ async fn write_messages<W: AsyncWrite + Send + Unpin>(
     }
 }
 
-fn closed_error() -> io::Error {
-    io::Error::new(io::ErrorKind::BrokenPipe, "MCP transport closed")
+#[derive(Debug, thiserror::Error)]
+#[error("MCP transport closed")]
+struct Closed;
+
+pub(super) fn closed_error() -> io::Error {
+    io::Error::new(io::ErrorKind::BrokenPipe, Closed)
 }
 
 #[cfg(test)]

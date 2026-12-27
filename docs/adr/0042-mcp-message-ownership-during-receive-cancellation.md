@@ -34,9 +34,11 @@ flush。SDK send 等待实际 flush 的一次性回执；排队、后端完成�
 token 为连接 token 的 child，防止启动阶段把 I/O 结束误分类为外部撤销。
 外部 AEAD shutdown token 继续取消工具 future 与 SDK service。
 
-`IoTasks` 由 `serve_stream_with_shutdown` 持有；startup/drop 路径取消并
-abort 两个 task，显式收尾在同一个 2 秒 deadline 内等待 SDK 和 I/O tasks。
-不为各部分重启 deadline，也不调用 underlying `AsyncWrite::shutdown`；
+`IoTasks` 由 `serve_stream_with_shutdown` 持有。销毁时中止未完成的任务。
+启动中断先发出取消并在原有两秒内等待 I/O 任务，见
+[ADR 0176 对初始化刷新的限定](0176-mcp-initialization-flush-at-eof.md)。
+启动后的显式收尾在同一个 2 秒 deadline 内等待 SDK 和 I/O tasks。
+不为各部分重启 deadline，也不调用 underlying `AsyncWrite::shutdown`。
 认证外层仍负责有界认证 EOF，避免重复关闭记录。
 
 ## 验证与边界

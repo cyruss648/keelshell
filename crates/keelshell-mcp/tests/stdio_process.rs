@@ -16,6 +16,8 @@ struct Client {
 impl Client {
     fn spawn() -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_keelshell-mcp"))
+            .env_remove(keelshell_mcp::MCP_ADDRESS_ENV)
+            .env_remove(keelshell_mcp::MCP_SECRET_ENV)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -33,21 +35,25 @@ impl Client {
     async fn send(&mut self, value: Value) {
         let mut bytes = serde_json::to_vec(&value).unwrap();
         bytes.push(b'\n');
-        self.input
-            .as_mut()
-            .unwrap()
-            .write_all(&bytes)
-            .await
-            .unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            self.input.as_mut().unwrap().write_all(&bytes),
+        )
+        .await
+        .unwrap()
+        .unwrap();
     }
-    async fn read(&mut self) -> Value {
+    async fn read_line(&mut self) -> String {
         let line = tokio::time::timeout(Duration::from_secs(3), self.output.next_line())
             .await
             .unwrap()
             .unwrap()
             .unwrap();
         assert!(line.len() < 256 * 1024);
-        serde_json::from_str(&line).unwrap()
+        line
+    }
+    async fn read(&mut self) -> Value {
+        serde_json::from_str(&self.read_line().await).unwrap()
     }
     async fn initialize(&mut self) {
         self.send(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"independent-json-test","version":"1.0"}}})).await;
@@ -57,6 +63,18 @@ impl Client {
         assert_eq!(response["result"]["serverInfo"]["name"], "keelshell-mcp");
         self.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
             .await;
+    }
+    async fn confirm_dispatch(&mut self) -> String {
+        // This response proves the SDK has left startup. A client merely
+        // receiving the initialization line cannot establish that boundary.
+        self.send(json!({"jsonrpc":"2.0","id":0,"method":"tools/list","params":{}}))
+            .await;
+        let line = self.read_line().await;
+        let response: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(response["id"], 0);
+        assert_eq!(response["result"]["tools"].as_array().unwrap().len(), 8);
+        assert!(line.contains("\"id\":0"));
+        line
     }
     async fn finish(mut self) {
         drop(self.input.take());
@@ -308,6 +326,18 @@ async fn input_eof_before_initialize_remains_a_static_startup_failure() {
 async fn unread_stdout_then_eof_still_exits_within_shutdown_deadline() {
     let mut client = Client::spawn();
     client.initialize().await;
+    unread_stdout_then_eof(client).await;
+}
+
+#[tokio::test]
+async fn unread_stdout_after_confirmed_dispatch_still_exits_at_eof() {
+    let mut client = Client::spawn();
+    client.initialize().await;
+    client.confirm_dispatch().await;
+    unread_stdout_then_eof(client).await;
+}
+
+async fn unread_stdout_then_eof(mut client: Client) {
     for id in 2..=20 {
         client
             .send(json!({"jsonrpc":"2.0","id":id,"method":"tools/list","params":{}}))
@@ -339,6 +369,7 @@ async fn unread_stdout_then_eof_still_exits_within_shutdown_deadline() {
 async fn flooding_unread_stdout_closes_at_frame_budget_without_unbounded_busy_replies() {
     let mut client = Client::spawn();
     client.initialize().await;
+    let sample = client.confirm_dispatch().await;
     let mut flood = Vec::new();
     for id in 2..=3001 {
         flood.extend_from_slice(
@@ -371,12 +402,76 @@ async fn flooding_unread_stdout_closes_at_frame_budget_without_unbounded_busy_re
         .await
         .unwrap();
     assert_eq!(stderr, "MCP transport stopped unexpectedly\n");
-    let mut replies = 0;
-    while let Some(line) = client.output.next_line().await.unwrap() {
-        serde_json::from_str::<Value>(&line).unwrap();
-        replies += 1;
+    let limit = (sample.len() + 4) * keelshell_mcp::MAX_PENDING_FRAMES;
+    let mut bytes = Vec::new();
+    tokio::time::timeout(
+        Duration::from_secs(3),
+        client
+            .output
+            .into_inner()
+            .take(limit as u64 + 1)
+            .read_to_end(&mut bytes),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(bytes.len() <= limit && valid_flood_output(&sample, &bytes));
+}
+
+fn valid_flood_output(sample: &str, bytes: &[u8]) -> bool {
+    let mut ids = std::collections::BTreeSet::new();
+    for frame in bytes.split_inclusive(|byte| *byte == b'\n') {
+        if ids.len() == keelshell_mcp::MAX_PENDING_FRAMES {
+            return false;
+        }
+        let Some(line) = frame.strip_suffix(b"\n") else {
+            // Overload can interrupt the last frame even in the middle of
+            // UTF-8. It still consumes one slot and must be a byte prefix of
+            // this server's tools/list reply for an outstanding request.
+            return (2..=3001).any(|id| {
+                !ids.contains(&id)
+                    && sample
+                        .replacen("\"id\":0", &format!("\"id\":{id}"), 1)
+                        .as_bytes()
+                        .starts_with(frame)
+            });
+        };
+        let Ok(reply) = serde_json::from_slice::<Value>(line) else {
+            return false;
+        };
+        let Some(id @ 2..=3001) = reply["id"].as_u64() else {
+            return false;
+        };
+        if !ids.insert(id)
+            || reply["jsonrpc"] != "2.0"
+            || reply["result"]["tools"].as_array().map(Vec::len) != Some(8)
+        {
+            return false;
+        }
     }
-    assert!(replies <= keelshell_mcp::MAX_PENDING_FRAMES);
+    true
+}
+
+#[test]
+fn flood_check_only_accepts_a_bounded_last_response_prefix() {
+    let sample = r#"{"jsonrpc":"2.0","id":0,"result":{"tools":[1,2,3,4,5,6,7,8]}}"#;
+    let frame = |id| sample.replacen("\"id\":0", &format!("\"id\":{id}"), 1) + "\n";
+    let tail = &frame(3)[..27];
+    assert!(valid_flood_output(sample, (frame(2) + tail).as_bytes()));
+    assert!(!valid_flood_output(
+        sample,
+        (frame(2) + "garbage").as_bytes()
+    ));
+    assert!(!valid_flood_output(sample, (frame(3) + tail).as_bytes()));
+    assert!(!valid_flood_output(
+        sample,
+        (tail.to_owned() + "\n" + &frame(2)).as_bytes()
+    ));
+    let full: String = (2..2 + keelshell_mcp::MAX_PENDING_FRAMES)
+        .map(frame)
+        .collect();
+    assert!(valid_flood_output(sample, full.as_bytes()));
+    assert!(!valid_flood_output(sample, (full + "{").as_bytes()));
 }
 
 #[tokio::test]

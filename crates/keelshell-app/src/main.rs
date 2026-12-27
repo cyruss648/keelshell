@@ -23,6 +23,8 @@ mod input_guard;
 mod jump_host_picker;
 mod mcp_bridge;
 mod monitor;
+#[cfg(target_os = "macos")]
+mod native_quit;
 mod profile_sync;
 mod proxy_editor;
 mod runtime_bridge;
@@ -82,28 +84,54 @@ fn main() {
             )),
         ),
     };
-    gpui_kit::application()
-        .with_assets(application_assets())
-        .run(move |cx| {
-            cx.set_app_identity(
-                app_windows::APPLICATION_IDENTIFIER,
-                app_windows::APPLICATION_NAME,
-            );
-            gpui_kit::init(cx);
-            design::apply_settings(&state.settings, None, cx);
-            i18n::set_language(state.settings.language, cx);
-            workspace::bind_keys(cx);
-            terminal::install_shutdown(cx);
-            let opening = app_windows::open(store, state, load_error, runtime, None, cx.to_async());
-            cx.spawn(async move |cx| match opening.await {
-                Ok(_) => cx.update(|cx| cx.activate(true)),
-                Err(error) => {
-                    eprintln!("Unable to open KeelShell: {error}");
-                    cx.update(|cx| cx.quit());
-                }
-            })
-            .detach();
-        });
+    let application = gpui_kit::application().with_assets(application_assets());
+    #[cfg(target_os = "macos")]
+    let review = match native_quit::prepare() {
+        Ok(review) => review,
+        Err(error) => {
+            eprintln!("Cannot install application quit review: {error}");
+            std::process::exit(1);
+        }
+    };
+    application.run(move |cx| {
+        #[cfg(target_os = "macos")]
+        if let Err(error) = review.verify() {
+            eprintln!("Cannot verify application quit review: {error}");
+            std::process::exit(1);
+        }
+        cx.set_app_identity(
+            app_windows::APPLICATION_IDENTIFIER,
+            app_windows::APPLICATION_NAME,
+        );
+        gpui_kit::init(cx);
+        design::apply_settings(&state.settings, None, cx);
+        i18n::set_language(state.settings.language, cx);
+        workspace::bind_keys(cx);
+        terminal::install_shutdown(cx);
+        let opening = app_windows::open(store, state, load_error, runtime, None, cx.to_async());
+        cx.spawn(async move |cx| match opening.await {
+            Ok(_) => cx.update(|cx| {
+                #[cfg(target_os = "macos")]
+                native_quit::attach(review, cx);
+                cx.activate(true);
+            }),
+            Err(error) => {
+                eprintln!("Unable to open KeelShell: {error}");
+                #[cfg(target_os = "macos")]
+                review.allow_next_termination();
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
+    });
+}
+
+// Only the final worker shutdown of an open workspace reaches this point.
+// A request to quit or an in-progress cleanup does not authorize termination.
+fn finish_quit(cx: &mut gpui_kit::App) {
+    #[cfg(target_os = "macos")]
+    native_quit::allow_final_exit(cx);
+    cx.quit();
 }
 
 // Drive the same asynchronous Kit window builder from synchronous test fixtures.

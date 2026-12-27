@@ -155,6 +155,7 @@ pub(crate) fn mount_sized(
                 AiSettingsPanel::new(
                     &catalog,
                     &EphemeralCredentials::new(),
+                    super::LocalCliTasks::default(),
                     runtime,
                     std::env::temp_dir()
                         .join(format!("keelshell-ai-settings-{}", uuid::Uuid::new_v4()))
@@ -583,7 +584,7 @@ fn backend_switch_clears_destination_credentials_and_api_options(cx: &mut TestAp
     }).unwrap_or_else(|_| panic!("backend switch window"));
 }
 
-fn local_profile() -> NamedAiProfile {
+pub(crate) fn local_profile() -> NamedAiProfile {
     let mut profile = fixture_profile();
     profile.backend = AiBackend::LocalAgent {
         working_directory: Default::default(),
@@ -750,6 +751,111 @@ fn executable_edits_revoke_key_reference_and_queued_change_cannot_restore_it(
     panel.read_with(cx, |panel, _| assert!(panel.credentials.is_empty()));
 }
 
+/// Exercise the real control and bridge without polling the CLI operation.
+/// The caller owns the only runtime handle after dispatch, even on panel close.
+pub(crate) fn queue_local_probe(
+    panel: &Entity<AiSettingsPanel>,
+    window: &mut gpui_kit::Window,
+    cx: &mut gpui_kit::App,
+) -> (Arc<tokio::runtime::Runtime>, RequestCancellation) {
+    let parked = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap_or_else(|error| panic!("parked probe runtime: {error}"));
+    let runtime = panel.update(cx, |panel, _| {
+        std::mem::replace(&mut panel.runtime, Arc::new(parked))
+    });
+    window.render_frame(cx);
+    window.scroll(
+        "ai-profile-form-scroll",
+        gpui_kit::ScrollDelta::Lines(point(0., -1000.)),
+        cx,
+    );
+    window.render_frame(cx);
+    assert!(window.find("ai-local-probe").visible());
+    window.click("ai-local-probe", cx);
+    panel.update(cx, |panel, _| {
+        assert_eq!(panel.operation, Some(OperationKind::LocalProbe));
+        let token = panel
+            .cancellation
+            .clone()
+            .unwrap_or_else(|| panic!("probe token"));
+        (std::mem::replace(&mut panel.runtime, runtime), token)
+    })
+}
+
+#[gpui_kit::test]
+async fn cancelled_and_edited_cli_probes_stay_counted_without_overwriting_the_new_probe(
+    cx: &mut TestAppContext,
+) {
+    let (handle, panel) = mount(cx, local_profile());
+    let (first, edited, current) = cx
+        .update_window(handle, |_, window, cx| {
+            let (first, token) = queue_local_probe(&panel, window, cx);
+            window.render_frame(cx);
+            window.click("ai-operation-cancel", cx);
+            assert!(token.is_cancelled());
+            assert!(panel.read(cx).operation.is_none());
+            assert!(
+                panel
+                    .read(cx)
+                    .status
+                    .translations()
+                    .1
+                    .contains("cancellation requested")
+            );
+            assert_eq!(panel.read(cx).local_cli_tasks.pending(), 1);
+
+            let (edited, token) = queue_local_probe(&panel, window, cx);
+            let stale = panel.update(cx, |panel, cx| {
+                let revision = panel.operation_revision;
+                panel
+                    .name
+                    .update(cx, |field, cx| field.set_value("Updated draft", window, cx));
+                panel.sync_editor(cx);
+                assert!(token.is_cancelled() && panel.operation.is_none());
+                revision
+            });
+            let (current, token) = queue_local_probe(&panel, window, cx);
+            panel.update(cx, |panel, cx| {
+                assert_eq!(panel.local_cli_tasks.pending(), 3);
+                let status = panel.status.clone();
+                panel.finish_local_probe(
+                    stale,
+                    Err(keelshell_ai::LocalAgentError::SpawnFailed),
+                    cx,
+                );
+                assert_eq!(panel.status, status);
+                assert_eq!(panel.operation, Some(OperationKind::LocalProbe));
+                assert!(!token.is_cancelled());
+            });
+            (first, edited, current)
+        })
+        .unwrap_or_else(|error| panic!("edit and resend probes: {error}"));
+    drop(edited);
+    drop(first);
+    panel.read_with(cx, |panel, _| {
+        assert_eq!(panel.local_cli_tasks.pending(), 1);
+        assert_eq!(panel.operation, Some(OperationKind::LocalProbe));
+    });
+    drop(current);
+    cx.wait_for(handle, Duration::from_secs(5), |_, cx| {
+        panel.read(cx).operation.is_none()
+    })
+    .await;
+    panel.read_with(cx, |panel, _| {
+        assert_eq!(panel.local_cli_tasks.pending(), 0);
+        assert!(panel.cancellation.is_none());
+        assert!(
+            panel
+                .status
+                .translations()
+                .1
+                .contains("cleanup could not be confirmed")
+        );
+    });
+}
+
 #[gpui_kit::test]
 async fn local_probe_failure_uses_worker_and_cannot_fall_back_to_http(cx: &mut TestAppContext) {
     let listener =
@@ -778,6 +884,7 @@ async fn local_probe_failure_uses_worker_and_cannot_fall_back_to_http(cx: &mut T
     })
     .await;
     panel.read_with(cx, |panel, cx| {
+        assert_eq!(panel.local_cli_tasks.pending(), 0);
         assert!(
             panel
                 .profile()

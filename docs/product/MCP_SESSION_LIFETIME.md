@@ -19,6 +19,14 @@ KeelShell 向外部智能体提供 MCP 服务。授予的目标绑定当前终�
 该记录保留外部中继的异常退出，不能由桌面工作任务停止推断客户端正常退出。
 生命周期依据见[ADR 0174](../adr/0174-mcp-companion-and-transfer-test-lifetimes.md)。
 
+### 输入结束与桌面退出
+
+关闭客户端输入不会授予新权限。独立伴随程序仅在正常结束输入且完整初始化回复已写出时，
+可等待这次刷新完成。详见[初始化回复的收尾条件](../adr/0176-mcp-initialization-flush-at-eof.md)。
+桌面上关闭面板会保留授权。退出前请显式关闭服务并撤销全部授权。
+[本轮验收](../testing/records/2026-12-27-quit-and-mcp-startup.md)分别核对原生窗口、
+实装外部客户端和合成审批的结果。
+
 ## 历史边界
 
 本修复已经过完整作者门禁、新的非作者限定回归、主树组合源码审查和根完整工程检查，新 macOS 开发包已构建检查。新组合原生桌面、外部客户端和两种 owner 同时活跃的传输撤权仍需分别验收，不能由候选或编译替代。详见 [ADR 0074](../adr/0074-mcp-session-lifetime-authorization.md)、[作者测试记录](../testing/records/2026-10-07-mcp-session-retirement.md)和[主树整合记录](../testing/records/2026-10-07-reviewed-ai-mcp-main-integration.md)。
