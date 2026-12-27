@@ -326,7 +326,7 @@ impl LocalAgentConfig {
             if directory.is_some() && config.directory_launcher.is_none() {
                 // Resolve the current trusted application on a worker, never the UI.
                 config.directory_launcher = Some(
-                    tokio::task::spawn_blocking(std::env::current_exe)
+                    crate::task_tracker::spawn_blocking(std::env::current_exe)
                         .await
                         .map_err(|_| LocalAgentError::DirectoryUnsupported)?
                         .map_err(|_| LocalAgentError::DirectoryUnsupported)?,

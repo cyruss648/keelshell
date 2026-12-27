@@ -254,7 +254,7 @@ pub(super) async fn bounded_check<T: Send + 'static>(
     operation: impl FnOnce() -> Result<T, LocalAgentError> + Send + 'static,
 ) -> Result<T, LocalAgentError> {
     cancelled(&cancellation)?;
-    let job = tokio::task::spawn_blocking(operation);
+    let job = crate::task_tracker::spawn_blocking(operation);
     tokio::select! {
         result = job => {
             cancelled(&cancellation)?;

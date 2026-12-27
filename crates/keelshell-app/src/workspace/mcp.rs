@@ -131,6 +131,7 @@ pub(super) struct McpState {
     results: mpsc::Receiver<Completion>,
     result_sender: mpsc::Sender<Completion>,
     workers: Vec<tokio::task::JoinHandle<()>>,
+    ipc_activity: keelshell_mcp::DesktopIpcActivity,
     revision: uuid::Uuid,
     pub(super) busy: bool,
     pub(super) status: Message,
@@ -141,20 +142,33 @@ pub(super) struct McpState {
 }
 
 impl McpState {
+    pub(super) fn revision(&self) -> uuid::Uuid {
+        self.revision
+    }
+
     pub(super) fn window_close_idle(&self) -> bool {
         self.config_recovery_idle()
             && self.actions.iter().all(|action| {
                 !matches!(action.state, ActionState::OutcomeUnknown) || action.unknown_acknowledged
             })
     }
-    pub(super) fn config_recovery_idle(&self) -> bool {
-        self.host.is_none()
-            && !self.busy
-            && self.preparing_files == 0
+    fn local_resources_idle(&self) -> bool {
+        self.ipc_activity.is_idle()
             && self
                 .workers
                 .iter()
                 .all(tokio::task::JoinHandle::is_finished)
+    }
+
+    pub(super) fn waiting_for_cleanup(&self) -> bool {
+        self.host.is_none() && !self.busy && !self.local_resources_idle()
+    }
+
+    pub(super) fn config_recovery_idle(&self) -> bool {
+        self.host.is_none()
+            && !self.busy
+            && self.preparing_files == 0
+            && self.local_resources_idle()
             && self
                 .actions
                 .iter()
@@ -189,6 +203,7 @@ impl McpState {
             results,
             result_sender,
             workers: Vec::new(),
+            ipc_activity: keelshell_mcp::DesktopIpcActivity::default(),
             revision: uuid::Uuid::new_v4(),
             busy: false,
             status: Message::new(
@@ -201,8 +216,13 @@ impl McpState {
     }
     fn stop(&mut self) {
         self.revision = uuid::Uuid::new_v4();
-        let _ = self.authority.disable();
+        // Retire the old transport before invalidating its request leases.
         self.host = None;
+        let _ = self.authority.disable();
+        self.status = Message::new(
+            "MCP 已停用，已撤销全部临时授权。",
+            "MCP is off. All temporary grants have been revoked.",
+        );
         self.executable = None;
         self.targets.clear();
         self.busy = false;
@@ -214,7 +234,9 @@ impl McpState {
             self.defer_file_completions = false;
             self.held_file_completions.clear();
         }
-        for worker in self.workers.drain(..) {
+        // Abort only requests cancellation. Keep the handle through future
+        // destruction so repeated stops and a fresh grant cannot erase it.
+        for worker in &self.workers {
             worker.abort();
         }
         for action in &mut self.actions {
@@ -612,6 +634,15 @@ impl Workspace {
     pub(in crate::workspace) fn mcp_test_enabled(&self) -> bool {
         self.mcp.host.is_some() && !self.mcp.busy
     }
+    pub(in crate::workspace) fn mcp_test_transport_idle(&self) -> bool {
+        self.mcp.ipc_activity.is_idle()
+    }
+    pub(in crate::workspace) fn mcp_test_pending_bind(&self) -> impl Future + use<> {
+        self.mcp.ipc_activity.bind(self.mcp_test_server())
+    }
+    pub(in crate::workspace) fn mcp_test_action_count(&self) -> usize {
+        self.mcp.actions.len()
+    }
     pub(in crate::workspace) fn mcp_test_client(
         &self,
     ) -> Result<keelshell_mcp::DesktopIpcClient, keelshell_mcp::IpcFailure> {
@@ -648,6 +679,25 @@ impl Workspace {
             .find(|action| action.proposal.id() == id)
             .is_some_and(|action| action.lease.check().is_ok())
     }
+    pub(in crate::workspace) fn mcp_test_track_worker(
+        &mut self,
+        worker: tokio::task::JoinHandle<()>,
+    ) -> uuid::Uuid {
+        self.mcp.workers.push(worker);
+        self.mcp.revision
+    }
+
+    pub(in crate::workspace) fn mcp_test_replay_start_failure(&mut self, revision: uuid::Uuid) {
+        self.mcp
+            .result_sender
+            .try_send(Completion::Started {
+                revision,
+                result: Err(McpFailure::BackendFailure),
+                executable: None,
+            })
+            .unwrap_or_else(|_| panic!("queue the prior listener's completion"));
+    }
+
     pub(in crate::workspace) fn mcp_test_workers_finished(&self) -> bool {
         self.mcp.workers.iter().all(|worker| worker.is_finished())
     }

@@ -61,7 +61,9 @@ impl server::Handler for Peer {
         if data == b"hold" {
             return Ok(());
         }
-        session.exit_status_request(id, self.code)?;
+        if data != b"fixture-agent-close-without-status" {
+            session.exit_status_request(id, self.code)?;
+        }
         session.eof(id)?;
         session.close(id)?;
         self.channels.remove(&id);

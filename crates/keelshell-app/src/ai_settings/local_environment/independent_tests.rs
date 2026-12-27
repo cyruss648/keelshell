@@ -550,6 +550,24 @@ async fn independent_cli_probe_must_reject_observed_secret_metadata_before_any_j
         .await;
         let status = panel.read_with(cx, |panel, cx| panel.status.render(cx));
         let recorder = directory.path().join("review-probe-invocations.jsonl");
+        if supplied.is_some() {
+            assert!(
+                !recorder
+                    .try_exists()
+                    .unwrap_or_else(|error| panic!("owned invocation recorder: {error}"))
+            );
+            assert!(
+                !directory
+                    .path()
+                    .join("spawned-fixture")
+                    .try_exists()
+                    .unwrap_or_else(|error| panic!("owned child marker: {error}"))
+            );
+            panel.read_with(cx, |panel, _| {
+                assert_eq!(panel.ai_tasks.pending(), 0);
+                assert_eq!(panel.ai_tasks.revision(), 0);
+            });
+        }
         let raw = std::fs::read_to_string(&recorder).unwrap_or_default();
         let rows: Vec<serde_json::Value> = raw
             .lines()

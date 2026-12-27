@@ -185,7 +185,8 @@ async fn reviewer_v2_empty_model_and_hidden_incomplete_draft_allow_owned_capabil
                 serde_json::from_str(line).unwrap_or_else(|error| panic!("argv JSON: {error}"))
             })
             .collect();
-        assert_eq!(rows.len(), if agent == AiLocalAgent::Codex { 3 } else { 2 });
+        super::probe_admission_tests::assert_probe_invocations(agent, &rows);
+        assert!(panel.read_with(cx, |panel, _| panel.ai_tasks.pending() == 0));
         assert!(!raw.contains("retained-private-reviewer-value"));
         eprintln!(
             "reviewer-v2-legal-probe {}",

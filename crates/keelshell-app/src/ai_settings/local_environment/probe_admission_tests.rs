@@ -447,6 +447,44 @@ fn probe_admission_retains_all_sixteen_imports_after_capacity_failure(cx: &mut T
     }
 }
 
+pub(super) fn assert_probe_invocations(agent: AiLocalAgent, rows: &[serde_json::Value]) {
+    let calls = rows
+        .iter()
+        .map(|row| {
+            let argv = row["argv"]
+                .as_array()
+                .unwrap_or_else(|| panic!("recorded fixture arguments"));
+            assert!(argv.first().is_some_and(serde_json::Value::is_string));
+            argv[1..]
+                .iter()
+                .map(|arg| arg.as_str().unwrap_or_else(|| panic!("fixture argument")))
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        calls.len(),
+        if agent == AiLocalAgent::Codex { 3 } else { 2 }
+    );
+    assert_eq!(calls[0], ["--version"]);
+    match agent {
+        AiLocalAgent::ClaudeCode => assert_eq!(calls[1], ["--help"]),
+        AiLocalAgent::Codex => {
+            assert_eq!(calls[1], ["exec", "--help"]);
+            let policy = calls[2]
+                .strip_suffix(&["features", "list"])
+                .unwrap_or_else(|| panic!("capability query"));
+            let (pairs, remainder) = policy.as_chunks::<2>();
+            assert!(remainder.is_empty());
+            assert!(
+                pairs
+                    .iter()
+                    .all(|pair| matches!(pair[0], "--disable" | "-c"))
+            );
+            assert!(policy.contains(&"permissions.keelshell_ask.network.enabled=false"));
+        }
+    }
+}
+
 #[gpui_kit::test]
 #[ignore = "Requires an explicitly supplied owned native fixture; run separately from ordinary tests"]
 async fn probe_admission_legal_dual_cli_runs_only_owned_native_capability_probes(
@@ -519,7 +557,8 @@ async fn probe_admission_legal_dual_cli_runs_only_owned_native_capability_probes
             .lines()
             .map(|line| serde_json::from_str(line).unwrap_or_else(|e| panic!("native argv: {e}")))
             .collect();
-        assert_eq!(rows.len(), if agent == AiLocalAgent::Codex { 3 } else { 2 });
+        assert_probe_invocations(agent, &rows);
+        assert!(panel.read_with(cx, |panel, _| panel.ai_tasks.pending() == 0));
         assert!(!raw.contains("legal-probe-private-value"));
         assert!(!raw.contains("PROBE_IMPORT_VARIABLE"));
         eprintln!(

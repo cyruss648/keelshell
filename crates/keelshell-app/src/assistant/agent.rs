@@ -2,6 +2,12 @@
 use super::*;
 use keelshell_ai::{AgentAction, AgentLimits, AgentOutcome, AgentPhase, AgentRun, AgentTarget};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReviewStage {
+    ReadOriginal,
+    Execute,
+}
+
 #[derive(Default)]
 pub(super) struct AgentPanelState {
     pub(super) mode: bool,
@@ -41,6 +47,29 @@ impl AssistantPanel {
                 .run
                 .as_ref()
                 .is_some_and(|run| run.id() == run_id && !run.phase().is_terminal())
+    }
+    /// Resolve queued desktop events against the panel's live decision and grant.
+    pub(crate) fn agent_action_phase(
+        &self,
+        run_id: Uuid,
+        action_id: Uuid,
+        action: &AgentAction,
+    ) -> Option<AgentPhase> {
+        let run = self.agent.run.as_ref()?;
+        let step = run.pending_step()?;
+        let (granted, token) = self.agent.backend.as_ref()?;
+        (self.agent.mode
+            && self.agent.target_admitted
+            && *granted == run_id
+            && !token.is_cancelled()
+            && run.id() == run_id
+            && step.id() == action_id
+            && &step.decision().action == action)
+            .then(|| run.phase())
+    }
+    /// Reading an original requires its own explicit first approval.
+    pub(crate) fn agent_original_requested(&self) -> bool {
+        self.agent.file_preparing && self.agent.original_file.is_none()
     }
     #[cfg(test)]
     pub(crate) fn agent_snapshot_for_test(&self) -> Option<(Uuid, AgentPhase, usize, u8)> {
@@ -319,6 +348,7 @@ impl AssistantPanel {
             .as_ref()
             .is_some_and(|run| run.id() == run_id)
         {
+            self.agent.target_admitted = false;
             self.prompt
                 .update(cx, |input, cx| input.set_readonly(false, cx));
         }
@@ -385,11 +415,51 @@ impl AssistantPanel {
         self.prepared = None;
         self.prepared_key = None;
         self.preview = false;
-        self.status = Message::new(
-            "已停止此 Agent。已发送操作可能仍有远程影响；未知结果不会重试。",
-            "This Agent stopped. Dispatched operations may still have remote effects; unknown outcomes are never retried.",
-        );
+        self.status = if self
+            .agent
+            .run
+            .as_ref()
+            .is_some_and(|run| run.phase() == AgentPhase::OutcomeUnknown)
+        {
+            unknown_outcome_notice()
+        } else {
+            Message::new(
+                "Agent 已停止。新的请求需要重新审核和确认。",
+                "This Agent stopped. Review and confirm any new request before sending.",
+            )
+        };
         cx.notify();
+    }
+    fn agent_review_binding(&self) -> Option<(Uuid, Uuid, ReviewStage)> {
+        let run = self.agent.run.as_ref()?;
+        let step = run.pending_step()?;
+        let action = &step.decision().action;
+        if self.agent.file_preparing
+            || self.agent_action_phase(run.id(), step.id(), action)
+                != Some(AgentPhase::AwaitingAction)
+        {
+            return None;
+        }
+        let stage = if matches!(action, AgentAction::WriteFile { .. })
+            && self.agent.original_file.is_none()
+        {
+            ReviewStage::ReadOriginal
+        } else {
+            ReviewStage::Execute
+        };
+        Some((run.id(), step.id(), stage))
+    }
+    /// Bind the footer to the exact decision and review stage shown at render.
+    pub(crate) fn agent_review_listener(
+        &self,
+        approve: bool,
+    ) -> impl Fn(&mut Self, &ClickEvent, &mut Window, &mut Context<Self>) + use<> {
+        let rendered = self.agent_review_binding();
+        move |panel, _, _, cx| {
+            if rendered.is_some() && panel.agent_review_binding() == rendered {
+                panel.review_agent_action(approve, cx);
+            }
+        }
     }
     fn review_agent_action(&mut self, approve: bool, cx: &mut Context<Self>) {
         let Some(run) = &mut self.agent.run else {
@@ -460,6 +530,7 @@ impl AssistantPanel {
         };
         if run.id() != run_id
             || run.phase() != AgentPhase::AwaitingAction
+            || !self.agent.file_preparing
             || !run.pending_step().is_some_and(|s| s.id() == action_id)
         {
             return;
@@ -513,24 +584,52 @@ impl AssistantPanel {
                 .redact(output)
                 .0;
         }
-        if run.action_result(run_id, action_id, result).is_err() {
-            self.status = Message::new(
-                "操作结果无法准入；此 Agent 已停止，请核查步骤记录。",
-                "The action result could not be admitted; this Agent stopped. Check its step record.",
-            );
-            cx.notify();
+        let failure = match &result {
+            AgentOutcome::Failed { reason } => Some(failure_message(reason)),
+            _ => None,
+        };
+        let recorded = run.action_result(run_id, action_id, result);
+        let phase = run.phase();
+        if recorded.is_err() && !phase.is_terminal() {
+            // An out-of-order result cannot consume an outstanding approval.
             return;
         }
         self.agent.original_file = None;
         self.agent.file_preparing = false;
-        self.status = Message::new(
-            "已记录桌面确认结果。下一回合不会自动发送，请审核完整上下文。",
-            "Desktop result recorded. The next round is not sent automatically; review its complete context.",
-        );
+        if phase.is_terminal() {
+            // Preserve the run and its evidence while retiring only its grant.
+            self.revoke_agent_backend(run_id, cx);
+            cx.emit(AssistantEvent::AgentStop { run_id });
+        }
+        self.status = match (phase, failure) {
+            (AgentPhase::OutcomeUnknown, _) => unknown_outcome_notice(),
+            (AgentPhase::Failed, _) => Message::new(
+                "操作结果无法纳入记录，Agent 已停止。请核对步骤和远端状态。应用不会自动重试。",
+                "This Agent stopped because the result could not be recorded. Check the step and remote state. The operation will not be retried automatically.",
+            ),
+            (AgentPhase::Ready, Some(message)) => {
+                let (zh, en) = message.translations();
+                Message::new(
+                    format!("{zh}。请核对步骤记录，再决定是否审核下一回合的完整请求。"),
+                    format!(
+                        "{en}. Check the step before deciding whether to review another request."
+                    ),
+                )
+            }
+            _ => Message::new(
+                "已记录桌面确认结果。下一回合不会自动发送，请审核完整上下文。",
+                "Desktop result recorded. The next round is not sent automatically; review its complete context.",
+            ),
+        };
         cx.notify();
     }
     pub(crate) fn agent_target_lost(&mut self, run_id: Uuid, cx: &mut Context<Self>) {
-        if self.agent.run.as_ref().is_some_and(|r| r.id() == run_id) {
+        if self
+            .agent
+            .run
+            .as_ref()
+            .is_some_and(|r| r.id() == run_id && !r.phase().is_terminal())
+        {
             self.lose_agent_target(cx);
             self.request_revision = self.request_revision.wrapping_add(1);
             if let Some(cancel) = self.cancellation.take() {
@@ -633,7 +732,7 @@ impl AssistantPanel {
                                 t(cx, "批准这一个操作", "Approve this single action")
                             },
                         )
-                        .on_click(cx.listener(|p, _, _, cx| p.review_agent_action(true, cx))),
+                        .on_click(cx.listener(self.agent_review_listener(true))),
                 )
                 .child(
                     Button::new("agent-reject-action")
@@ -642,7 +741,7 @@ impl AssistantPanel {
                             run.phase() != AgentPhase::AwaitingAction || self.agent.file_preparing,
                         )
                         .label(t(cx, "拒绝这一个操作", "Reject this action"))
-                        .on_click(cx.listener(|p, _, _, cx| p.review_agent_action(false, cx))),
+                        .on_click(cx.listener(self.agent_review_listener(false))),
                 );
         }
         Some(footer.into_any_element())
@@ -816,6 +915,13 @@ impl AssistantPanel {
         view.into_any_element()
     }
 }
+fn unknown_outcome_notice() -> Message {
+    Message::new(
+        "远端操作结果未知，Agent 已停止。操作可能仍有影响，请独立核对远端状态。应用不会自动重试。",
+        "The remote outcome is unknown. This Agent stopped. Please verify any remote effects independently. The operation will not be retried automatically.",
+    )
+}
+
 fn phase_message(phase: AgentPhase) -> Message {
     match phase {
         AgentPhase::Ready => Message::new("等待完整请求审核", "Awaiting full request review"),

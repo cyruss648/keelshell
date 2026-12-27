@@ -452,7 +452,8 @@ impl Workspace {
                     .when_some(self.mcp.draft_selection.as_ref(), |body, (id, text)| body.child(div().flex().flex_col()
                         .child(div().text_xs().text_color(rgb(visual.muted)).child(id.to_string()))
                         .child(div().id("mcp-selection-preview").max_h(px(110.)).overflow_y_scroll().bg(rgb(visual.canvas)).p_2().text_xs().font_family("monospace").child(text.clone()))))
-                    .child(div().text_sm().child(self.mcp.status.render(cx)))
+                    .child(div().id("mcp-status").test_support().role(accesskit::Role::Label)
+                        .aria_label(self.mcp.status.render(cx)).text_sm().child(self.mcp.status.render(cx)))
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(t(cx, "已授权会话", "Granted sessions")))
                     .child(grants)
                     .child(div().flex().items_center().justify_between()
@@ -465,7 +466,7 @@ impl Workspace {
                     .child(review_scrollbar("mcp-scrollbar", &self.mcp.content_scroll, t(cx, "MCP 授权与提案正文滚动条", "MCP grants and proposals scrollbar"), cx)))
                 .child(div().p_3().flex_shrink_0().border_t_1().border_color(rgb(visual.border)).flex().flex_wrap().justify_end().gap_2()
                     .child(Button::new("mcp-disable").ghost().label(t(cx, "关闭并撤销全部授权", "Disable and revoke all"))
-                        .on_click(cx.listener(|view, _, _, cx| { view.mcp.stop(); view.mcp.status = Message::new("MCP 已关闭，全部临时授权已撤销。", "MCP is off; all temporary grants are revoked."); cx.notify(); })))
+                        .on_click(cx.listener(|view, _, _, cx| { view.mcp.stop(); cx.notify(); })))
                     .child(Button::new("mcp-copy-launch").ghost().label(t(cx, "复制临时启动配置", "Copy temporary launch settings"))
                         .disabled(self.mcp.busy || self.mcp.host.is_none() || self.mcp.executable.is_none())
                         .on_click(cx.listener(|view, _, _, cx| {

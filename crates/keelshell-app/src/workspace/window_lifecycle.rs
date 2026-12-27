@@ -59,6 +59,8 @@ struct Snapshot {
     context: String,
     tabs: Vec<EntityId>,
     pane_revision: u64,
+    ai_revision: u64,
+    mcp_revision: uuid::Uuid,
     sessions: Vec<SshSession>,
     drafts: Drafts,
 }
@@ -71,6 +73,8 @@ impl Snapshot {
             && self.context == other.context
             && self.tabs == other.tabs
             && self.pane_revision == other.pane_revision
+            && self.ai_revision == other.ai_revision
+            && self.mcp_revision == other.mcp_revision
             && self.drafts == other.drafts
             && self.sessions.len() == other.sessions.len()
             && self
@@ -238,6 +242,12 @@ impl Workspace {
                 "Stop AI / Agent and wait for the current operation to finish.",
             ));
         }
+        if self.mcp.waiting_for_cleanup() {
+            return Some(Message::new(
+                "MCP 正在清理本地任务和连接，请稍后重新审核。",
+                "MCP is closing local tasks and connections. Request a new review when cleanup finishes.",
+            ));
+        }
         if !self.mcp.window_close_idle() {
             return Some(Message::new(
                 "请先在 MCP 面板关闭服务、停止操作并确认结果。",
@@ -338,6 +348,8 @@ impl Workspace {
             context,
             tabs: self.tabs.iter().map(Entity::entity_id).collect(),
             pane_revision: self.pane_generation,
+            ai_revision: self.assistant.read(cx).ai_tasks.revision(),
+            mcp_revision: self.mcp.revision(),
             sessions,
             drafts: Drafts {
                 command: self.command.read(cx).value(),
@@ -471,18 +483,12 @@ impl Workspace {
                 return;
             };
             if let Some(blocker) = blocker {
+                let (zh, en) = blocker.translations();
+                let owner = snapshot.sequence;
                 self.report_cleanup_status(
                     Message::new(
-                        format!(
-                            "窗口 {}：{}",
-                            &registration.id.to_string()[..8],
-                            blocker.render(cx)
-                        ),
-                        format!(
-                            "Window {}: {}",
-                            &registration.id.to_string()[..8],
-                            blocker.render(cx)
-                        ),
+                        format!("窗口 {owner}。{zh}"),
+                        format!("Window {owner}. {en}"),
                     ),
                     cx,
                 );
@@ -602,8 +608,8 @@ impl Workspace {
         if !valid {
             self.close_review = None;
             self.report_cleanup_status(Message::new(
-                "关闭审核已过期；窗口、会话或精确草稿 / 格式已变化，请重新审核。",
-                "Close review is stale: a window, session or exact draft / format changed. Review again.",
+                "关闭审核已过期。窗口、会话、后台任务、授权、草稿或格式已变化，请重新审核。",
+                "Close review is stale. A window, session, task, grant, draft or format changed. Review again.",
             ), cx);
             self.focus_current_surface(window, cx);
             return;

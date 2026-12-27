@@ -32,10 +32,13 @@ use tokio::{
     sync::Semaphore,
     task::{JoinHandle, JoinSet},
 };
-use tokio_util::sync::CancellationToken;
+use tokio_util::{
+    sync::CancellationToken,
+    task::{TaskTracker, task_tracker::TaskTrackerToken},
+};
 use zeroize::Zeroizing;
 
-use crate::{KeelShellMcpServer, serve_stream_with_shutdown};
+use crate::{KeelShellMcpServer, StdioFailure, serve_stream_with_shutdown};
 
 /// Environment variable for a copied, current loopback listener address.
 pub const MCP_ADDRESS_ENV: &str = "KEELSHELL_MCP_ADDRESS";
@@ -79,20 +82,70 @@ pub enum IpcFailure {
     /// Desktop ownership was cancelled or revoked.
     #[error("MCP desktop connection was cancelled")]
     Cancelled,
-    /// Owned connection cleanup did not finish within its fixed deadline.
-    #[error("MCP desktop shutdown exceeded its deadline")]
+    /// An owned worker failed or cleanup exceeded its deadline.
+    #[error("MCP desktop shutdown could not be confirmed")]
     Shutdown,
 }
 
+/// Window-local observation of current and retiring desktop IPC resources.
+/// Keep one instance across grant replacements and revocations. Observing it
+/// neither cancels a listener nor changes any desktop policy.
+#[derive(Default)]
+pub struct DesktopIpcActivity(TaskTracker);
+
+impl DesktopIpcActivity {
+    /// Register synchronously before handing the returned future to a Tokio
+    /// worker. Only polling the future performs I/O. Registration follows an
+    /// unpublished host through the completion queue and its eventual drop.
+    ///
+    /// # Errors
+    /// The future yields the same errors as [`DesktopIpcHost::bind`].
+    pub fn bind(
+        &self,
+        server: KeelShellMcpServer,
+    ) -> impl Future<Output = Result<DesktopIpcHost, IpcFailure>> + Send + 'static + use<> {
+        DesktopIpcHost::bind_tracked(server, self.0.token())
+    }
+
+    /// Check local ownership without waiting. True only after all registered
+    /// binds, hosts, listener and connection tasks, I/O and SDK service owners
+    /// have released their resources. This says nothing about remote effects.
+    #[must_use]
+    pub fn is_idle(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+// Each host drains independently. Retiring one host must neither wait for
+// nor cancel a replacement using the same window or policy controller.
+#[derive(Clone)]
+pub(crate) struct IpcWork {
+    window: TaskTrackerToken,
+    host: TaskTrackerToken,
+}
+
+impl IpcWork {
+    // TrackedFuture drops the entire inner future before releasing its token,
+    // including a socket captured by a task that never got its first poll.
+    fn track<F: Future>(&self, future: F) -> impl Future<Output = F::Output> + use<F> {
+        self.window
+            .task_tracker()
+            .track_future(self.host.task_tracker().track_future(future))
+    }
+}
+
 /// Owns one memory-only desktop listener and its accepted MCP services.
-/// Dropping the host cancels its streams and backend connection lifecycles.
+/// Dropping the host requests cancellation. Use [`Self::close`] on a worker
+/// or observe [`DesktopIpcActivity`] separately to confirm local release.
 /// The desktop remains responsible for policy replacement/revocation: this
 /// host never disables a shared controller that a newer host may already use.
 pub struct DesktopIpcHost {
     address: SocketAddr,
     secret: Arc<Zeroizing<[u8; 32]>>,
     cancelled: CancellationToken,
-    task: Option<JoinHandle<()>>,
+    task: JoinHandle<Result<(), IpcFailure>>,
+    children: TaskTracker,
+    _registered: TaskTrackerToken,
 }
 
 impl fmt::Debug for DesktopIpcHost {
@@ -111,23 +164,38 @@ impl DesktopIpcHost {
     /// # Errors
     /// Returns a static error if entropy or listener creation fails.
     pub async fn bind(server: KeelShellMcpServer) -> Result<Self, IpcFailure> {
+        DesktopIpcActivity::default().bind(server).await
+    }
+
+    async fn bind_tracked(
+        server: KeelShellMcpServer,
+        registered: TaskTrackerToken,
+    ) -> Result<Self, IpcFailure> {
         let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))
             .await
             .map_err(|_| IpcFailure::Unavailable)?;
         let address = listener.local_addr().map_err(|_| IpcFailure::Unavailable)?;
         let secret = Arc::new(random_bytes()?);
         let cancelled = CancellationToken::new();
-        let task = tokio::spawn(accept_connections(
+        let children = TaskTracker::new();
+        let work = IpcWork {
+            window: registered.clone(),
+            host: children.token(),
+        };
+        let task = tokio::spawn(work.track(accept_connections(
             listener,
             server,
             secret.clone(),
             cancelled.clone(),
-        ));
+            work.clone(),
+        )));
         Ok(Self {
             address,
             secret,
             cancelled,
-            task: Some(task),
+            task,
+            children,
+            _registered: registered,
         })
     }
 
@@ -171,20 +239,26 @@ impl DesktopIpcHost {
     /// This closes transport ownership; it does not undo remote SSH effects.
     ///
     /// # Errors
-    /// Returns [`IpcFailure::Shutdown`] if worker cleanup exceeds three seconds.
+    /// Returns [`IpcFailure::Shutdown`] on a failed worker or after three seconds.
+    /// Aborting a task is not evidence of its release. A registered activity
+    /// remains observable until outstanding owners actually drop.
     pub async fn close(mut self) -> Result<(), IpcFailure> {
         self.cancelled.cancel();
-        if let Some(mut task) = self.task.take() {
-            match tokio::time::timeout(Duration::from_secs(3), &mut task).await {
-                Ok(Ok(())) => Ok(()),
-                _ => {
-                    task.abort();
-                    let _ = task.await;
-                    Err(IpcFailure::Shutdown)
-                }
-            }
-        } else {
+        self.children.close();
+        match tokio::time::timeout(Duration::from_secs(3), async {
+            (&mut self.task).await.map_err(|_| IpcFailure::Shutdown)??;
+            self.children.wait().await;
             Ok(())
+        })
+        .await
+        {
+            Ok(result) => result,
+            Err(_) => {
+                if !self.task.is_finished() {
+                    self.task.abort();
+                }
+                Err(IpcFailure::Shutdown)
+            }
         }
     }
 }
@@ -200,33 +274,44 @@ async fn accept_connections(
     server: KeelShellMcpServer,
     secret: Arc<Zeroizing<[u8; 32]>>,
     cancelled: CancellationToken,
-) {
+    work: IpcWork,
+) -> Result<(), IpcFailure> {
+    let mut failed = false;
     let capacity = Arc::new(Semaphore::new(MAX_IPC_CONNECTIONS));
     let mut connections = JoinSet::new();
     loop {
         tokio::select! {
             biased;
             _ = cancelled.cancelled() => break,
-            Some(_) = connections.join_next(), if !connections.is_empty() => {},
+            Some(result) = connections.join_next(), if !connections.is_empty() => {
+                failed |= !matches!(result, Ok(Ok(())));
+            },
             accepted = listener.accept() => {
-                let Ok((stream, peer)) = accepted else { break; };
+                let Ok((stream, peer)) = accepted else {
+                    failed = true;
+                    break;
+                };
                 if peer.ip() != Ipv4Addr::LOCALHOST { continue; }
                 let Ok(permit) = capacity.clone().try_acquire_owned() else { continue; };
                 let secret = secret.clone();
                 let shutdown = cancelled.child_token();
                 let cancelled_for_connection = cancelled.clone();
-                let server = server.clone();
-                connections.spawn(async move {
+                let server = server.clone().with_ipc_work(work.clone());
+                let io_work = work.clone();
+                connections.spawn(work.track(async move {
                     let _permit = permit;
                     let authenticated = tokio::select! {
                         biased;
-                        _ = shutdown.cancelled() => return,
+                        _ = shutdown.cancelled() => return Ok(()),
                         result = tokio::time::timeout(AUTH_TIMEOUT, authenticate_server(stream, secret.as_ref(), shutdown.clone())) => result,
                     };
-                    let Ok(Ok(stream)) = authenticated else { return; };
+                    let Ok(Ok(stream)) = authenticated else { return Ok(()); };
                     let stream = Arc::new(Mutex::new(stream));
-                    let (reader, writer) = tokio::io::split(SharedIpcStream(stream.clone()));
-                    let _ = serve_stream_with_shutdown(server, reader, writer, shutdown).await;
+                    let (reader, writer) = tokio::io::split(SharedIpcStream {
+                        inner: stream.clone(),
+                        _work: io_work,
+                    });
+                    let result = serve_stream_with_shutdown(server, reader, writer, shutdown).await;
                     if !cancelled_for_connection.is_cancelled() {
                         // The SDK drops its writer instead of calling shutdown.
                         // Retain socket ownership until its service has drained,
@@ -239,22 +324,29 @@ async fn accept_connections(
                             }
                         })).await;
                     }
-                });
+                    // A rejected or disconnected peer does not poison the host.
+                    if matches!(result, Err(StdioFailure::Shutdown)) {
+                        return Err(IpcFailure::Shutdown);
+                    }
+                    Ok(())
+                }));
             }
         }
     }
     drop(listener);
     cancelled.cancel();
-    // RunningService receives explicit cancellation and has a two-second drain.
-    // The final bound prevents an unexpectedly stuck child from retaining sockets.
-    if tokio::time::timeout(Duration::from_millis(2500), async {
-        while connections.join_next().await.is_some() {}
+    // Dropping JoinSet requests abort after the drain budget. Its tasks
+    // remain registered until their futures and socket owners actually drop.
+    let drain = tokio::time::timeout(Duration::from_millis(2500), async {
+        while let Some(result) = connections.join_next().await {
+            failed |= !matches!(result, Ok(Ok(())));
+        }
     })
-    .await
-    .is_err()
-    {
-        connections.shutdown().await;
+    .await;
+    if drain.is_err() || failed {
+        return Err(IpcFailure::Shutdown);
     }
+    Ok(())
 }
 
 /// Validated current desktop launch capability for the transparent adapter.
@@ -680,7 +772,11 @@ pub struct AuthenticatedIpcStream {
     cancellation: Pin<Box<dyn Future<Output = ()> + Send>>,
 }
 
-struct SharedIpcStream(Arc<Mutex<AuthenticatedIpcStream>>);
+struct SharedIpcStream {
+    inner: Arc<Mutex<AuthenticatedIpcStream>>,
+    // The independent reader and writer can outlive their aborted parent.
+    _work: IpcWork,
+}
 
 impl AsyncRead for SharedIpcStream {
     fn poll_read(
@@ -688,7 +784,7 @@ impl AsyncRead for SharedIpcStream {
         cx: &mut Context<'_>,
         buffer: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
-        match self.0.lock() {
+        match self.inner.lock() {
             Ok(mut stream) => Pin::new(&mut *stream).poll_read(cx, buffer),
             Err(_) => Poll::Ready(Err(io::Error::other(IpcFailure::Transport))),
         }
@@ -701,21 +797,21 @@ impl AsyncWrite for SharedIpcStream {
         cx: &mut Context<'_>,
         bytes: &[u8],
     ) -> Poll<io::Result<usize>> {
-        match self.0.lock() {
+        match self.inner.lock() {
             Ok(mut stream) => Pin::new(&mut *stream).poll_write(cx, bytes),
             Err(_) => Poll::Ready(Err(io::Error::other(IpcFailure::Transport))),
         }
     }
 
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        match self.0.lock() {
+        match self.inner.lock() {
             Ok(mut stream) => Pin::new(&mut *stream).poll_flush(cx),
             Err(_) => Poll::Ready(Err(io::Error::other(IpcFailure::Transport))),
         }
     }
 
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        match self.0.lock() {
+        match self.inner.lock() {
             Ok(mut stream) => Pin::new(&mut *stream).poll_shutdown(cx),
             Err(_) => Poll::Ready(Err(io::Error::other(IpcFailure::Transport))),
         }
@@ -978,6 +1074,135 @@ mod tests {
     use tokio::io::AsyncReadExt;
 
     const TEST_SECRET: [u8; 32] = [73; 32];
+
+    async fn idle(activity: &DesktopIpcActivity) {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !activity.is_idle() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
+    #[test]
+    fn binding_registers_before_the_first_poll_without_a_runtime() {
+        let activity = DesktopIpcActivity::default();
+        let binding = activity.bind(KeelShellMcpServer::default());
+        assert!(!activity.is_idle());
+        drop(binding);
+        assert!(activity.is_idle());
+    }
+
+    #[tokio::test]
+    async fn aborting_a_bound_worker_before_delivery_keeps_its_listener_observable() {
+        let activity = DesktopIpcActivity::default();
+        let binding = activity.bind(KeelShellMcpServer::default());
+        let (ready, entered) = tokio::sync::oneshot::channel();
+        let worker = tokio::spawn(async move {
+            let host = binding.await.unwrap();
+            ready.send(()).unwrap();
+            std::future::pending::<()>().await;
+            drop(host);
+        });
+        tokio::time::timeout(Duration::from_secs(2), entered)
+            .await
+            .unwrap()
+            .unwrap();
+        worker.abort();
+        assert!(!activity.is_idle());
+        assert!(
+            tokio::time::timeout(Duration::from_secs(2), worker)
+                .await
+                .unwrap()
+                .unwrap_err()
+                .is_cancelled()
+        );
+        idle(&activity).await;
+    }
+
+    #[tokio::test]
+    async fn discarded_queued_host_does_not_release_the_unpolled_listener() {
+        let activity = DesktopIpcActivity::default();
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        sender
+            .send(activity.bind(KeelShellMcpServer::default()).await.unwrap())
+            .unwrap();
+        assert!(!activity.is_idle());
+        drop(receiver);
+        // This current-thread executor has not resumed the listener yet.
+        assert!(!activity.is_idle());
+        idle(&activity).await;
+    }
+
+    #[tokio::test]
+    async fn close_waits_for_service_references_and_ignores_replacement_owners() {
+        let activity = DesktopIpcActivity::default();
+        let old = activity.bind(KeelShellMcpServer::default()).await.unwrap();
+        let replacement = activity.bind(KeelShellMcpServer::default()).await.unwrap();
+        let service = KeelShellMcpServer::default().with_ipc_work(IpcWork {
+            window: activity.0.token(),
+            host: old.children.token(),
+        });
+        let request = service.clone();
+        drop(service);
+        let mut closing = Box::pin(old.close());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), &mut closing)
+                .await
+                .is_err()
+        );
+        drop(request);
+        tokio::time::timeout(Duration::from_secs(1), closing)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!activity.is_idle());
+        replacement.close().await.unwrap();
+        assert!(activity.is_idle());
+    }
+
+    #[tokio::test]
+    async fn an_unexpected_listener_exit_cannot_report_a_successful_close() {
+        let activity = DesktopIpcActivity::default();
+        let host = activity.bind(KeelShellMcpServer::default()).await.unwrap();
+        host.task.abort();
+        assert_eq!(host.close().await, Err(IpcFailure::Shutdown));
+        idle(&activity).await;
+    }
+
+    #[tokio::test]
+    async fn close_deadline_does_not_wait_again_for_an_unabortable_task() {
+        let activity = DesktopIpcActivity::default();
+        let (ready, started) = tokio::sync::oneshot::channel();
+        let (release, keep) = std::sync::mpsc::channel();
+        // Once started, a blocking task cannot be interrupted by abort().
+        let task = activity.0.spawn_blocking(move || {
+            ready.send(()).unwrap();
+            let _ = keep.recv_timeout(Duration::from_secs(8));
+            Ok(())
+        });
+        tokio::time::timeout(Duration::from_secs(2), started)
+            .await
+            .unwrap()
+            .unwrap();
+        let host = DesktopIpcHost {
+            address: SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0).into(),
+            secret: Arc::new(Zeroizing::new(TEST_SECRET)),
+            cancelled: CancellationToken::new(),
+            task,
+            children: TaskTracker::new(),
+            _registered: activity.0.token(),
+        };
+        let result = tokio::time::timeout(Duration::from_secs(5), host.close())
+            .await
+            .unwrap();
+        assert_eq!(result, Err(IpcFailure::Shutdown));
+        assert!(!activity.is_idle());
+        release.send(()).unwrap();
+        idle(&activity).await;
+    }
+
     fn codecs() -> (RecordCodec, RecordCodec) {
         let transcript = transcript(&[1; 32], &[2; 32]);
         (

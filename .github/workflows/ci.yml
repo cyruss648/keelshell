@@ -72,6 +72,10 @@ jobs:
           exit $LASTEXITCODE
       - name: Rust quality gate
         run: python scripts/check.py
+      # Run the two opt-in GPUI probes and the rejection case with the
+      # workspace's local_agent_process test child. No vendor CLI is used.
+      - name: Desktop AI capability probes with owned fixtures
+        run: python -B scripts/check_ai_probe_fixtures.py
       # The real companion talks only to the isolated GPUI test and its
       # loopback SSH peers. This step never starts a vendor CLI.
       - name: Desktop MCP companion over owned SSH

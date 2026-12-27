@@ -162,6 +162,7 @@ impl Workspace {
         // Synchronously cancel the old transport before installing replacement
         // authority. Its capability must never admit a request to the new scope.
         self.mcp.host = None;
+        self.mcp.executable = None;
         self.mcp.clear_file_preparations();
         let grants = self
             .mcp
@@ -206,29 +207,22 @@ impl Workspace {
                 self.mcp.revision = uuid::Uuid::new_v4();
                 let revision = self.mcp.revision;
                 let sender = self.mcp.result_sender.clone();
+                self.mcp.status = Message::new(
+                    "正在为当前会话启动 MCP 服务。",
+                    "Starting MCP for the current grants.",
+                );
+                let binding = self.mcp.ipc_activity.bind(server);
                 self.mcp.workers.push(self.runtime.spawn(async move {
-                    let result = keelshell_mcp::DesktopIpcHost::bind(server)
-                        .await
-                        .map_err(|_| McpFailure::BackendFailure);
-                    let candidate = std::env::current_exe().ok().and_then(|path| {
-                        path.parent().map(|parent| {
-                            parent.join(if cfg!(target_os = "windows") {
-                                "keelshell-mcp.exe"
-                            } else {
-                                "keelshell-mcp"
-                            })
-                        })
-                    });
-                    let executable = if let Some(path) = candidate {
-                        tokio::fs::symlink_metadata(&path)
-                            .await
-                            .ok()
-                            .filter(|metadata| {
-                                metadata.is_file() && !metadata.file_type().is_symlink()
-                            })
-                            .map(|_| path)
-                    } else {
-                        None
+                    // Register before dispatch and keep ownership through the
+                    // filesystem check, even if the async observer is dropped.
+                    // Listen only after the companion lookup has finished.
+                    let lookup =
+                        tokio::task::spawn_blocking(move || (binding, companion_path())).await;
+                    let (result, executable) = match lookup {
+                        Ok((binding, path)) => {
+                            (binding.await.map_err(|_| McpFailure::BackendFailure), path)
+                        }
+                        Err(_) => (Err(McpFailure::BackendFailure), None),
                     };
                     let _ = sender
                         .send(Completion::Started {
@@ -243,4 +237,17 @@ impl Workspace {
         }
         cx.notify();
     }
+}
+
+fn companion_path() -> Option<std::path::PathBuf> {
+    let current = std::env::current_exe().ok()?;
+    let path = current.parent()?.join(if cfg!(windows) {
+        "keelshell-mcp.exe"
+    } else {
+        "keelshell-mcp"
+    });
+    std::fs::symlink_metadata(&path)
+        .ok()?
+        .is_file()
+        .then_some(path)
 }

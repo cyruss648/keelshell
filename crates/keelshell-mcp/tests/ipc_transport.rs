@@ -66,13 +66,17 @@ impl DesktopBackend for FixtureBackend {
         })
     }
 }
-async fn host(backend: Arc<FixtureBackend>) -> (DesktopIpcHost, PolicyController) {
+fn service(backend: Arc<FixtureBackend>) -> (KeelShellMcpServer, PolicyController) {
     let policy = PolicyController::default();
     policy
         .replace(AccessPolicy::enabled(vec![grant()]).unwrap())
         .unwrap();
     let server =
         KeelShellMcpServer::new(backend, policy.clone(), 2, Duration::from_secs(5)).unwrap();
+    (server, policy)
+}
+async fn host(backend: Arc<FixtureBackend>) -> (DesktopIpcHost, PolicyController) {
+    let (server, policy) = service(backend);
     (DesktopIpcHost::bind(server).await.unwrap(), policy)
 }
 fn fields(host: &DesktopIpcHost) -> (String, String) {
@@ -155,7 +159,9 @@ async fn host_drop_closes_current_listener_and_drops_owned_inflight_backend() {
         pending: true,
         ..FixtureBackend::default()
     });
-    let (host, _policy) = host(backend.clone()).await;
+    let activity = DesktopIpcActivity::default();
+    let (server, _policy) = service(backend.clone());
+    let host = activity.bind(server).await.unwrap();
     let (address, _) = fields(&host);
     let mut client = Client::connect(&host).await;
     client.send(list_sessions(2)).await;
@@ -163,11 +169,13 @@ async fn host_drop_closes_current_listener_and_drops_owned_inflight_backend() {
         .await
         .unwrap();
     drop(host);
+    assert!(!activity.is_idle());
     tokio::time::timeout(Duration::from_secs(3), async {
-        while !backend.dropped.load(Ordering::SeqCst) || TcpStream::connect(&address).await.is_ok()
-        {
+        while !activity.is_idle() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
+        assert!(backend.dropped.load(Ordering::SeqCst));
+        assert!(TcpStream::connect(&address).await.is_err());
     })
     .await
     .unwrap();
@@ -182,17 +190,19 @@ async fn host_drop_closes_current_listener_and_drops_owned_inflight_backend() {
 #[tokio::test]
 async fn retiring_old_host_does_not_disable_a_replacement_desktop_policy() {
     let backend = Arc::new(FixtureBackend::default());
-    let (old_host, policy) = host(backend.clone()).await;
+    let activity = DesktopIpcActivity::default();
+    let (server, policy) = service(backend.clone());
+    let old_host = activity.bind(server).await.unwrap();
     let (old_address, old_secret) = fields(&old_host);
     policy
         .replace(AccessPolicy::enabled(vec![grant()]).unwrap())
         .unwrap();
-    let replacement = DesktopIpcHost::bind(
-        KeelShellMcpServer::new(backend, policy.clone(), 2, Duration::from_secs(2)).unwrap(),
-    )
-    .await
-    .unwrap();
+    let replacement = activity
+        .bind(KeelShellMcpServer::new(backend, policy.clone(), 2, Duration::from_secs(2)).unwrap())
+        .await
+        .unwrap();
     old_host.close().await.unwrap();
+    assert!(!activity.is_idle());
     assert!(
         DesktopIpcClient::new(&old_address, &old_secret)
             .unwrap()
@@ -210,6 +220,7 @@ async fn retiring_old_host_does_not_disable_a_replacement_desktop_policy() {
         1
     );
     replacement.close().await.unwrap();
+    assert!(activity.is_idle());
 }
 
 #[tokio::test]

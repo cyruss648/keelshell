@@ -19,16 +19,24 @@ SHA-256 分别为 `a8287b43bd112ffa569bae6fe0dc1021e0341819e15b45425d5061048bbab
 
 ## 2026-12-27 当前接续
 
-从[安装审核与移交](testing/records/2026-12-27-installation-review-and-handoff.md)及
-[第 11.6 节](REMEDIATION_PLAN.md#116-p1-04-外部客户端停用和窗口退出)继续。
+从[撤权与分步审核](testing/records/2026-12-27-mcp-retirement-and-agent-review.md)及
+[第 11.6 节](REMEDIATION_PLAN.md#116-p1-04-外部客户端停用和窗口退出)继续。上一批的
+[安装审核与移交](testing/records/2026-12-27-installation-review-and-handoff.md)仍需保留。
 安装确认绑定原下载与窗口，后台复查后才开始按窗清理。助手须收到明确许可并等待父进程关闭管道。
 保留窗口和 Esc 均不清掉未知结果。安装失败不复活已停止的会话。
 设计、恢复条件和限制见 [ADR 0177](adr/0177-reviewed-update-handoff.md)。
 真实签名、安装和升级仍须在分平台隔离环境中单独验证。
 
-接下来处理 MCP 停用收尾、最后一次撤权提示和跨窗口定位。必须在主动撤权时区分本地任务、
-监听器、伴随进程和对端通道，最后再解除测试屏障并检查清理。复用[前一轮记录](testing/records/2026-12-27-quit-and-mcp-startup.md)
-中的用例和输入核对办法。每次新程序都要重新验证，保留历史失败与未执行项。
+本轮落实 MCP 停用收尾、最后一次撤权提示和跨窗口定位。AI 设置、问答及 Agent 操作共用
+窗口跟踪，原文读取与写入分别确认。见 [ADR 0178](adr/0178-window-tasks-and-agent-approval.md)。
+47 个 AI 输入已重新验过。macOS 和 Linux arm64 共 16 项实装回环、2 项认证拒绝、
+macOS 24 项真实 API 及两端共 8 项真实 CLI 观察通过。主动撤权时分别检查本地任务、监听器、伴随进程和对端通道。
+第 16 轮[脱敏回执](testing/records/2026-12-27-mcp-retirement-evidence.json)绑定 763 项输入。
+本机工作区 3,748 项通过、89 项忽略，macOS 双语 8 组问答和 2 组撤权通过。
+Linux arm64 两款客户端及 macOS Claude Code 已验证未授权查询被拒。
+外部 Codex 在 macOS 的历史受管偏好同步问题待独立环境复验，设备设置未变更。
+两批受控审批各 24 轮，第二批 24 对包装器和监督程序退出码均为 0。中断通知与客户端 EOF 分开记录。
+跨平台原生窗口、人工审批、业务读回与发行继续单列。每次新程序都要重新验证。
 
 ## 2026-12-27 本地智能体验收
 

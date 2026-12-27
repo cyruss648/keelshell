@@ -14,6 +14,8 @@ use std::{
 
 mod invalidation;
 mod lifecycle;
+#[path = "agent_outcomes.rs"]
+mod outcomes;
 
 impl<T> Checked<T> for Option<T> {
     fn checked(self, operation: &str) -> T {

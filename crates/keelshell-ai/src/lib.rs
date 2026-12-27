@@ -36,6 +36,7 @@ mod redact;
 mod request_options;
 mod review;
 mod stream;
+mod task_tracker;
 
 pub use agent::{
     AgentAction, AgentDecision, AgentError, AgentLimits, AgentOutcome, AgentPhase, AgentRun,
@@ -64,6 +65,7 @@ pub use redact::{PreviewRedactor, RedactionReport, Redactor};
 pub use request_options::{ProxyCredentials, ProxyRoute, RequestOptions, valid_custom_header_name};
 pub use review::{CommandProposal, ReviewTicket};
 pub use stream::{ProviderStreamDecoder, ProviderStreamEvent};
+pub use task_tracker::AiTaskTracker;
 
 /// Errors intentionally omit raw provider bodies, URLs and credentials.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

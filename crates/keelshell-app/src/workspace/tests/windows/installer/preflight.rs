@@ -88,6 +88,18 @@ impl Review {
         self.assert_preserved(cx);
     }
 
+    async fn require_new_review(&self, cx: &mut TestAppContext) {
+        self.wait_for_refusal("关闭审核已过期", cx).await;
+        self.panel.read_with(cx, |panel, _| {
+            panel.assert_install_ready(&self.owner._state_directory.0, "first")
+        });
+        assert_ne!(self.ticket, click_install(&self.owner, cx));
+        self.owner.workspace.read_with(cx, |owner, cx| {
+            self.assert_no_attempt(owner, cx);
+            assert!(self.peer.workspace.read(cx).window_maintenance_idle(cx));
+        });
+    }
+
     fn assert_preserved(&self, cx: &mut TestAppContext) {
         assert_retained(&self.owner, &self.peer, cx);
         cx.update(|cx| {
@@ -200,6 +212,53 @@ async fn peer_save_starting_after_confirmation_blocks_the_background_install_res
         panel.assert_install_ready(&review.owner._state_directory.0, "first")
     });
     assert_ne!(review.ticket, click_install(&review.owner, cx));
+}
+
+#[gpui_kit::test]
+async fn peer_cli_probe_finished_before_preflight_delivery_requires_new_install_review(
+    cx: &mut TestAppContext,
+) {
+    use std::task::{Context as TaskContext, Waker};
+
+    let review = Review::start(cx);
+    review.confirm_then(cx, |_, _, cx| {
+        let peer = review.peer.workspace.read(cx);
+        let tasks = &peer.assistant.read(cx).ai_tasks;
+        assert!(peer.window_maintenance_idle(cx));
+        assert_eq!(tasks.pending(), 0);
+        // Exercise the shared probe guard to completion without starting a CLI.
+        let mut probe = std::pin::pin!(tasks.track(std::future::ready(())));
+        assert_eq!(tasks.pending(), 1);
+        assert!(!peer.window_maintenance_idle(cx));
+        let mut context = TaskContext::from_waker(Waker::noop());
+        assert!(probe.as_mut().poll(&mut context).is_ready());
+        assert_eq!(tasks.pending(), 0);
+        assert!(peer.window_maintenance_idle(cx));
+    });
+    review.require_new_review(cx).await;
+}
+
+#[gpui_kit::test]
+async fn peer_mcp_revocation_finished_before_preflight_delivery_requires_new_install_review(
+    cx: &mut TestAppContext,
+) {
+    let review = Review::start(cx);
+    review.confirm_then(cx, |_, _, cx| {
+        review.peer.workspace.update(cx, |peer, cx| {
+            assert!(peer.window_maintenance_idle(cx) && peer.mcp.window_close_idle());
+            let original = peer.mcp.status.clone();
+            // Model a pending grant without SSH or a listener. The production
+            // stop invalidates its revision in this same foreground turn.
+            peer.mcp.busy = true;
+            assert!(!peer.mcp.window_close_idle());
+            peer.mcp_test_disable();
+            assert!(!peer.mcp.busy && !peer.mcp_test_enabled());
+            assert!(peer.mcp_test_workers_finished() && peer.mcp_test_transport_idle());
+            peer.mcp.status = original;
+            assert!(peer.window_maintenance_idle(cx) && peer.mcp.window_close_idle());
+        });
+    });
+    review.require_new_review(cx).await;
 }
 
 #[gpui_kit::test]

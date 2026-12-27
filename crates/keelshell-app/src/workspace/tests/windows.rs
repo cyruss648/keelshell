@@ -835,7 +835,7 @@ async fn cli_probes_outlive_cancel_and_escape_until_their_window_can_close_or_re
             profiles: vec![profile],
         };
         assert!(view.window_maintenance_idle(cx));
-        view.assistant.read(cx).local_cli_tasks.clone()
+        view.assistant.read(cx).ai_tasks.clone()
     });
     let mut pending = Vec::new();
     for escape in [false, true] {
@@ -930,7 +930,7 @@ fn unfinished_local_ask_blocks_recovery_close_and_aggregate_consent(cx: &mut Tes
             assert!(view.window_maintenance_idle(cx));
             view.assistant
                 .read(cx)
-                .local_cli_tasks
+                .ai_tasks
                 .track(std::future::pending::<()>())
         })
     };
@@ -1269,5 +1269,104 @@ async fn shared_language_and_theme_update_sibling_without_replacing_inputs(
             first.workspace.read(cx).update_service.entity_id(),
             second.workspace.read(cx).update_service.entity_id()
         );
+    });
+}
+
+#[gpui_kit::test]
+fn aggregate_quit_expires_after_a_peer_cli_operation_returns_to_idle(cx: &mut TestAppContext) {
+    let owner = mount(cx, Vec::new());
+    let peer = open_empty(&owner, cx);
+    let ticket = review(&owner, CloseIntent::Quit, cx);
+    let tasks = peer
+        .workspace
+        .read_with(cx, |view, cx| view.assistant.read(cx).ai_tasks.clone());
+    let cancelled = tasks.track(std::future::pending::<()>());
+    assert_eq!(tasks.pending(), 1);
+    drop(cancelled);
+    assert_eq!(tasks.pending(), 0);
+    cx.update_window(owner.window, |_, window, cx| {
+        owner.workspace.update(cx, |view, cx| {
+            view.confirm_window_close(ticket, window, cx);
+            assert!(view.close_review.is_none() && view.closing.is_none());
+            let group = view.app_windows.read(cx);
+            assert!(!group.quitting && group.cleanup_attempts.is_empty());
+            assert!(peer.workspace.read(cx).closing.is_none());
+        });
+    })
+    .checked("reject consent captured before a cancelled reservation");
+    assert_ne!(review(&owner, CloseIntent::Quit, cx), ticket);
+}
+
+#[gpui_kit::test]
+fn aggregate_quit_names_the_busy_window_and_waits_for_a_new_request(cx: &mut TestAppContext) {
+    let first = mount(cx, Vec::new());
+    let second = open_empty(&first, cx);
+    let tasks = second
+        .workspace
+        .read_with(cx, |view, cx| view.assistant.read(cx).ai_tasks.clone());
+    let ask = tasks.track(std::future::pending::<()>());
+    let probe = tasks.track(std::future::pending::<()>());
+    let send = |cx: &mut TestAppContext| {
+        cx.update_window(first.window, |_, window, cx| {
+            window.activate_window();
+            i18n::set_language(Language::ZhCn, cx);
+        })
+        .checked("activate first workspace");
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(
+                cx.active_window().map(|w| w.window_id()),
+                Some(first.window.window_id())
+            );
+            crate::app_windows::request_quit(cx);
+        });
+        cx.run_until_parked();
+    };
+    let blocked = |cx: &mut TestAppContext| {
+        send(cx);
+        cx.update_window(first.window, |_, window, cx| {
+            for (language, prefix, detail) in [
+                (Language::ZhCn, "窗口 2", "请先停止 AI / Agent"),
+                (Language::En, "Window 2", "Stop AI / Agent"),
+            ] {
+                i18n::set_language(language, cx);
+                let view = first.workspace.read(cx);
+                assert!(view.close_review.is_none() && view.closing.is_none());
+                assert!(second.workspace.read(cx).close_review.is_none());
+                assert!(!view.app_windows.read(cx).quitting);
+                let notice = view.status.render(cx);
+                assert!(
+                    notice.starts_with(prefix) && notice.contains(detail),
+                    "{notice}"
+                );
+                window.render_frame(cx);
+                window.click("workspace-window-switcher", cx);
+                window.render_frame(cx);
+                assert!(
+                    window
+                        .find(("workspace-window", 2_usize))
+                        .label()
+                        .is_some_and(|label| label.starts_with(prefix))
+                );
+                window.click(("workspace-window", 1_usize), cx);
+                window.render_frame(cx);
+            }
+        })
+        .checked("match aggregate quit notice to the visible switcher in both languages");
+    };
+    blocked(cx);
+    drop(ask);
+    blocked(cx);
+    drop(probe);
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert!(first.workspace.read(cx).close_review.is_none());
+        assert!(second.workspace.read(cx).close_review.is_none());
+    });
+    send(cx);
+    cx.update(|cx| {
+        let view = first.workspace.read(cx);
+        assert!(view.close_review.is_some() && view.closing.is_none());
+        assert!(!view.app_windows.read(cx).quitting);
     });
 }

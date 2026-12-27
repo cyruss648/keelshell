@@ -36,13 +36,7 @@ async fn mcp_unknown_file_review_keeps_exact_diff_fixed_actions_and_modal_focus(
         .workspace
         .update(cx, |view, _| view.mcp_test_disable());
     gate.release();
-    cx.wait_for(h.fixture.window, Duration::from_secs(7), |_, cx| {
-        h.fixture
-            .workspace
-            .update(cx, |view, cx| view.maintain_mcp(cx));
-        h.fixture.workspace.read(cx).mcp_test_workers_finished()
-    })
-    .await;
+    h.wait_for_disabled_cleanup(cx).await;
     let writes_after_stop = h.files.filesystem.transfer_writes_started();
     assert_eq!(bytes(&h, "/approved/中文.txt", cx), "受控中文\n".as_bytes());
     for family in crate::design::registry() {

@@ -86,7 +86,7 @@ async fn local_ask_cleanup_survives_observer_loss_and_overlapping_cancelled_requ
             &panel.runtime,
             cx.background_executor().clone(),
             events,
-            panel.local_cli_tasks.track(async move {
+            panel.ai_tasks.track(async move {
                 let _ = tokio::time::timeout(Duration::from_secs(15), async move {
                     cancellation.wait_cancelled().await;
                     let _ = entered.send(());
@@ -121,7 +121,7 @@ async fn local_ask_cleanup_survives_observer_loss_and_overlapping_cancelled_requ
     .await;
     newer.send(()).unwrap();
     cx.wait_for(window, Duration::from_secs(5), |_, cx| {
-        panel.read(cx).local_cli_tasks.pending() == 1
+        panel.read(cx).ai_tasks.pending() == 1
     })
     .await;
     assert!(!panel.read_with(cx, |panel, _| panel.config_recovery_idle()));

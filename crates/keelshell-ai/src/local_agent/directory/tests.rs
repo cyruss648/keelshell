@@ -238,10 +238,10 @@ async fn renamed_and_replaced_directory_revokes_the_reviewed_identity() {
 
 #[tokio::test]
 async fn cancellation_discards_a_late_owned_worker_result() {
-    struct OwnedResult(Arc<AtomicBool>);
+    struct OwnedResult(Arc<AtomicBool>, crate::AiTaskTracker);
     impl Drop for OwnedResult {
         fn drop(&mut self) {
-            self.0.store(true, Ordering::SeqCst);
+            self.0.store(self.1.pending() == 1, Ordering::SeqCst);
         }
     }
     let entered = Arc::new(AtomicBool::new(false));
@@ -252,17 +252,19 @@ async fn cancellation_discards_a_late_owned_worker_result() {
     let worker_release = release.clone();
     let worker_dropped = dropped.clone();
     let token = cancellation.clone();
-    let task = tokio::spawn(async move {
+    let tasks = crate::AiTaskTracker::default();
+    let owner = tasks.clone();
+    let task = tokio::spawn(tasks.track(async move {
         bounded_check(token, move || {
             worker_entered.store(true, Ordering::SeqCst);
             let deadline = Instant::now() + Duration::from_secs(2);
             while !worker_release.load(Ordering::SeqCst) && Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(2));
             }
-            Ok(OwnedResult(worker_dropped))
+            Ok(OwnedResult(worker_dropped, owner))
         })
         .await
-    });
+    }));
     let deadline = Instant::now() + Duration::from_secs(1);
     while !entered.load(Ordering::SeqCst) {
         assert!(Instant::now() < deadline);
@@ -273,10 +275,14 @@ async fn cancellation_discards_a_late_owned_worker_result() {
         task.await.expect("worker consumer"),
         Err(LocalAgentError::Cancelled)
     ));
+    let retained = tasks.pending();
     release.store(true, Ordering::SeqCst);
+    assert_eq!(retained, 1, "a cancelled check still owns its worker");
     let deadline = Instant::now() + Duration::from_secs(1);
-    while !dropped.load(Ordering::SeqCst) {
+    while tasks.pending() != 0 {
         assert!(Instant::now() < deadline);
         tokio::time::sleep(Duration::from_millis(2)).await;
     }
+    assert!(dropped.load(Ordering::SeqCst));
+    assert_eq!(tasks.revision(), 1);
 }

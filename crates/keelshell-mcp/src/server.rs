@@ -34,6 +34,9 @@ pub struct KeelShellMcpServer {
     capacity: Arc<Semaphore>,
     timeout: Duration,
     connection_closed: CancellationToken,
+    // The SDK can retain a service reference in a separately spawned request
+    // handler even after its main service loop reports completion.
+    _ipc_work: Option<crate::ipc::IpcWork>,
 }
 
 impl Default for KeelShellMcpServer {
@@ -44,6 +47,7 @@ impl Default for KeelShellMcpServer {
             capacity: Arc::new(Semaphore::new(8)),
             timeout: Duration::from_secs(5),
             connection_closed: CancellationToken::new(),
+            _ipc_work: None,
         }
     }
 }
@@ -70,7 +74,13 @@ impl KeelShellMcpServer {
             capacity: Arc::new(Semaphore::new(concurrency)),
             timeout,
             connection_closed: CancellationToken::new(),
+            _ipc_work: None,
         })
+    }
+
+    pub(crate) fn with_ipc_work(mut self, work: crate::ipc::IpcWork) -> Self {
+        self._ipc_work = Some(work);
+        self
     }
 
     pub(crate) fn with_connection_lifecycle(mut self, closed: CancellationToken) -> Self {

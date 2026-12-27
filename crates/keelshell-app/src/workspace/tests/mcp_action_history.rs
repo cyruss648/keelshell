@@ -100,13 +100,7 @@ async fn mcp_history_clear_preserves_unknown_pending_and_window_close_hold(
     h.fixture
         .workspace
         .update(cx, |view, _| view.mcp_test_disable());
-    cx.wait_for(h.fixture.window, Duration::from_secs(7), |_, cx| {
-        h.fixture
-            .workspace
-            .update(cx, |view, cx| view.maintain_mcp(cx));
-        h.fixture.workspace.read(cx).mcp_test_workers_finished()
-    })
-    .await;
+    h.wait_for_disabled_cleanup(cx).await;
     click_in_history(&h, "mcp-clear-actions", cx);
     h.fixture.workspace.read_with(cx, |view, _| {
         assert!(view.mcp_test_state(pending).is_none());
@@ -132,13 +126,7 @@ async fn mcp_unknown_review_cancel_and_confirm_preserve_original_state_without_r
     h.fixture
         .workspace
         .update(cx, |view, _| view.mcp_test_disable());
-    cx.wait_for(h.fixture.window, Duration::from_secs(7), |_, cx| {
-        h.fixture
-            .workspace
-            .update(cx, |view, cx| view.maintain_mcp(cx));
-        h.fixture.workspace.read(cx).mcp_test_workers_finished()
-    })
-    .await;
+    h.wait_for_disabled_cleanup(cx).await;
     click_in_history(&h, format!("mcp-unknown-review-{id}"), cx);
     cx.update_window(h.fixture.window, |_, window, cx| {
         assert_eq!(

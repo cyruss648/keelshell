@@ -9,6 +9,8 @@ mod companion_process;
 mod file_changes;
 #[path = "mcp_first_proposal.rs"]
 mod first_proposal;
+#[path = "mcp_worker_retirement.rs"]
+mod worker_retirement;
 
 use super::*;
 use gpui_kit::ScrollDelta;
@@ -133,6 +135,19 @@ impl Drop for StdioClient {
     }
 }
 impl Harness {
+    async fn wait_for_disabled_cleanup(&self, cx: &mut TestAppContext) {
+        // Prove that only the unacknowledged result can still block close.
+        cx.wait_for(self.fixture.window, Duration::from_secs(7), |_, cx| {
+            self.fixture.workspace.update(cx, |view, cx| {
+                view.maintain_mcp(cx);
+                view.mcp.config_recovery_idle()
+                    && view.mcp_test_transport_idle()
+                    && view.mcp_test_workers_finished()
+            })
+        })
+        .await;
+    }
+
     fn new(cx: &mut TestAppContext) -> Self {
         let fixture = mount_sized(cx, Vec::new(), 1440., 900.);
         let panes = attach_remote_panes(&fixture, cx);

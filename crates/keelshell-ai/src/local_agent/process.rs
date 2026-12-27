@@ -383,15 +383,17 @@ impl Scratch {
         config: &LocalAgentConfig,
         diagnostics: DiagnosticSink,
     ) -> Result<Self, LocalAgentError> {
-        let metadata = tokio::fs::metadata(&config.executable)
+        let executable = config.executable.clone();
+        let metadata = crate::task_tracker::spawn_blocking(move || std::fs::metadata(executable))
             .await
+            .map_err(|_| LocalAgentError::SpawnFailed)?
             .map_err(|_| LocalAgentError::SpawnFailed)?;
         if !metadata.is_file() {
             return Err(LocalAgentError::InvalidConfiguration);
         }
         let parent = config.scratch_parent.clone();
         let worker_diagnostics = diagnostics.clone();
-        tokio::task::spawn_blocking(move || Self::create_in(parent, worker_diagnostics))
+        crate::task_tracker::spawn_blocking(move || Self::create_in(parent, worker_diagnostics))
             .await
             .map_err(|error| {
                 diagnostics.scratch_join(LocalAskOperation::ScratchCreateWorker, &error)
@@ -475,7 +477,7 @@ impl Scratch {
         let Self {
             tree, diagnostics, ..
         } = self;
-        let result = tokio::task::spawn_blocking(move || tree.close())
+        let result = crate::task_tracker::spawn_blocking(move || tree.close())
             .await
             .map_err(|error| {
                 diagnostics.scratch_join(LocalAskOperation::ScratchCloseWorker, &error)

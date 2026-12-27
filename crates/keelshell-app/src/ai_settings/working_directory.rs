@@ -154,7 +154,8 @@ impl AiSettingsPanel {
         let job = crate::runtime_bridge::spawn(
             &self.runtime,
             cx.background_executor().clone(),
-            async move { directory.validate_directory(kind, &cancellation).await },
+            self.ai_tasks
+                .track(async move { directory.validate_directory(kind, &cancellation).await }),
         );
         self._job = Some(cx.spawn(async move |this, cx| {
             let result = job

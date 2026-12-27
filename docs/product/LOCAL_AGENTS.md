@@ -65,7 +65,13 @@ KeelShell 的 AI 配置提供模型 API、Codex CLI 和 Claude Code 三种调用
 
 可以再次打开关闭审核，只表示当前已无阻止该操作的任务。实际清理是否成功请看当次请求的结果。
 没有最终回执时不能认定清理完成。取消已发送的请求也不能证明供应商已停算。
-详见[本地操作生命周期](../adr/0175-reviewed-system-quit-and-local-cli-lifetime.md)。
+如果取消时还在检查所选工作目录，面板会说明尚未向模型发送请求。此时文件系统仍可能在返回检查结果。
+窗口还会跟踪 API 问答、模型列表刷新、连接测试和已确认的 Agent 操作。
+在退出或安装确认期间，任一参与窗口启动了新操作，即使操作已经结束，也需要重新审核。
+提示中的窗口序号对应窗口切换器。
+
+详见[本地操作生命周期](../adr/0175-reviewed-system-quit-and-local-cli-lifetime.md)
+和[窗口任务收尾](../adr/0178-window-tasks-and-agent-approval.md)。
 
 ## 当前支持边界
 

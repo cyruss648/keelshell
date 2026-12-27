@@ -23,7 +23,6 @@ use zeroize::Zeroizing;
 use crate::i18n::{Message, t};
 
 mod inference;
-mod local_cli_tasks;
 mod local_environment;
 mod request_options;
 #[cfg(test)]
@@ -33,7 +32,7 @@ pub(crate) mod tests;
 mod vault;
 mod view;
 mod working_directory;
-pub(crate) use local_cli_tasks::LocalCliTasks;
+pub(crate) use keelshell_ai::AiTaskTracker as AiTasks;
 use vault::VaultPrompt;
 
 /// Temporary keys indexed by profile identity. Never serialize or debug this map.
@@ -168,7 +167,7 @@ pub struct AiSettingsPanel {
     operation: Option<OperationKind>,
     operation_revision: u64,
     cancellation: Option<RequestCancellation>,
-    local_cli_tasks: LocalCliTasks,
+    ai_tasks: AiTasks,
     runtime: Arc<Runtime>,
     _job: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -187,7 +186,7 @@ impl AiSettingsPanel {
     pub(crate) fn new(
         catalog: &AiProfileCatalog,
         credentials: &EphemeralCredentials,
-        local_cli_tasks: LocalCliTasks,
+        ai_tasks: AiTasks,
         runtime: Arc<Runtime>,
         vault_path: PathBuf,
         window: &mut Window,
@@ -400,7 +399,7 @@ impl AiSettingsPanel {
             operation: None,
             operation_revision: 0,
             cancellation: None,
-            local_cli_tasks,
+            ai_tasks,
             runtime,
             _job: None,
             _subscriptions: subscriptions,
@@ -1066,7 +1065,7 @@ impl AiSettingsPanel {
         let job = crate::runtime_bridge::spawn(
             &self.runtime,
             cx.background_executor().clone(),
-            self.local_cli_tasks
+            self.ai_tasks
                 .track(async move { LocalAgentClient.probe(&config, &cancellation).await }),
         );
         self._job = Some(cx.spawn(async move |this, cx| {
@@ -1239,16 +1238,21 @@ impl AiSettingsPanel {
         let operation = self.operation.take();
         self.operation_revision = self.operation_revision.wrapping_add(1);
         self._job = None;
-        if show_status && operation == Some(OperationKind::LocalProbe) {
-            self.status = Message::new(
-                "已请求取消 CLI 检查，未发送推理请求。",
-                "CLI check cancellation requested. No inference request was sent.",
-            );
-        } else if show_status {
-            self.status = Message::new(
-                "已取消本地请求；服务端可能已处理已发送的测试。",
-                "Local request cancelled; the provider may already have processed a sent test.",
-            );
+        if show_status {
+            self.status = match operation {
+                Some(OperationKind::LocalProbe) => Message::new(
+                    "已请求取消 CLI 检查，未发送推理请求。",
+                    "CLI check cancellation requested. No inference request was sent.",
+                ),
+                Some(OperationKind::DirectoryCheck) => Message::new(
+                    "已请求取消目录校验。未发送模型请求。",
+                    "Directory check cancellation requested. No model request was sent.",
+                ),
+                _ => Message::new(
+                    "已取消本地请求。服务端可能已处理已发送的测试。",
+                    "Local request cancelled. The provider may already have processed a sent test.",
+                ),
+            };
         }
         cx.notify();
     }
@@ -1349,7 +1353,7 @@ impl AiSettingsPanel {
         let job = crate::runtime_bridge::spawn(
             &self.runtime,
             cx.background_executor().clone(),
-            async move {
+            self.ai_tasks.track(async move {
                 let client = ProviderClient::new_with_options(
                     Duration::from_secs(30),
                     1024 * 1024,
@@ -1392,7 +1396,7 @@ impl AiSettingsPanel {
                         Err(AiError::InvalidEndpoint)
                     }
                 }
-            },
+            }),
         );
         self._job = Some(cx.spawn(async move |this, cx| {
             let result = job.await.unwrap_or(Err(AiError::Transport));

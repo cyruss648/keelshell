@@ -1,6 +1,6 @@
 //! Desktop-owned Agent transport. Model text cannot grant or replace authority.
 use super::*;
-use keelshell_ai::{AgentAction, AgentOutcome, RequestCancellation};
+use keelshell_ai::{AgentAction, AgentOutcome, AgentPhase, RequestCancellation};
 use keelshell_session::sftp::RegularFileSnapshot;
 use std::time::Instant;
 use tokio::sync::watch;
@@ -169,6 +169,14 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.maintain_agent(cx);
+        if self
+            .assistant
+            .read(cx)
+            .agent_action_phase(run_id, id, action)
+            != Some(AgentPhase::AwaitingAction)
+        {
+            return;
+        }
         let Some(state) = &mut self.agent else {
             return;
         };
@@ -185,15 +193,22 @@ impl Workspace {
         });
     }
     pub(super) fn reject_agent_action(&mut self, run_id: uuid::Uuid, id: uuid::Uuid) {
+        self.remove_idle_agent_proposal(run_id, id);
+    }
+    // A duplicate delivery cannot reject an operation already preparing or
+    // dispatched. Only the matching transport receipt can retire that job.
+    fn remove_idle_agent_proposal(&mut self, run_id: uuid::Uuid, id: uuid::Uuid) -> bool {
         if let Some(state) = &mut self.agent
             && state.run_id == run_id
             && state
                 .pending
                 .as_ref()
-                .is_some_and(|p| p.id == id && !p.dispatched)
+                .is_some_and(|p| p.id == id && !p.preparing && !p.dispatched)
         {
             state.pending = None;
+            return true;
         }
+        false
     }
     fn admit_agent_action(
         &mut self,
@@ -222,8 +237,16 @@ impl Workspace {
         action: &AgentAction,
         cx: &mut Context<Self>,
     ) {
+        let panel = self.assistant.read(cx);
+        if panel.agent_action_phase(run_id, id, action) != Some(AgentPhase::AwaitingAction)
+            || !panel.agent_original_requested()
+        {
+            return;
+        }
         if !self.admit_agent_action(run_id, id, action, cx) {
-            self.reject_agent_action(run_id, id);
+            if !self.remove_idle_agent_proposal(run_id, id) {
+                return;
+            }
             self.assistant.update(cx, |panel, cx| {
                 panel.agent_file_prepared(run_id, id, Err(()), cx)
             });
@@ -232,12 +255,18 @@ impl Workspace {
         let AgentAction::WriteFile { path, .. } = action else {
             return;
         };
+        let tasks = self.assistant.read(cx).ai_tasks.clone();
         let Some(state) = &mut self.agent else {
             return;
         };
         let Some(pending) = &mut state.pending else {
             return;
         };
+        // A prepared snapshot belongs to the review already on screen.
+        // Replaying its read must never refresh the baseline behind the UI.
+        if pending.baseline.is_some() {
+            return;
+        }
         pending.preparing = true;
         let path = path.clone();
         let session = state.session.clone();
@@ -246,7 +275,7 @@ impl Workspace {
         let job = crate::runtime_bridge::spawn(
             &self.runtime,
             cx.background_executor().clone(),
-            async move {
+            tasks.track(async move {
                 tokio::select! {
                     biased;
                     _ = cancellation.wait_cancelled() => Err(()),
@@ -256,7 +285,7 @@ impl Workspace {
                     },
                     result = tokio::time::timeout(OPERATION_DEADLINE, read_snapshot(session, &path)) => result.unwrap_or(Err(())),
                 }
-            },
+            }),
         );
         state.job = Some(cx.spawn(async move |this, cx| {
             let result = job.await.unwrap_or(Err(()));
@@ -274,7 +303,14 @@ impl Workspace {
                 if pending.id != id || !pending.preparing || pending.dispatched {
                     return;
                 }
+                state.job = None;
                 pending.preparing = false;
+                if Instant::now() >= pending.deadline {
+                    // Expiry is deferred while the transport owns the read.
+                    // Retire it now, before publishing any writable review.
+                    view.maintain_agent(cx);
+                    return;
+                }
                 let original = result.and_then(|snapshot| {
                     let original = String::from_utf8(snapshot.content.clone()).map_err(|_| ())?;
                     pending.baseline = Some(snapshot);
@@ -296,8 +332,17 @@ impl Workspace {
         action: &AgentAction,
         cx: &mut Context<Self>,
     ) {
+        let panel = self.assistant.read(cx);
+        let Some(phase) = panel.agent_action_phase(run_id, id, action) else {
+            return;
+        };
+        if panel.agent_original_requested() {
+            return;
+        }
         if !self.admit_agent_action(run_id, id, action, cx) {
-            self.reject_agent_action(run_id, id);
+            if !self.remove_idle_agent_proposal(run_id, id) {
+                return;
+            }
             self.assistant.update(cx, |panel, cx| {
                 panel.agent_action_finished(
                     run_id,
@@ -312,6 +357,7 @@ impl Workspace {
             });
             return;
         }
+        let tasks = self.assistant.read(cx).ai_tasks.clone();
         let Some(state) = &mut self.agent else {
             return;
         };
@@ -335,6 +381,11 @@ impl Workspace {
             });
             return;
         }
+        // A missing original can be refused locally during review. Only the
+        // panel's exact consumed approval can start a transport operation.
+        if phase != AgentPhase::ActionRunning {
+            return;
+        }
         // Consume on the foreground thread before starting any transport future.
         pending.dispatched = true;
         let session = state.session.clone();
@@ -345,7 +396,7 @@ impl Workspace {
         let job = crate::runtime_bridge::spawn(
             &self.runtime,
             cx.background_executor().clone(),
-            async move {
+            tasks.track(async move {
                 if cancellation.is_cancelled()
                     || session.is_closed()
                     || !lifecycle_current(lifecycle.as_ref())
@@ -364,7 +415,7 @@ impl Workspace {
                     },
                     result = tokio::time::timeout(OPERATION_DEADLINE, execute(session, action, baseline, &cancellation, lifecycle.as_ref())) => result.unwrap_or(AgentOutcome::Unknown),
                 }
-            },
+            }),
         );
         state.job = Some(cx.spawn(async move |this, cx| {
             let result = job.await.unwrap_or(AgentOutcome::Unknown);
@@ -381,6 +432,7 @@ impl Workspace {
                 {
                     return;
                 }
+                state.job = None;
                 state.pending = None;
                 view.assistant.update(cx, |panel, cx| {
                     panel.agent_action_finished(run_id, id, result, cx)

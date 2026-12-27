@@ -155,7 +155,7 @@ pub(crate) fn mount_sized(
                 AiSettingsPanel::new(
                     &catalog,
                     &EphemeralCredentials::new(),
-                    super::LocalCliTasks::default(),
+                    super::AiTasks::default(),
                     runtime,
                     std::env::temp_dir()
                         .join(format!("keelshell-ai-settings-{}", uuid::Uuid::new_v4()))
@@ -751,6 +751,60 @@ fn executable_edits_revoke_key_reference_and_queued_change_cannot_restore_it(
     panel.read_with(cx, |panel, _| assert!(panel.credentials.is_empty()));
 }
 
+fn parked_ai_runtime() -> Arc<tokio::runtime::Runtime> {
+    Arc::new(
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap_or_else(|error| panic!("parked AI runtime: {error}")),
+    )
+}
+
+#[gpui_kit::test]
+fn cancelled_directory_check_keeps_its_task_and_reports_no_model_request(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap_or_else(|error| panic!("owned directory: {error}"));
+    let mut profile = local_profile();
+    let AiBackend::LocalAgent {
+        working_directory, ..
+    } = &mut profile.backend
+    else {
+        panic!("local profile");
+    };
+    *working_directory = keelshell_core::AiLocalAgentWorkingDirectory::Selected {
+        path: root.path().to_string_lossy().into_owned(),
+    };
+    let (_, panel) = mount(cx, profile);
+    panel.update(cx, |panel, cx| {
+        let runtime = std::mem::replace(&mut panel.runtime, parked_ai_runtime());
+        panel.start_operation(OperationKind::DirectoryCheck, cx);
+        let parked = std::mem::replace(&mut panel.runtime, runtime);
+        assert_eq!(panel.operation, Some(OperationKind::DirectoryCheck));
+        let cancellation = panel
+            .cancellation
+            .clone()
+            .unwrap_or_else(|| panic!("directory token"));
+        panel.cancel_operation(true, cx);
+        assert!(cancellation.is_cancelled());
+        assert!(panel.operation.is_none());
+        assert_eq!(
+            panel.status.translations(),
+            (
+                "已请求取消目录校验。未发送模型请求。",
+                "Directory check cancellation requested. No model request was sent.",
+            )
+        );
+        assert_eq!(
+            (panel.ai_tasks.pending(), panel.ai_tasks.revision()),
+            (1, 1)
+        );
+        drop(parked);
+        assert_eq!(
+            (panel.ai_tasks.pending(), panel.ai_tasks.revision()),
+            (0, 1)
+        );
+    });
+}
+
 /// Exercise the real control and bridge without polling the CLI operation.
 /// The caller owns the only runtime handle after dispatch, even on panel close.
 pub(crate) fn queue_local_probe(
@@ -758,12 +812,8 @@ pub(crate) fn queue_local_probe(
     window: &mut gpui_kit::Window,
     cx: &mut gpui_kit::App,
 ) -> (Arc<tokio::runtime::Runtime>, RequestCancellation) {
-    let parked = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap_or_else(|error| panic!("parked probe runtime: {error}"));
     let runtime = panel.update(cx, |panel, _| {
-        std::mem::replace(&mut panel.runtime, Arc::new(parked))
+        std::mem::replace(&mut panel.runtime, parked_ai_runtime())
     });
     window.render_frame(cx);
     window.scroll(
@@ -804,7 +854,8 @@ async fn cancelled_and_edited_cli_probes_stay_counted_without_overwriting_the_ne
                     .1
                     .contains("cancellation requested")
             );
-            assert_eq!(panel.read(cx).local_cli_tasks.pending(), 1);
+            assert_eq!(panel.read(cx).ai_tasks.pending(), 1);
+            assert_eq!(panel.read(cx).ai_tasks.revision(), 1);
 
             let (edited, token) = queue_local_probe(&panel, window, cx);
             let stale = panel.update(cx, |panel, cx| {
@@ -818,7 +869,8 @@ async fn cancelled_and_edited_cli_probes_stay_counted_without_overwriting_the_ne
             });
             let (current, token) = queue_local_probe(&panel, window, cx);
             panel.update(cx, |panel, cx| {
-                assert_eq!(panel.local_cli_tasks.pending(), 3);
+                assert_eq!(panel.ai_tasks.pending(), 3);
+                assert_eq!(panel.ai_tasks.revision(), 3);
                 let status = panel.status.clone();
                 panel.finish_local_probe(
                     stale,
@@ -835,7 +887,7 @@ async fn cancelled_and_edited_cli_probes_stay_counted_without_overwriting_the_ne
     drop(edited);
     drop(first);
     panel.read_with(cx, |panel, _| {
-        assert_eq!(panel.local_cli_tasks.pending(), 1);
+        assert_eq!(panel.ai_tasks.pending(), 1);
         assert_eq!(panel.operation, Some(OperationKind::LocalProbe));
     });
     drop(current);
@@ -844,7 +896,8 @@ async fn cancelled_and_edited_cli_probes_stay_counted_without_overwriting_the_ne
     })
     .await;
     panel.read_with(cx, |panel, _| {
-        assert_eq!(panel.local_cli_tasks.pending(), 0);
+        assert_eq!(panel.ai_tasks.pending(), 0);
+        assert_eq!(panel.ai_tasks.revision(), 3);
         assert!(panel.cancellation.is_none());
         assert!(
             panel
@@ -876,6 +929,10 @@ async fn local_probe_failure_uses_worker_and_cannot_fall_back_to_http(cx: &mut T
             panel.operation.is_none(),
             "HTTP discovery is refused for a CLI profile"
         );
+        assert_eq!(
+            (panel.ai_tasks.pending(), panel.ai_tasks.revision()),
+            (0, 0)
+        );
         panel.start_operation(OperationKind::LocalProbe, cx);
         assert_eq!(panel.operation, Some(OperationKind::LocalProbe));
     });
@@ -884,7 +941,7 @@ async fn local_probe_failure_uses_worker_and_cannot_fall_back_to_http(cx: &mut T
     })
     .await;
     panel.read_with(cx, |panel, cx| {
-        assert_eq!(panel.local_cli_tasks.pending(), 0);
+        assert_eq!(panel.ai_tasks.pending(), 0);
         assert!(
             panel
                 .profile()
@@ -1111,6 +1168,10 @@ fn real_input_events_sync_local_limit_and_controls_are_local_only(cx: &mut TestA
         set_language(Language::ZhCn, cx);
     })
     .unwrap_or_else(|_| panic!("local form"));
+}
+
+pub(crate) fn request_tasks(panel: &Entity<AiSettingsPanel>, cx: &gpui_kit::App) -> super::AiTasks {
+    panel.read(cx).ai_tasks.clone()
 }
 
 /// Test-only observation across the settings/assistant event boundary.

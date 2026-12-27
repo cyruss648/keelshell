@@ -113,6 +113,31 @@ macOS arm64 使用当前主工作树，在整个验证过程中对照 759 项构
 用户安装或已存在的数据目录。模拟更新不提供签名、公证、覆盖安装、真实重启、
 客户环境或六目标发行验收结论。真实供应商问答、实装 CLI、窗口操作和安装进程分别记账。
 
+## 提交后的原生门禁
+
+源码提交 [d2fe8c55](https://github.com/cyruss648/keelshell/commit/d2fe8c55508f5d06f62dbc5cbfa3b9a2820a8d21)
+的 [Quality](https://github.com/cyruss648/keelshell/actions/runs/52034633041) 通过。
+三套完整工作区各有 107 个 Rust 测试分区，失败均为 0。平台分别计数。
+
+| 运行环境 | 通过 | 忽略 | 专项 |
+| --- | ---: | ---: | --- |
+| macOS 26 | 3,720 | 89 | 两项 OpenSSH、MCP 伴随程序和安装助手 |
+| Ubuntu 24.04 | 3,710 | 90 | 两项 OpenSSH、MCP 伴随程序和安装助手 |
+| Windows 2025 x64 | 3,689 | 87 | MCP 伴随程序、安装助手、实装 CLI 8 项及认证拒绝 1 项 |
+| Windows ARM64 | 专项 | 专项 | 实装 CLI 8 项及认证拒绝 1 项，另核对进程和 SSH 专项 |
+
+macOS 前两次因托管运行器容量限制取消，未执行任何步骤。只重试这个任务，第三次通过。
+Ubuntu 的 Cargo 启动信息和测试输出合并时，`workflow_audit` 和 `workflow_exec` 的两个
+启动行均排在前一组测试结果之前。初次归档拒绝了这种顺序。重新取同一任务的原始日志，
+固定日志与工作区片段摘要，仅把这两个相邻的启动标识配到各自的输出段，所有测试行、
+分区顺序、测试名与结果清单仍逐一核验。
+
+[Windows OpenSSH 监控](https://github.com/cyruss648/keelshell/actions/runs/52034633039)和
+[Windows 监控](https://github.com/cyruss648/keelshell/actions/runs/52034633130)各有一个成功任务。
+独立 OpenSSH 前置检查按工作流跳过。合并核对摘要为
+`cf8ebe34aad5bc7e64b83400bfd4d768c135e3325e9b53debe47ab9964a8d594`。
+上述结果不包含签名安装、真实应用升级、跨平台人工桌面审批或后续源码。
+
 ## 接续检查
 
 P1-04 接续复核发现三项独立问题。外部 MCP 撤权时清空工作任务句柄可能让窗口早于后台收尾

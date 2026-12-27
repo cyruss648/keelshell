@@ -447,7 +447,7 @@ async fn request_options_real_settings_apply_uses_same_proxy_for_discovery_test_
 ) {
     use crate::ai_settings::{
         AiSettingsEvent,
-        tests::{mount_sized, request_has_finished},
+        tests::{mount_sized, request_has_finished, request_tasks},
     };
     use std::sync::atomic::{AtomicBool, Ordering};
     let origin = TcpListener::bind("127.0.0.1:0").unwrap_or_else(|error| panic!("origin: {error}"));
@@ -522,15 +522,23 @@ async fn request_options_real_settings_apply_uses_same_proxy_for_discovery_test_
         "synthetic-route-password",
         cx,
     );
+    let settings_tasks = cx.update(|cx| request_tasks(&settings, cx));
+    assert_eq!(
+        (settings_tasks.pending(), settings_tasks.revision()),
+        (0, 0)
+    );
     for (step, id) in ["ai-models-discover", "ai-profile-test"]
         .into_iter()
         .enumerate()
     {
+        let revision = step as u64 + 1;
         let mut exchange = None;
         cx.update_window(settings_handle, |_, window, cx| {
             reveal_request_option(window, id.into(), cx);
             exchange = Some(fixture.start(step));
             window.click(id, cx);
+            assert_eq!(settings_tasks.pending(), 1, "{id} must reserve on dispatch");
+            assert_eq!(settings_tasks.revision(), revision);
         })
         .unwrap_or_else(|error| panic!("explicit settings request: {error}"));
         let mut exchange = exchange.unwrap_or_else(|| panic!("settings request gate"));
@@ -544,14 +552,19 @@ async fn request_options_real_settings_apply_uses_same_proxy_for_discovery_test_
             "validated settings request arrived before release"
         );
         assert!(!cx.update(|cx| request_has_finished(&settings, cx)));
+        assert_eq!(settings_tasks.pending(), 1);
+        assert_eq!(settings_tasks.revision(), revision);
         exchange.release_reply();
         cx.wait_for(settings_handle, Duration::from_secs(5), |_, cx| {
             request_has_finished(&settings, cx)
         })
         .await;
         exchange.finish();
+        assert_eq!(settings_tasks.pending(), 0);
+        assert_eq!(settings_tasks.revision(), revision);
     }
     let (assistant_handle, assistant) = mount(cx);
+    let ask_tasks = assistant.read_with(cx, |panel, _| panel.ai_tasks.clone());
     let applied = Arc::new(AtomicBool::new(false));
     assistant.update(cx, |panel, cx| {
         let applied = applied.clone();
@@ -624,8 +637,12 @@ async fn request_options_real_settings_apply_uses_same_proxy_for_discovery_test_
             gpui_kit::ScrollDelta::Lines(point(0., -1000.)),
             cx,
         );
+        // These mounts own separate counters. Preview must not reserve or send.
+        assert_eq!((ask_tasks.pending(), ask_tasks.revision()), (0, 0));
+        assert!(matches!(fixture.listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
         exchange = Some(fixture.start(2));
         window.click("send-approved-request", cx);
+        assert_eq!((ask_tasks.pending(), ask_tasks.revision()), (1, 1));
     })
     .unwrap_or_else(|error| panic!("send reviewed UI options: {error}"));
     let mut exchange = exchange.unwrap_or_else(|| panic!("Ask request gate"));
@@ -639,6 +656,11 @@ async fn request_options_real_settings_apply_uses_same_proxy_for_discovery_test_
         "validated Ask request arrived before release"
     );
     assert!(assistant.read_with(cx, |panel, _| panel.busy));
+    assert_eq!((ask_tasks.pending(), ask_tasks.revision()), (1, 1));
+    assert_eq!(
+        (settings_tasks.pending(), settings_tasks.revision()),
+        (0, 2)
+    );
     cx.update_window(assistant_handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("assistant-request-destination").is_none());
@@ -650,6 +672,7 @@ async fn request_options_real_settings_apply_uses_same_proxy_for_discovery_test_
         !assistant.read(cx).busy
     })
     .await;
+    assert_eq!((ask_tasks.pending(), ask_tasks.revision()), (0, 1));
     assistant.read_with(cx, |panel, _| {
         assert!(panel.response.contains("synthetic-answer"));
         for secret in [
@@ -1910,6 +1933,8 @@ async fn selected_directory_review_runs_in_background_and_preserves_scrollable_p
         );
         panel.prepare(cx);
         assert!(panel.busy);
+        // A fast directory worker may already be done, but dispatch must be visible.
+        assert_eq!(panel.ai_tasks.revision(), 1);
         assert!(
             panel.prepared.is_none(),
             "no approval before background validation"
@@ -1921,6 +1946,10 @@ async fn selected_directory_review_runs_in_background_and_preserves_scrollable_p
     cx.wait_for(handle, Duration::from_secs(5), |_, cx| !panel.read(cx).busy)
         .await;
     let exact = panel.read_with(cx, |panel, _| {
+        assert_eq!(
+            (panel.ai_tasks.pending(), panel.ai_tasks.revision()),
+            (0, 1)
+        );
         let Some(PreparedAssistantRequest::Local(request)) = &panel.prepared else {
             panic!("selected review");
         };
@@ -2042,6 +2071,7 @@ async fn changing_selected_directory_cancels_pending_prepare_without_replacing_n
             cx,
         );
         panel.prepare(cx);
+        assert_eq!(panel.ai_tasks.revision(), 1);
         let cancellation = panel
             .cancellation
             .as_ref()
@@ -2076,12 +2106,13 @@ async fn changing_selected_directory_cancels_pending_prepare_without_replacing_n
             .preview_json()
             .to_owned()
     });
-    let deadline = Instant::now() + Duration::from_millis(60);
-    cx.wait_for(handle, Duration::from_secs(2), |_, _| {
-        Instant::now() >= deadline
+    cx.wait_for(handle, Duration::from_secs(5), |_, cx| {
+        panel.read(cx).ai_tasks.pending() == 0
     })
     .await;
+    cx.run_until_parked();
     panel.read_with(cx, |panel, _| {
+        assert_eq!(panel.ai_tasks.revision(), 1);
         assert!(cancellation.is_cancelled());
         assert_eq!(
             panel

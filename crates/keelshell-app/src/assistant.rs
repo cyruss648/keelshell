@@ -42,7 +42,7 @@ pub(crate) mod knowledge_library;
 
 use crate::{
     ai_settings::{
-        EphemeralCredentials, LocalCliTasks, local_agent_config, local_agent_error, provider_error,
+        AiTasks, EphemeralCredentials, local_agent_config, local_agent_error, provider_error,
         uses_api_key,
     },
     i18n::{Message, t},
@@ -438,7 +438,7 @@ pub struct AssistantPanel {
     runtime: Arc<Runtime>,
     cancellation: Option<RequestCancellation>,
     _job: Option<Task<()>>,
-    pub(crate) local_cli_tasks: LocalCliTasks,
+    pub(crate) ai_tasks: AiTasks,
     // Explicit cancellation revokes the answer immediately. Its old observer
     // may replace only its own "stopping" notice with a cleanup outcome.
     local_cancel_notice: Option<(u64, Message)>,
@@ -539,7 +539,7 @@ impl AssistantPanel {
             runtime,
             cancellation: None,
             _job: None,
-            local_cli_tasks: LocalCliTasks::default(),
+            ai_tasks: AiTasks::default(),
             local_cancel_notice: None,
             prompt,
             content_scroll,
@@ -1125,7 +1125,7 @@ impl AssistantPanel {
 
     /// Whether configuration replacement and window close can proceed.
     pub(crate) fn config_recovery_idle(&self) -> bool {
-        !self.busy && !self.agent_active() && self.local_cli_tasks.pending() == 0
+        !self.busy && !self.agent_active() && self.ai_tasks.pending() == 0
     }
 
     pub(crate) fn window_close_draft(&self, cx: &App) -> SharedString {
@@ -1375,7 +1375,7 @@ impl AssistantPanel {
                     let job = crate::runtime_bridge::spawn(
                         &self.runtime,
                         cx.background_executor().clone(),
-                        async move {
+                        self.ai_tasks.track(async move {
                             let secrets: Vec<&str> =
                                 owned_secrets.iter().map(|value| value.as_str()).collect();
                             config
@@ -1383,7 +1383,7 @@ impl AssistantPanel {
                                 .await
                                 .map(PreparedAssistantRequest::Local)
                                 .map_err(local_agent_error)
-                        },
+                        }),
                     );
                     self._job = Some(cx.spawn(async move |this, cx| {
                         let result = job.await.unwrap_or_else(|_| {
@@ -1518,7 +1518,7 @@ impl AssistantPanel {
                 let job = crate::runtime_bridge::spawn(
                     &self.runtime,
                     cx.background_executor().clone(),
-                    async move {
+                    self.ai_tasks.track(async move {
                         let client = ProviderClient::new_with_options(
                             Duration::from_secs(60),
                             1024 * 1024,
@@ -1535,7 +1535,7 @@ impl AssistantPanel {
                             .await
                             .map(|reply| reply.into_text())
                             .map_err(|error| ai_error(&error))
-                    },
+                    }),
                 );
                 self._job = Some(cx.spawn(async move |this, cx| {
                     // The worker already runs on Tokio. Drain its bounded channel
@@ -1575,7 +1575,7 @@ impl AssistantPanel {
                     &self.runtime,
                     cx.background_executor().clone(),
                     receiver,
-                    self.local_cli_tasks.track(async move {
+                    self.ai_tasks.track(async move {
                         let credential =
                             LocalAgentCredential::new(key.as_ref().map_or("", |key| key.as_str()))?;
                         LocalAgentClient
@@ -2596,18 +2596,40 @@ impl AssistantPanel {
         card.into_any_element()
     }
 
-    fn status_view(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn status_tone(&self, cx: &App) -> u32 {
+        use keelshell_ai::AgentPhase;
+
         let visual = crate::design::palette(cx);
-        let current = self.current_workflow_step();
-        let tone = if self.busy || self.agent_active() {
-            visual.accent
-        } else if self.preview {
-            visual.warning
-        } else if !self.response.is_empty() || self.knowledge_preview.is_some() {
+        if self.busy || self.agent_active() {
+            return visual.accent;
+        }
+        if self.preview {
+            return visual.warning;
+        }
+        // A past model answer can outlive a later operation on the target.
+        if self.agent.mode
+            && let Some(run) = &self.agent.run
+        {
+            match run.phase() {
+                AgentPhase::OutcomeUnknown
+                | AgentPhase::Failed
+                | AgentPhase::TargetLost
+                | AgentPhase::BudgetExceeded => return visual.warning,
+                AgentPhase::Stopped => return visual.muted,
+                _ => {}
+            }
+        }
+        if !self.response.is_empty() || self.knowledge_preview.is_some() {
             visual.success
         } else {
             visual.muted
-        };
+        }
+    }
+
+    fn status_view(&self, cx: &mut Context<Self>) -> AnyElement {
+        let visual = crate::design::palette(cx);
+        let current = self.current_workflow_step();
+        let tone = self.status_tone(cx);
         let stage = format!("{} · {}", current.label(cx), current.description(cx));
         div()
             .id("assistant-status-card")

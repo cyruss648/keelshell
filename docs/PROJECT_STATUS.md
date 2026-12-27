@@ -2,18 +2,29 @@
 
 更新日期为 2026-12-27。
 
-持续改造见[评审改造方案](REMEDIATION_PLAN.md)、[首批进度记录](testing/records/2026-12-26-full-review-remediation.md)和[当前验收记录](testing/records/2026-12-27-local-agent-acceptance.md)。
+持续改造见[评审改造方案](REMEDIATION_PLAN.md)、[首批进度记录](testing/records/2026-12-26-full-review-remediation.md)和[当前验收记录](testing/records/2026-12-27-mcp-retirement-and-agent-review.md)。
 
 本文是 KeelShell 的功能级状态总表。它把源码实现、专项测试、限定原生观察和完整产品验收分开记录，方便新的 AI 会话直接接续。精确命令、原始输出和截图仍以 `docs/testing/records/` 为准，设计决定以 `docs/adr/` 为准，产品行为以 `docs/product/` 为准。
 
 ## 当前总览
+
+### 2026-12-27 外部授权、任务收尾和文件确认
+
+撤销最后一个会话时更新面板提示，仍在释放的本地连接和操作继续阻止关闭、退出、安装和配置恢复。
+其他窗口在确认期间发起新任务也会使旧审核过期。Agent 先读取原文，再由用户决定能否替换。
+操作结果未知时保留提示并停下，不自动重试。
+[设计](adr/0178-window-tasks-and-agent-approval.md)和[验收记录](testing/records/2026-12-27-mcp-retirement-and-agent-review.md)
+区分实际客户端、真实网关、模拟审批和真实桌面。第 16 轮本机工作区 3,748 项通过、89 项忽略。
+macOS 与 Linux arm64 合计 16 项实装回环和 2 项认证拒绝。两端各 4 项真实 CLI 观察，
+另有 macOS 24 项 API、8 组原生问答和 2 组原生撤权。模拟审批另起新目录完整复验 24 轮。
+外部客户端主动关闭输入、人工审批、业务读回和其他平台的原生窗口继续单列。
 
 ### 2026-12-27 安装审核与清理
 
 本轮将版本、平台与完整归档摘要固定到确认页，后台核对后按窗收取清理结果。
 过期安装、部分清理失败和结果未知都要重新核对。助手启动采用父子管道，
 替换和回退均拒绝覆盖意外出现的文件。见[验证与边界](testing/records/2026-12-27-installation-review-and-handoff.md)。
-后续按[第 11.6 节](REMEDIATION_PLAN.md#116-p1-04-外部客户端停用和窗口退出)处理撤权和退出顺序。
+[第 11.6 节](REMEDIATION_PLAN.md#116-p1-04-外部客户端停用和窗口退出)另行跟踪撤权和退出顺序。
 
 ### 2026-12-27 普通退出和伴随程序
 
