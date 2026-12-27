@@ -1,11 +1,14 @@
 """Offline checks for the opt-in installed CLI runner. No Cargo or CLI is run."""
 
 from contextlib import redirect_stderr, redirect_stdout
+import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -87,12 +90,43 @@ REVIEW_TESTS = {
 }
 
 
+DENIAL_TESTS = {
+    "Codex": "installed_codex_rejects_invalid_credentials",
+    "ClaudeCode": "installed_claude_rejects_invalid_credentials",
+}
+
+
+def denial_receipt(kind, version="99.22.5"):
+    return {"kind": kind, "probe_version": version, "synthetic_login_unchanged": True,
+            "temporary_empty": True, "outer_root_removed": True, "observed": {
+                "posts": 1, "health_probes": int(kind == "ClaudeCode"),
+                "explicit_auth": True, "reviewed_input": True, "status_401_written": True,
+                "additional_connection": False, "classification": "InferenceFailed",
+                "cancellation_requested": False, "text_absent": True, "protocol_started": kind == "Codex",
+                "protocol_completed": False, "stages_valid": True, "result_and_close_confirmed": True,
+                "scratch_empty": True}}
+
+
+def denial_report(kind, version="99.22.5"):
+    row = denial_receipt(kind, version)
+    row["receipt_sha256"] = hashlib.sha256(json.dumps(row).encode()).hexdigest()
+    return row
+
+
+def denial_output(kind):
+    name = DENIAL_TESTS[kind]
+    summary = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in "
+    lines = ["", "running 1 test", f"test {name} ... ", "running 1 test", f"test {name} ... ok",
+             "", summary + "0.35s", "", "ok", "", summary + "0.40s", ""]
+    return "\r\n".join(lines) + "\r\n"
+
+
 def fixture_output():
-    lines = ["running 12 tests"]
+    lines = ["running 14 tests"]
     lines.extend(f"test {name} ... ok" for name in sorted(REVIEW_TESTS | {check.AUTH_TEST}))
     lines.extend(f"test {name} ... ignored, opt-in: installed native CLI and owned loopback service only"
-                 for name in sorted(check.INSTALLED))
-    lines.append("test result: ok. 4 passed; 0 failed; 8 ignored; 0 measured; 0 filtered out;"
+                 for name in sorted(check.IGNORED_TESTS))
+    lines.append("test result: ok. 4 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out;"
                  " finished in 0.00s")
     return "\r\n".join(lines) + "\r\n\r\n"
 
@@ -101,11 +135,11 @@ def installed_output(*, before_headers=False):
     names = (["installed_claude_cancels_in_flight_and_cleans_isolation",
               "installed_codex_cancels_in_flight_and_cleans_isolation"]
              if before_headers else sorted(check.INSTALLED))
-    passed, filtered = (2, 10) if before_headers else (8, 4)
+    passed, filtered = (2, 12) if before_headers else (8, 6)
     lines = [f"running {passed} tests"]
     for name in names:
         lines.extend([f"test {name} ... ", "running 1 test", f"test {name} ... ok",
-                      "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out;"
+                      "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out;"
                       " finished in 0.42s", "ok"])
     lines.append(f"test result: ok. {passed} passed; 0 failed; 0 ignored; 0 measured; {filtered} filtered out;"
                  " finished in 0.99s")
@@ -136,6 +170,9 @@ class LocalAgentCliTests(unittest.TestCase):
                 check.check_inventory("\n".join(changed), check.INSTALLED)
 
         self.assertEqual(check.REVIEW_TESTS, REVIEW_TESTS)
+        self.assertEqual(check.DENIAL_TESTS, DENIAL_TESTS)
+        self.assertEqual(check.IGNORED_TESTS, check.INSTALLED | set(DENIAL_TESTS.values()))
+        self.assertEqual(len(check.IGNORED_TESTS), 10)
         output = fixture_output()
         check.check_fixture_result(output)
         check.check_fixture_result(output.replace("\r\n", "\n"))
@@ -145,8 +182,8 @@ class LocalAgentCliTests(unittest.TestCase):
                 with self.assertRaises(check.CheckFailed):
                     check.check_fixture_result(changed)
         for changed in (output + output, output.replace("4 passed", "1 passed"),
-                        output.replace("0 filtered", "3 filtered"), output.replace("8 ignored", "7 ignored"),
-                        output.replace("0 failed", "1 failed"), output.replace("12 tests", "9 tests"),
+                        output.replace("0 filtered", "3 filtered"), output.replace("10 ignored", "8 ignored"),
+                        output.replace("0 failed", "1 failed"), output.replace("14 tests", "12 tests"),
                         output.replace(sorted(REVIEW_TESTS)[0], sorted(REVIEW_TESTS)[1])):
             with self.assertRaises(check.CheckFailed):
                 check.check_fixture_result(changed)
@@ -156,6 +193,7 @@ class LocalAgentCliTests(unittest.TestCase):
             "os.environ", {"KEELSHELL_OWNED_CLI_CASE": PRIVATE, "CODEX_HOME": PRIVATE,
                            "KEELSHELL_CLI_FIXTURE_EARLY_RECEIPT_DIR": PRIVATE,
                            "KEELSHELL_CLI_FIXTURE_RECEIPT_DIR": PRIVATE,
+                           "KEELSHELL_CLI_FIXTURE_DENIAL_DIR": PRIVATE,
                            "ANTHROPIC_AUTH_TOKEN": PRIVATE, "KEELSHELL_LOCAL_AGENT_PATH": PRIVATE}
         ):
             root = Path(scratch)
@@ -274,11 +312,11 @@ class LocalAgentCliTests(unittest.TestCase):
                     output.replace("running 1 test", "failures:"),
                     output.replace("... ok", "... ok\n\ntest result: FAILED."),
                     output.replace("1 passed", "0 passed", 1),
-                    output.replace("11 filtered", "8 filtered", 1),
+                    output.replace("13 filtered", "11 filtered", 1),
                     output.replace("0 failed", "1 failed", 1),
                     output.replace("claude", "codex", 1),
                     output.replace("\r\nok\r\n", "\r\n", 1),
-                    output.replace("2 passed", "1 passed"), output.replace("10 filtered", "7 filtered"),
+                    output.replace("2 passed", "1 passed"), output.replace("12 filtered", "10 filtered"),
                     output.replace("0 ignored", "1 ignored"), output + "test result: FAILED.\n"):
             with self.assertRaisesRegex(check.CheckFailed, "^early_cancellation_count$"):
                 check.check_installed_result(bad, before_headers=True)
@@ -355,6 +393,163 @@ class LocalAgentCliTests(unittest.TestCase):
             with self.assertRaises(check.CheckFailed):
                 check.cases(early, installed=installed)
 
+    def test_denial_requires_one_named_parent_and_child_and_no_inherited_stderr(self):
+        for kind, name in DENIAL_TESTS.items():
+            good = denial_output(kind)
+            check.check_installed_result(good, denial=kind)
+            check.check_installed_result(good.replace("\r\n", "\n"), denial=kind)
+            other = next(k for k in DENIAL_TESTS if k != kind)
+            for bad in (good + good, good.replace(name, DENIAL_TESTS[other], 1),
+                        good.replace(name, DENIAL_TESTS[other]), good.replace("... ok", "... ignored"),
+                        good.replace("13 filtered", "11 filtered", 1), good.replace("13 filtered", "12 filtered"),
+                        good.replace("0 failed", "1 failed"), good.replace("1 passed", "0 passed", 1),
+                        good.replace("\r\nok\r\n", "\r\n"), good.replace("running 1 test", "running 1 tests"),
+                        good.replace("running 1 test", "running 1 test trailing", 1),
+                        good.replace("1 passed", "0 passed"), good + PRIVATE,
+                        good.replace("... ok", "... ok\n" + PRIVATE), installed_output(before_headers=True)):
+                with self.assertRaisesRegex(check.CheckFailed, "^authentication_denial_count$"):
+                    check.check_installed_result(bad, denial=kind)
+            with self.assertRaises(check.CheckFailed):
+                check.check_installed_result(good, denial=kind, before_headers=True)
+            with patch("subprocess.run") as run, redirect_stdout(io.StringIO()) as out:
+                run.return_value = subprocess.CompletedProcess([], 0, good.encode(), PRIVATE.encode())
+                with self.assertRaisesRegex(check.CheckFailed, "^authentication_denial_stderr$"):
+                    check.run("authentication_denial", ["fixture"])
+                self.assertEqual(run.call_args.kwargs["stderr"], subprocess.PIPE)
+                run.return_value = subprocess.CompletedProcess([], 101, PRIVATE.encode(), b"")
+                with self.assertRaisesRegex(check.CheckFailed, "^authentication_denial_exit_101$"):
+                    check.run("authentication_denial", ["fixture"])
+                lines = f"failures:\n    {name}\n    {DENIAL_TESTS[other]}\n    {PRIVATE}\n"
+                run.return_value = subprocess.CompletedProcess([], 101, lines.encode(), PRIVATE.encode())
+                with self.assertRaisesRegex(check.CheckFailed, f"^authentication_denial_exit_101_{name}$"):
+                    check.run("authentication_denial", ["fixture", "--ignored", "--exact", name])
+                self.assertNotIn(PRIVATE, out.getvalue())
+
+    def test_denial_is_typed_reviewed_once_and_bound_to_the_installed_version(self):
+        for kind in DENIAL_TESTS:
+            row = denial_receipt(kind)
+            version = row["probe_version"]
+            obs = row["observed"]
+            for started in (False, True):
+                for probes in ((0, 1) if kind == "ClaudeCode" else (0,)):
+                    valid = dict(row, observed=dict(obs, protocol_started=started, health_probes=probes))
+                    self.assertEqual(check.checked_denial(valid, kind, version), valid)
+            invalid = [None, [], dict(row, reason=PRIVATE), dict(row, kind="other"), dict(row, observed=[]),
+                       dict(row, probe_version="99.22.6"), dict(row, probe_version=PRIVATE)]
+            for field in row:
+                invalid.append({k: v for k, v in row.items() if k != field})
+                if type(row[field]) is bool:
+                    invalid.extend(dict(row, **{field: v}) for v in (False, 1, "true"))
+            changes = [dict(obs, extra=PRIVATE), dict(obs, posts=2), dict(obs, health_probes=2),
+                       dict(obs, health_probes=-1), dict(obs, classification="Cancelled"),
+                       dict(obs, classification="Timeout"), dict(obs, posts=1.0)]
+            if kind == "Codex":
+                changes.append(dict(obs, health_probes=1))
+            for field, value in obs.items():
+                changes.append({k: v for k, v in obs.items() if k != field})
+                for bad in (None, str(value), [], {}, PRIVATE):
+                    if bad != value:
+                        changes.append(dict(obs, **{field: bad}))
+                if type(value) is bool:
+                    changes.append(dict(obs, **{field: int(value)}))
+                    if field != "protocol_started":
+                        changes.append(dict(obs, **{field: not value}))
+                if type(value) is int:
+                    changes.append(dict(obs, **{field: bool(value)}))
+                    changes.append(dict(obs, **{field: float(value)}))
+            invalid.extend(dict(row, observed=change) for change in changes)
+            for index, bad in enumerate(invalid):
+                with self.subTest(kind=kind, index=index), self.assertRaises(check.CheckFailed):
+                    check.checked_denial(bad, kind, version)
+            with self.assertRaises(check.CheckFailed):
+                check.checked_denial(dict(row, probe_version=PRIVATE), kind, PRIVATE)
+
+    def test_denial_owns_single_receipt_and_empty_unchanged_work_directories(self):
+        def run(label, command, *, cwd, env, timeout):
+            self.assertEqual(label, "authentication_denial")
+            self.assertEqual(command, [programs[check.TEST], "--ignored", "--exact",
+                                       DENIAL_TESTS[kind], "--test-threads=1"])
+            self.assertEqual(timeout, 90)
+            self.assertFalse(any(p.exists() for p in used))
+            self.assertNotIn(cwd, used)
+            used.append(cwd)
+            folder = cwd / "receipts"
+            self.assertEqual({p.name for p in cwd.iterdir()}, {"home", "temp", "receipts"})
+            self.assertTrue(all(not any(p.iterdir()) for p in cwd.iterdir()))
+            adapter = "codex" if kind == "Codex" else "claude"
+            expected = {"HOME": str(cwd / "home"), "USERPROFILE": str(cwd / "home"),
+                        "TMP": str(cwd / "temp"), "TEMP": str(cwd / "temp"), "TMPDIR": str(cwd / "temp"),
+                        "KEELSHELL_CLI_FIXTURE_DENIAL_DIR": str(folder),
+                        f"KEELSHELL_{adapter.upper()}_EXECUTABLE": str(programs[adapter])}
+            if os.name == "nt":
+                expected["SystemRoot"] = os.environ["SystemRoot"]
+            self.assertEqual(env, expected)
+            self.assertNotIn(PRIVATE, str(env))
+            path = folder / f"{kind}-isolated-denied.json"
+            good = json.dumps(denial_receipt(kind)).encode()
+            if mode == "directory":
+                path.mkdir()
+            elif mode == "duplicate":
+                path.write_bytes(good.replace(b'"posts": 1', b'"posts": 2, "posts": 1'))
+            elif mode == "duplicate_outer":
+                path.write_bytes(b'{"kind":"other",' + good[1:])
+            elif mode == "extra":
+                path.write_bytes(b'{"raw":"' + PRIVATE.encode() + b'",' + good[1:])
+            elif mode == "digest":
+                path.write_bytes(json.dumps(denial_report(kind)).encode())
+            elif mode == "empty":
+                path.touch()
+            elif mode == "large":
+                path.write_bytes(good.ljust(65536))
+            elif mode == "wrong_encoding":
+                path.write_bytes(good.decode().encode("utf-16"))
+            elif mode == "wrong_name":
+                (folder / "different.json").write_bytes(good)
+            elif mode == "hard_link":
+                link = base / "link.json"
+                link.write_bytes(good)
+                os.link(link, path)
+            elif mode == "symlink":
+                path.symlink_to(base / "link.json")
+            elif mode == "replacement":
+                folder.rename(base / "previous")
+                folder.mkdir()
+                path.write_bytes(good)
+            elif mode != "missing":
+                path.write_bytes(good)
+                if mode != "valid":
+                    (cwd / mode / "leftover").touch()
+            return denial_output(kind)
+
+        fake = {"SystemRoot": "system", "KEELSHELL_CLI_FIXTURE_RECEIPT_DIR": PRIVATE,
+                "KEELSHELL_CLI_FIXTURE_EARLY_RECEIPT_DIR": PRIVATE, "KEELSHELL_OWNED_CLI_CASE": PRIVATE,
+                "KEELSHELL_LOCAL_AGENT_PATH": PRIVATE, "CODEX_HOME": PRIVATE, "ANTHROPIC_API_KEY": PRIVATE}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(check, "run", side_effect=run), patch.object(
+            os, "environ", fake
+        ):
+            base = Path(tmp).resolve()
+            programs = {name: base / name for name in ("codex", "claude", check.TEST)}
+            used = []
+            for kind in DENIAL_TESTS:
+                mode = "valid"
+                self.assertEqual(check.denial_case(kind, programs, "99.22.5", base), denial_report(kind))
+                self.assertFalse(used[-1].exists())
+            modes = ["missing", "directory", "duplicate", "duplicate_outer", "extra", "digest", "empty", "large",
+                     "wrong_name", "wrong_encoding", "home", "temp", "receipts", ".", "replacement", "hard_link"]
+            if os.name != "nt":
+                modes.append("symlink")
+            for mode in modes:
+                with self.subTest(mode=mode), redirect_stdout(io.StringIO()) as out:
+                    status = check.write_report(None, lambda: check.denial_case(kind, programs, "99.22.5", base))
+                    self.assertEqual(status, 1)
+                    self.assertEqual(json.loads(out.getvalue())["status"], "failed")
+                    self.assertNotIn(PRIVATE, out.getvalue())
+                    self.assertFalse(used[-1].exists())
+            junction = SimpleNamespace(st_mode=check.stat.S_IFDIR,
+                                       st_file_attributes=check.stat.FILE_ATTRIBUTE_REPARSE_POINT)
+            with patch.object(Path, "lstat", return_value=junction), self.assertRaises(check.CheckFailed):
+                check.denial_entry(base, directory=True)
+
     def test_bad_native_path_rejected_before_build(self):
         with tempfile.TemporaryDirectory() as scratch, patch("subprocess.run") as run:
             path = Path(scratch) / "not-native.exe"
@@ -424,7 +619,7 @@ class LocalAgentCliTests(unittest.TestCase):
             if label == "cargo":
                 return contents(artifact(check.TEST), artifact(check.LAUNCHER))
             if label in ("inventory", "ignored_inventory"):
-                names = check.INSTALLED | (REVIEW_TESTS | {check.AUTH_TEST} if label == "inventory" else set())
+                names = check.IGNORED_TESTS | (REVIEW_TESTS | {check.AUTH_TEST} if label == "inventory" else set())
                 return "\n".join(f"{name}: test" for name in names) + f"\n{len(names)} tests, 0 benchmarks"
             if label == "auth":
                 self.assertEqual(command[1:], ["--test-threads=1"])
@@ -442,8 +637,14 @@ class LocalAgentCliTests(unittest.TestCase):
                 if leftover:
                     (root.parent / "temp" / "leftover").touch()
                 return installed_output(before_headers=True)
+            if label == "authentication_denial":
+                kind = next(k for k, name in DENIAL_TESTS.items() if name == command[3])
+                self.assertEqual(command[1:], ["--ignored", "--exact", DENIAL_TESTS[kind], "--test-threads=1"])
+                folder = Path(options["env"]["KEELSHELL_CLI_FIXTURE_DENIAL_DIR"])
+                (folder / f"{kind}-isolated-denied.json").write_text(json.dumps(denial_receipt(kind)))
+                return denial_output(kind)
             self.assertEqual(label, "installed")
-            self.assertIn("--ignored", command)
+            self.assertEqual(command[1:], ["--ignored", "--exact", *sorted(check.INSTALLED), "--test-threads=1"])
             root = Path(options["env"]["KEELSHELL_CLI_FIXTURE_RECEIPT_DIR"])
             regular.append(root.parent)
             root.mkdir()
@@ -465,8 +666,8 @@ class LocalAgentCliTests(unittest.TestCase):
                 check.verify(Path("one"), Path("two"))
             first, second = sorted(check.INSTALLED)[:2]
             for index, installed in enumerate((
-                good.replace("8 passed", "7 passed"), good.replace("4 filtered", "1 filtered"),
-                good.replace("11 filtered", "8 filtered", 1), good.replace("1 passed", "0 passed", 1),
+                good.replace("8 passed", "7 passed"), good.replace("6 filtered", "4 filtered"),
+                good.replace("13 filtered", "11 filtered", 1), good.replace("1 passed", "0 passed", 1),
                 good + good, good.replace(first, second), good.replace(first, second, 1),
                 good.replace("... ok", "... FAILED", 1), good.replace("... ok", "... ignored", 1),
                 good.replace("running 1 test", "running 2 tests", 1),
@@ -487,6 +688,15 @@ class LocalAgentCliTests(unittest.TestCase):
                 self.assertIs(row["reviewed_input_valid"], True)
             self.assertEqual(report["early_cancellation_tests"], 2)
             self.assertEqual(len(report["early_cancellation"]), 2)
+            self.assertEqual(report["authentication_denial_tests"], 2)
+            rows = report["authentication_denials"]
+            self.assertEqual(rows, [denial_report(k) for k in DENIAL_TESTS])
+            first = report["installed"]["Codex-isolated"]["receipt_sha256"]
+            early = report["early_cancellation"]["ClaudeCode-isolated-before-headers"]["receipt_sha256"]
+            for value in (None, "a" * 63, "A" * 64, 1, True, [], first, early, rows[0]["receipt_sha256"]):
+                with self.assertRaisesRegex(check.CheckFailed, "^invalid_receipt_sha256$"):
+                    check.check_receipt_hashes(report["installed"], report["early_cancellation"],
+                                               [rows[0], dict(rows[1], receipt_sha256=value)])
             self.assertNotIn(PRIVATE, json.dumps(report))
 
 

@@ -5,6 +5,7 @@ Run on the target OS with cached Cargo dependencies. Follow docs/testing/SHARED_
 if the target directory changed source owners. No provider key or login is needed.
 Both fixture binaries come from a single locked, offline Cargo build. Two
 isolated cases also cancel after the POST but before any response bytes.
+Two more cases each require a 401 from the owned fixture with no answer or retry.
 Only the inference POST carries the fixture's reviewed input verdict.
 """
 
@@ -17,6 +18,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -46,6 +48,11 @@ INSTALLED = {
         "selected_directory_cancels_in_flight_and_cleans_isolation",
     )
 }
+DENIAL_TESTS = {
+    "Codex": "installed_codex_rejects_invalid_credentials",
+    "ClaudeCode": "installed_claude_rejects_invalid_credentials",
+}
+IGNORED_TESTS = INSTALLED | set(DENIAL_TESTS.values())
 EARLY_CANCEL = {
     f"installed_{adapter}_cancels_in_flight_and_cleans_isolation"
     for adapter in ("codex", "claude")
@@ -136,7 +143,8 @@ def run(label, command, *, timeout=30, cwd=ROOT, env=None, failure_source=None):
     # Neither Rust panic messages nor arbitrary compiler output belong in a receipt.
     try:
         result = subprocess.run(command, env=env, cwd=cwd, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE if label == "authentication_denial" else subprocess.DEVNULL,
                                 timeout=timeout, check=False)
     except subprocess.TimeoutExpired:
         raise CheckFailed(f"{label}_timeout") from None
@@ -147,6 +155,8 @@ def run(label, command, *, timeout=30, cwd=ROOT, env=None, failure_source=None):
         # include non-UTF-8 output, paths, login markers or provider content.
         allowed = {"installed": INSTALLED, "auth": FIXTURE_TESTS,
                    "early_cancellation": EARLY_CANCEL}.get(label, ())
+        if label == "authentication_denial":
+            allowed = [name for name in DENIAL_TESTS.values() if name in command]
         lines = result.stdout.splitlines() if allowed else []
         # A nested libtest can interleave messages with the outer test name.
         # Its final failures list still has one indented name per line.
@@ -167,6 +177,8 @@ def run(label, command, *, timeout=30, cwd=ROOT, env=None, failure_source=None):
             if site:
                 failed.append("line_" + site[1].decode("ascii"))
         raise CheckFailed("_".join([f"{label}_exit_{result.returncode}", *failed]))
+    if label == "authentication_denial":
+        require(result.stderr == b"", "authentication_denial_stderr")
     return result.stdout.decode("utf-8")
 
 
@@ -190,7 +202,7 @@ def artifacts(output):
     return found
 
 
-def fixture_env(root, programs, *, before_headers=False):
+def fixture_env(root, programs, *, before_headers=False, denial=None):
     home, temp = root / "home", root / "temp"
     home.mkdir()
     temp.mkdir()
@@ -198,15 +210,23 @@ def fixture_env(root, programs, *, before_headers=False):
     # bypass the Rust test's parent that provisions the synthetic login.
     env = {
         "HOME": str(home), "USERPROFILE": str(home), "TEMP": str(temp), "TMP": str(temp),
-        "TMPDIR": str(temp), "KEELSHELL_CODEX_EXECUTABLE": str(programs["codex"]),
-        "KEELSHELL_CLAUDE_EXECUTABLE": str(programs["claude"]),
+        "TMPDIR": str(temp),
     }
-    if before_headers:
-        env["KEELSHELL_CLI_FIXTURE_EARLY_RECEIPT_DIR"] = str(root / "receipts")
+    if denial is not None:
+        require(not before_headers and denial in DENIAL_TESTS, "invalid_denial_suite")
+        adapter = "codex" if denial == "Codex" else "claude"
+        env[f"KEELSHELL_{adapter.upper()}_EXECUTABLE"] = str(programs[adapter])
+        (root / "receipts").mkdir()
+        env["KEELSHELL_CLI_FIXTURE_DENIAL_DIR"] = str(root / "receipts")
     else:
-        env["KEELSHELL_CLI_FIXTURE_RECEIPT_DIR"] = str(root / "receipts")
-        env["KEELSHELL_DIRECTORY_LAUNCHER"] = str(programs[LAUNCHER])
-        env["KEELSHELL_PROJECT_CANARY_EXECUTABLE"] = str(programs[LAUNCHER])
+        env["KEELSHELL_CODEX_EXECUTABLE"] = str(programs["codex"])
+        env["KEELSHELL_CLAUDE_EXECUTABLE"] = str(programs["claude"])
+        if before_headers:
+            env["KEELSHELL_CLI_FIXTURE_EARLY_RECEIPT_DIR"] = str(root / "receipts")
+        else:
+            env["KEELSHELL_CLI_FIXTURE_RECEIPT_DIR"] = str(root / "receipts")
+            env["KEELSHELL_DIRECTORY_LAUNCHER"] = str(programs[LAUNCHER])
+            env["KEELSHELL_PROJECT_CANARY_EXECUTABLE"] = str(programs[LAUNCHER])
     if os.name == "nt":
         env["SystemRoot"] = os.environ["SystemRoot"]
     return env
@@ -350,7 +370,7 @@ def cases(folder, *, installed=None):
 
 
 def passed_summary(line, passed, ignored=0):
-    filtered = len(INSTALLED) + len(FIXTURE_TESTS) - passed - ignored
+    filtered = len(IGNORED_TESTS) + len(FIXTURE_TESTS) - passed - ignored
     return re.fullmatch(
         rf"test result: ok\. {passed} passed; 0 failed; {ignored} ignored; 0 measured; "
         rf"{filtered} filtered out; finished in [0-9]+(?:\.[0-9]+)?s", line)
@@ -359,10 +379,10 @@ def passed_summary(line, passed, ignored=0):
 def check_fixture_result(output):
     # A substituted or ignored review test must not be credited to this run.
     lines = [line.strip() for line in output.splitlines() if line.strip()]
-    expected = len(FIXTURE_TESTS) + len(INSTALLED)
+    expected = len(FIXTURE_TESTS) + len(IGNORED_TESTS)
     require(len(lines) == expected + 2 and lines[0] == f"running {expected} tests"
-            and passed_summary(lines[-1], len(FIXTURE_TESTS), len(INSTALLED)), "fixture_count")
-    passed, ignored = set(FIXTURE_TESTS), set(INSTALLED)
+            and passed_summary(lines[-1], len(FIXTURE_TESTS), len(IGNORED_TESTS)), "fixture_count")
+    passed, ignored = set(FIXTURE_TESTS), set(IGNORED_TESTS)
     for line in lines[1:-1]:
         result = re.fullmatch(r"test (\S+) \.\.\. (ok|ignored(?:, .+)?)", line)
         require(result, "fixture_result")
@@ -372,22 +392,115 @@ def check_fixture_result(output):
     require(not passed and not ignored, "fixture_result")
 
 
-def check_installed_result(output, *, before_headers=False):
+def check_installed_result(output, *, before_headers=False, denial=None):
     # With a receipt directory the child writes its JSON only to disk.
     # Each single-threaded parent emits its own "ok" after the child libtest.
-    lines = [line.strip() for line in output.splitlines() if line.strip()]
-    error = "early_cancellation_count" if before_headers else "installed_count"
-    remaining = set(EARLY_CANCEL if before_headers else INSTALLED)
+    lines = [line for line in output.replace("\r\n", "\n").split("\n") if line]
+    if denial is not None:
+        require(not before_headers and denial in DENIAL_TESTS, "invalid_denial_suite")
+        error = "authentication_denial_count"
+        remaining = {DENIAL_TESTS[denial]}
+    else:
+        error = "early_cancellation_count" if before_headers else "installed_count"
+        remaining = set(EARLY_CANCEL if before_headers else INSTALLED)
     count = len(remaining)
-    require(len(lines) == 2 + 5 * count and lines[0] == f"running {count} tests"
+    start_line = "running 1 test" if count == 1 else f"running {count} tests"
+    require(len(lines) == 2 + 5 * count and lines[0] == start_line
             and passed_summary(lines[-1], count), error)
     for offset in range(1, len(lines) - 1, 5):
         header, start, child, result, end = lines[offset:offset + 5]
-        name = re.fullmatch(r"test (\S+) \.\.\.", header)
+        name = re.fullmatch(r"test (\S+) \.\.\. ?", header)
         require(name and name[1] in remaining and start == "running 1 test"
-                and child == f"{header} ok" and passed_summary(result, 1) and end == "ok", error)
+                and child == f"test {name[1]} ... ok" and passed_summary(result, 1) and end == "ok", error)
         remaining.remove(name[1])
     require(not remaining, error)
+
+
+def checked_denial(data, kind, version):
+    """Reconstruct a finite 401 receipt. Never expose a vendor string on failure."""
+    require(type(data) is dict and type(data.get("observed")) is dict
+            and kind in DENIAL_TESTS, "invalid_denial_fields")
+    observed = data["observed"]
+    probes, started = observed.get("health_probes"), observed.get("protocol_started")
+    require(type(probes) is int and probes in ((0, 1) if kind == "ClaudeCode" else (0,))
+            and type(started) is bool, "invalid_denial_observation")
+    require(type(version) is str and re.fullmatch(r"[0-9]{1,10}(?:\.[0-9]{1,10}){2}", version)
+            and data.get("probe_version") == version, "inconsistent_version")
+    expected = {"posts": 1, "health_probes": probes, "explicit_auth": True, "reviewed_input": True,
+                "status_401_written": True, "additional_connection": False, "classification": "InferenceFailed",
+                "cancellation_requested": False, "text_absent": True, "protocol_started": started,
+                "protocol_completed": False, "stages_valid": True, "result_and_close_confirmed": True,
+                "scratch_empty": True}
+    # Equality alone treats 0 and 1 as booleans and accepts floats as counts.
+    require(observed.keys() == expected.keys() and all(
+        type(observed[k]) is type(value) and observed[k] == value for k, value in expected.items()
+    ), "invalid_denial_observation")
+    receipt = {"kind": kind, "probe_version": version, "synthetic_login_unchanged": True,
+               "temporary_empty": True, "outer_root_removed": True, "observed": expected}
+    require(data.keys() == receipt.keys() and data["kind"] == kind
+            and data["synthetic_login_unchanged"] is True and data["temporary_empty"] is True
+            and data["outer_root_removed"] is True, "invalid_denial_fields")
+    return receipt
+
+
+def denial_entry(path, *, directory):
+    # A Windows junction may be a directory without being a symbolic link.
+    info = path.lstat()
+    require((stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode))
+            and not (getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT),
+            "invalid_denial_entry")
+    return info
+
+
+def denial_layout(root, previous=None):
+    folders = (root, root / "home", root / "temp", root / "receipts")
+    identity = []
+    for index, folder in enumerate(folders):
+        current = denial_entry(folder, directory=True)
+        if previous is not None:
+            require(os.path.samestat(previous[index], current), "replaced_denial_directory")
+        identity.append(current)
+    require({item.name for item in root.iterdir()} == {"home", "temp", "receipts"}
+            and not any(folders[1].iterdir()) and not any(folders[2].iterdir())
+            and (previous is not None or not any(folders[3].iterdir())), "denial_fixture_cleanup")
+    return identity
+
+
+def denial_case(kind, programs, version, scratch_parent):
+    """Run just this adapter in a fresh outer directory with no other fixture selector."""
+    with tempfile.TemporaryDirectory(prefix="ks-deny-", dir=scratch_parent) as scratch:
+        root = Path(scratch).resolve(strict=True)
+        env = fixture_env(root, programs, denial=kind)
+        before = denial_layout(root)
+        output = run("authentication_denial",
+                     [programs[TEST], "--ignored", "--exact", DENIAL_TESTS[kind], "--test-threads=1"],
+                     cwd=root, env=env, timeout=90)
+        check_installed_result(output, denial=kind)
+        denial_layout(root, before)
+        path = root / "receipts" / f"{kind}-isolated-denied.json"
+        require([p.name for p in path.parent.iterdir()] == [path.name], "invalid_denial_receipt")
+        info = denial_entry(path, directory=False)
+        require(info.st_nlink == 1 and 0 < info.st_size < 65536, "invalid_denial_receipt")
+        with path.open("rb") as file:
+            require(os.path.samestat(info, os.fstat(file.fileno())), "invalid_denial_receipt")
+            raw = file.read(65536)
+        after = denial_entry(path, directory=False)
+        require(os.path.samestat(info, after) and after.st_nlink == 1
+                and len(raw) == info.st_size == after.st_size, "invalid_denial_receipt")
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=receipt_fields)
+        receipt = checked_denial(data, kind, version)
+    require(not os.path.lexists(root), "denial_fixture_cleanup")
+    receipt["receipt_sha256"] = hashlib.sha256(raw).hexdigest()
+    return receipt
+
+
+def check_receipt_hashes(installed, early, denials):
+    """Bind all twelve results to distinct original files, including both denials."""
+    rows = [*installed.values(), *early.values(), *denials]
+    hashes = [row.get("receipt_sha256") for row in rows]
+    require((len(installed), len(early), len(denials)) == (8, 2, 2)
+            and all(type(h) is str and re.fullmatch(r"[a-f0-9]{64}", h) for h in hashes)
+            and len(set(hashes)) == 12, "invalid_receipt_sha256")
 
 
 def verify(codex, claude, *, scratch_parent=None):
@@ -411,10 +524,11 @@ def verify(codex, claude, *, scratch_parent=None):
         def harness(label, *args, timeout=30):
             return run(label, [programs[TEST], *args], cwd=root, env=env, timeout=timeout)
 
-        check_inventory(harness("inventory", "--list"), INSTALLED | FIXTURE_TESTS)
-        check_inventory(harness("ignored_inventory", "--ignored", "--list"), INSTALLED)
+        check_inventory(harness("inventory", "--list"), IGNORED_TESTS | FIXTURE_TESTS)
+        check_inventory(harness("ignored_inventory", "--ignored", "--list"), IGNORED_TESTS)
         check_fixture_result(harness("auth", "--test-threads=1"))
-        installed = harness("installed", "--ignored", "--test-threads=1", timeout=600)
+        installed = harness("installed", "--ignored", "--exact", *sorted(INSTALLED),
+                            "--test-threads=1", timeout=600)
         check_installed_result(installed)
         receipts = cases(root / "receipts")
         require(not any((root / "temp").iterdir()) and not any((root / "home").iterdir()),
@@ -430,13 +544,17 @@ def verify(codex, claude, *, scratch_parent=None):
         require({path.name for path in root.iterdir()} == {"home", "temp", "receipts"}
                 and all(not (root / name).is_symlink() and not any((root / name).iterdir())
                         for name in ("temp", "home")), "early_fixture_cleanup")
+    denials = [denial_case(kind, programs, receipts[f"{kind}-isolated"]["version"], scratch_parent)
+               for kind in DENIAL_TESTS]
+    check_receipt_hashes(receipts, early, denials)
     require(source_digest() == source and all(digest(path) == hashes[name]
                                               for name, path in programs.items()), "inputs_changed")
     return {"status": "passed", "scope": "installed_cli_owned_loopback",
             "platform": sys.platform, "machine": platform.machine(), "source_sha256": source,
             "executables_sha256": hashes, "installed": receipts, "authentication_tests": 1,
             "reviewed_input_tests": len(REVIEW_TESTS),
-            "early_cancellation_tests": len(early), "early_cancellation": early}
+            "early_cancellation_tests": len(early), "early_cancellation": early,
+            "authentication_denial_tests": len(denials), "authentication_denials": denials}
 
 
 class Parser(argparse.ArgumentParser):

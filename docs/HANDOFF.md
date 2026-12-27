@@ -19,6 +19,18 @@ SHA-256 分别为 `a8287b43bd112ffa569bae6fe0dc1021e0341819e15b45425d5061048bbab
 
 ## 2026-12-27 当前接续
 
+第 21 轮从 `2c3560c8` 接续。先核对[第 21 轮实装拒绝和信号检查](testing/records/2026-12-27-cli-auth-and-ipc-signals.md)
+及[回执](testing/records/2026-12-27-cli-auth-and-ipc-signals-evidence.json)。生产代码未变，新增 2 条显式启用的实装测试和 3 条 Unix 信号测试。
+本机通过 3,810 项，忽略 91 项。清单 767 项，冷构建快照 709 项，AI 输入 50 项。
+macOS 和 Linux arm64 共 24 次实装回环，含 4 次 HTTP 401。两端各完成 19 项 IPC 检查，含复跑共各执行 31 次。
+严格目录预检仍受阻。外部客户端主动关闭、macOS 外部 Codex 握手和真实人工决定仍开放。
+
+先复验本提交四个 Quality 作业，重点单列 Windows x64、ARM64 的 8 项常规、2 项响应头前取消与 2 项实装拒绝。
+再按[第 11.10 节](REMEDIATION_PLAN.md#1110-p1-04-审核和授权反馈)处理控制符与换行显示、授权草案与生效权限、
+配置复制失败和写入前能力拒绝。不得自动重试写入。原生窗口退出后只查进程与已有回执，不重新激活。
+
+### 第 20 轮 CLI 输入审核与进程回收
+
 第 20 轮基线 `4baded5c` 的 [Windows x64 强制中止失败](testing/records/2026-12-27-ai-window-and-request-retirement.md#提交后的跨平台验收)
 已在[本轮](testing/records/2026-12-27-cli-review-and-abort-cleanup.md)单独跟踪。工作区与实装只接受本轮
 766 项清单、708 项快照和 49 项 AI 输入。本机工作区 3,807 项通过、89 项忽略。真实网关首轮缺两项证明，
@@ -26,9 +38,9 @@ SHA-256 分别为 `a8287b43bd112ffa569bae6fe0dc1021e0341819e15b45425d5061048bbab
 macOS 开发包中完成 4 组问答和 2 组 Agent 操作，另记 4 次未通过的尝试。
 受控审批 24 轮、中断 9 轮。另做 3 轮直连中断和 3 轮正常终答，均观察到截断，未得到认证 EOF。
 macOS 外部 Codex 仍在握手前退出。见[分层回执](testing/records/2026-12-27-cli-review-and-abort-cleanup-evidence.json)。
-先查此候选的 Windows 两种架构、两种栈、目录重命名和实装结果，再接续
+[第 20 轮 CI](testing/records/2026-12-27-cli-review-and-abort-cleanup.md#提交后的跨平台验收)已复核两种架构、两种栈和实装回环。接续
 [进程边界](REMEDIATION_PLAN.md#119-p1-04-外部客户端进程边界)。不要用同一进程的信号退出代替协议收尾。
-运行时与应用退出后的状态只读进程清单，避免通过辅助功能重新启动已退出的开发包。
+应用退出后只读进程清单，避免通过辅助功能重新启动已退出的开发包。
 不得把旧候选的成绩带入新提交。按[第 11.8 节](REMEDIATION_PLAN.md#118-p1-04-审核范围和可读性)核对状态。
 
 ### 第 19 轮窗口与实装报文

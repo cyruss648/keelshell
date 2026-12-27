@@ -1,5 +1,6 @@
 """Offline verification of the opt-in Windows CLI acquisition path."""
 
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -10,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 import check_windows_local_agents as win
+from test_check_local_agent_cli import denial_report
 
 
 PACKAGE = win.PACKAGES["x64"][0]
@@ -28,6 +30,10 @@ def archive(folder, entries):
             entry.size = len(value)
             tar.addfile(entry, io.BytesIO(value))
     return path
+
+
+def case(name, version):
+    return {"version": version, "receipt_sha256": hashlib.sha256(name.encode()).hexdigest()}
 
 
 def metadata():
@@ -49,13 +55,14 @@ class WindowsLocalAgentTests(unittest.TestCase):
             ), patch.object(win.cli, "verify") as verify:
                 versions = {"Codex": packages[0].version.split("-")[0],
                             "ClaudeCode": packages[1].version}
-                cases = {f"{kind}-{mode}{action}": {"version": version}
+                cases = {f"{kind}-{mode}{action}": case(f"{kind}-{mode}{action}", version)
                          for kind, version in versions.items()
                          for mode in ("isolated", "selected") for action in ("", "-cancel")}
-                early = {f"{kind}-isolated-before-headers": {"version": version}
+                early = {f"{kind}-isolated-before-headers": case(kind, version)
                          for kind, version in versions.items()}
                 report = {"installed": cases, "early_cancellation_tests": 2,
-                          "early_cancellation": early}
+                          "early_cancellation": early, "authentication_denial_tests": 2,
+                          "authentication_denials": [denial_report(k, v) for k, v in versions.items()]}
                 verify.return_value = report.copy()
                 self.assertIn("distributions", win.verify(None))
                 for invalid in ({"early_cancellation": {}}, {"early_cancellation_tests": 1}):
@@ -70,6 +77,52 @@ class WindowsLocalAgentTests(unittest.TestCase):
                             for name, case in report[suite].items()}}
                         with self.assertRaisesRegex(win.CheckFailed, "^distribution_version_mismatch$"):
                             win.verify(None)
+
+    def test_both_denials_must_match_the_signed_packages_and_validated_failure_shape(self):
+        def acquired(package, openssl, scratch):
+            return scratch / (package.adapter + ".exe"), {"version": package.version}
+
+        for arch, packages in win.PACKAGES.items():
+            versions = {"Codex": packages[0].version.split("-")[0], "ClaudeCode": packages[1].version}
+            rows = [denial_report(k, v) for k, v in versions.items()]
+            report = {"installed": {f"{kind}-{mode}{action}": case(f"{kind}-{mode}{action}", version)
+                                    for kind, version in versions.items()
+                                    for mode in ("isolated", "selected") for action in ("", "-cancel")},
+                      "early_cancellation_tests": 2,
+                      "early_cancellation": {f"{kind}-isolated-before-headers": case(kind, version)
+                                             for kind, version in versions.items()},
+                      "authentication_denial_tests": 2, "authentication_denials": rows}
+            invalid = [dict(report, authentication_denial_tests=n) for n in (True, 1, 2.0, "2", 3)]
+            invalid += [dict(report, authentication_denials=v) for v in
+                        ([], rows[:1], rows[::-1], rows * 2, [rows[0]] * 2, tuple(rows), None)]
+            invalid += [{k: v for k, v in report.items() if k != missing}
+                        for missing in ("authentication_denials", "authentication_denial_tests")]
+            invalid.append(dict(report, installed={}))
+            for index, row in enumerate(rows):
+                obs = row["observed"]
+                for digest in (None, "a" * 63, "A" * 64, [], rows[1 - index]["receipt_sha256"],
+                               report["installed"]["Codex-isolated"]["receipt_sha256"],
+                               report["early_cancellation"]["ClaudeCode-isolated-before-headers"]["receipt_sha256"]):
+                    changed = rows.copy()
+                    changed[index] = dict(row, receipt_sha256=digest)
+                    invalid.append(dict(report, authentication_denials=changed))
+                for change in ({"probe_version": "99.22.5"}, {"kind": rows[1-index]["kind"]},
+                               {"reason": "other"}, {"synthetic_login_unchanged": 1},
+                               {"observed": dict(obs, posts=True)}, {"observed": dict(obs, status_401_written=False)},
+                               {"observed": dict(obs, text_absent=False)}, {"observed": dict(obs, protocol_started=1)},
+                               {"observed": dict(obs, extra=True)}):
+                    changed = rows.copy()
+                    changed[index] = {**row, **change}
+                    invalid.append(dict(report, authentication_denials=changed))
+            with patch.object(win, "windows_architecture", return_value=arch), patch.object(
+                win, "openssl_path"
+            ), patch.object(win, "acquire", side_effect=acquired), patch.object(win.cli, "verify") as verify:
+                verify.return_value = report.copy()
+                self.assertEqual(win.verify(None)["authentication_denials"], rows)
+                for index, bad in enumerate(invalid):
+                    with self.subTest(arch=arch, index=index), self.assertRaises(win.CheckFailed):
+                        verify.return_value = bad
+                        win.verify(None)
 
     def test_non_windows_fails_before_any_download(self):
         with patch.object(win.cli.sys, "platform", "darwin"), patch.object(win, "download") as fetch:

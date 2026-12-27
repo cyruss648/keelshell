@@ -2,17 +2,28 @@
 
 更新日期为 2026-12-27。
 
-持续改造见[评审改造方案](REMEDIATION_PLAN.md)、[首批进度记录](testing/records/2026-12-26-full-review-remediation.md)和[当前验收记录](testing/records/2026-12-27-cli-review-and-abort-cleanup.md)。
+持续改造见[评审改造方案](REMEDIATION_PLAN.md)、[首批进度记录](testing/records/2026-12-26-full-review-remediation.md)和[当前验收记录](testing/records/2026-12-27-cli-auth-and-ipc-signals.md)。
 
 本文是 KeelShell 的功能级状态总表。它把源码实现、专项测试、限定原生观察和完整产品验收分开记录，方便新的 AI 会话直接接续。精确命令、原始输出和截图仍以 `docs/testing/records/` 为准，设计决定以 `docs/adr/` 为准，产品行为以 `docs/product/` 为准。
 
 ## 当前总览
 
+### 第 21 轮 实装拒绝与 Unix 信号
+
+[第 21 轮](testing/records/2026-12-27-cli-auth-and-ipc-signals.md)只调整测试及检查器。
+本机 107 个分区共 3,810 项通过，91 项忽略。Python 登记 582 项，跳过 3 项。另验 OpenSSH 24 项。
+macOS 与 Linux arm64 的两款客户端共通过 24 个回环场景，包括 4 次实际写出 HTTP 401。
+两个平台分别核对 19 项 IPC 用例，逐个和并发复跑后每端共 31 次。
+见[复验步骤](testing/INSTALLED_CLI.md)和[分层回执](testing/records/2026-12-27-cli-auth-and-ipc-signals-evidence.json)。
+
+Windows 认证拒绝按平台另计。外部客户端主动关闭、macOS 外部 Codex 发现、真实用户决定、
+文件及命令的独立业务读回仍开放。
+
 ### 2026-12-27 请求范围与进程中止
 
 [第 20 轮](testing/records/2026-12-27-cli-review-and-abort-cleanup.md)区分 API 正文、CLI 标准输入和
 客户端补充信息，并修复长预览、空白捕获、目录校验和重试状态。受控进程中止改为跟踪至收尾，
-保留 Windows x64 首次失败。双端实装回环 20 次、认证解析夹具拒绝 2 次。另有 4 项实装 401 通过，macOS 额外限制下 3 组受阻。
+保留 Windows x64 首次失败。[修复提交](testing/records/2026-12-27-cli-review-and-abort-cleanup.md#提交后的跨平台验收)的两架构、两种栈均通过。双端实装回环 20 次、认证解析夹具拒绝 2 次。另有 4 项实装 401 通过，macOS 额外限制下 3 组受阻。
 真实网关首轮 30 项通过，另 2 项未获证。第二轮完整 32 项通过，格式偏差单列。
 本机工作区通过 3,807 项，89 项忽略，另核对 41 项窗口专项。macOS 开发包完成 6 组受控操作。
 受控审批 24 轮，中断 9 轮。另做的 6 轮 Claude Code 直连均观察到输入截断，缺少认证结束记录。

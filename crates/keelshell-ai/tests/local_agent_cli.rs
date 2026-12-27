@@ -7,6 +7,10 @@
 //! For a separate run of the two isolated cancellation cases, set
 //! `KEELSHELL_CLI_FIXTURE_EARLY_RECEIPT_DIR` instead of the normal receipt
 //! directory to cancel after the complete POST but before any response headers.
+//! Run each invalid-credentials test separately with `--ignored --exact <name>`
+//! and a fresh working directory containing empty `home`, `temp` and `receipts`
+//! directories. Set only `KEELSHELL_CLI_FIXTURE_DENIAL_DIR` among the three
+//! receipt modes, pointing to the absolute `receipts` directory.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -34,6 +38,9 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::process::Command;
 
+#[path = "local_agent_cli/denial.rs"]
+mod denial;
+
 const DIRECTORY_CANARIES: [&str; 6] = [
     "keelshell-unreviewed-project-config-canary",
     "keelshell-unreviewed-selected-instructions-canary",
@@ -57,6 +64,7 @@ enum Outcome {
     Answer,
     Cancel,
     CancelBeforeHeaders,
+    Denied,
 }
 
 fn model(kind: LocalAgentKind) -> &'static str {
@@ -125,6 +133,20 @@ impl Server {
                         b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
                     )?;
                     continue;
+                }
+                if outcome == Outcome::Denied {
+                    // Never write a 401 until the sole POST and its review have
+                    // passed the same checks as a successful isolated Ask.
+                    recorded.push(receipt);
+                    verify_requests(kind, false, outcome, &recorded);
+                    let extra = denial::reject(kind, stream, &listener, &ending, deadline)?;
+                    let request = recorded.last_mut().unwrap();
+                    request["status_401_written"] = json!(true);
+                    request["additional_connection"] = json!(extra);
+                    if extra {
+                        cancellation.cancel();
+                    }
+                    break;
                 }
                 if before_headers {
                     // Only the optional health check may have received a response.
@@ -196,14 +218,14 @@ impl Server {
     }
 
     fn close(mut self) -> Vec<Value> {
-        self.stop.store(true, Ordering::Relaxed);
+        self.stop.store(true, Ordering::Release);
         self.handle.take().unwrap().join().unwrap().unwrap()
     }
 }
 
 impl Drop for Server {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.stop.store(true, Ordering::Release);
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
         }
@@ -304,6 +326,7 @@ fn request_length(headers: &str, health_check: bool) -> Option<usize> {
 
 #[test]
 fn fixture_rejects_missing_substituted_or_competing_authentication() {
+    denial::check_rejection_evidence();
     let head = "HEAD /api/hello HTTP/1.1\r\n";
     assert_eq!(request_length(head, true), Some(0));
     assert_eq!(
@@ -1062,8 +1085,17 @@ async fn run_bounded(command: &mut Command, deadline: Duration) {
 
 // Re-exec only this case. Process-wide environment changes would race other
 // tests, and forwarding the developer's real login state would defeat the test.
-async fn run_with_fake_login(name: &str, variable: &str, selected_directory: bool) {
-    let root = tempfile::tempdir().unwrap();
+async fn run_with_fake_login(
+    name: &str,
+    variable: &str,
+    selected_directory: bool,
+    denied: Option<LocalAgentKind>,
+) {
+    let root = if denied.is_some() {
+        denial::fixture()
+    } else {
+        tempfile::tempdir().unwrap()
+    };
     let home = root.path().join("fixture-home");
     let codex = home.join(".codex");
     let claude = home.join(".claude");
@@ -1092,6 +1124,7 @@ async fn run_with_fake_login(name: &str, variable: &str, selected_directory: boo
     }
     std::fs::write(codex.join("AGENTS.md"), LOGIN_CANARY).unwrap();
     std::fs::write(claude.join("CLAUDE.md"), LOGIN_CANARY).unwrap();
+    let login = denied.map(|kind| denial::Login::capture(kind, &home, &login_files));
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
         .args([
@@ -1151,6 +1184,10 @@ async fn run_with_fake_login(name: &str, variable: &str, selected_directory: boo
         }
     }
     run_bounded(&mut command, Duration::from_secs(65)).await;
+    if let Some(login) = login {
+        login.finish(root);
+        return;
+    }
     for (path, value) in login_files {
         assert!(std::fs::read_to_string(path).unwrap() == value);
     }
@@ -1254,8 +1291,11 @@ async fn native_cli(name: &str, kind: LocalAgentKind, selected_directory: bool, 
         LocalAgentKind::Codex => "KEELSHELL_CODEX_EXECUTABLE",
         LocalAgentKind::ClaudeCode => "KEELSHELL_CLAUDE_EXECUTABLE",
     };
-    if std::env::var("KEELSHELL_OWNED_CLI_CASE").as_deref() != Ok(name) {
-        run_with_fake_login(name, variable, selected_directory).await;
+    let child = std::env::var("KEELSHELL_OWNED_CLI_CASE").as_deref() == Ok(name);
+    let denied = outcome == Outcome::Denied;
+    denial::check_mode(denied, child);
+    if !child {
+        run_with_fake_login(name, variable, selected_directory, denied.then_some(kind)).await;
         return;
     }
     assert!(std::env::var("ANTHROPIC_AUTH_TOKEN").as_deref() == Ok(ENV_CANARY));
@@ -1264,7 +1304,11 @@ async fn native_cli(name: &str, kind: LocalAgentKind, selected_directory: bool, 
         std::env::var_os(variable)
             .expect("opt-in requires an explicitly supplied absolute native executable"),
     );
-    let root = tempfile::tempdir().unwrap();
+    let root = if denied {
+        tempfile::tempdir_in(std::env::current_dir().unwrap().join("tmp")).unwrap()
+    } else {
+        tempfile::tempdir().unwrap()
+    };
     // Resolve Unix temp aliases, but retain a normal disk path on Windows.
     #[cfg(unix)]
     let base = root.path().canonicalize().unwrap();
@@ -1282,7 +1326,7 @@ async fn native_cli(name: &str, kind: LocalAgentKind, selected_directory: bool, 
         None
     };
     let cancellation = RequestCancellation::new();
-    let cancel = outcome != Outcome::Answer;
+    let cancel = matches!(outcome, Outcome::Cancel | Outcome::CancelBeforeHeaders);
     let server = Server::start(kind, outcome, cancellation.clone());
     let mut config = LocalAgentConfig::new(kind, executable, &scratch, model(kind))
         .unwrap()
@@ -1370,7 +1414,9 @@ async fn native_cli(name: &str, kind: LocalAgentKind, selected_directory: bool, 
     let requests = server.close();
     while let Ok(LocalAskTextEvent::Delta(delta)) = observations.try_recv_text() {
         assert!(!delta.is_empty());
-        text.push_str(&delta);
+        if !denied {
+            text.push_str(&delta);
+        }
         text_events += 1;
     }
     let stages: Vec<_> = std::iter::from_fn(|| observations.try_recv().ok()).collect();
@@ -1378,6 +1424,22 @@ async fn native_cli(name: &str, kind: LocalAgentKind, selected_directory: bool, 
     let status = result.as_ref().map(|_| ()).map_err(LocalAskErrorKind::from);
     let scratch_removed = std::fs::read_dir(&scratch).unwrap().next().is_none();
     let project_started = selected.join("forbidden-project-start").exists();
+    if denied {
+        assert!(!selected_directory && !project_started);
+        verify_requests(kind, false, outcome, &requests);
+        let evidence = denial::Evidence {
+            requests: &requests,
+            status,
+            stages: &stages,
+            diagnostics: &diagnostics,
+            cancelled: cancellation.is_cancelled(),
+            text_absent: text_events == 0 && text.is_empty(),
+            scratch_empty: scratch_removed,
+        };
+        root.close().unwrap();
+        evidence.record(kind, probe.version());
+        return;
+    }
     let receipt = json!({
         "kind": format!("{kind:?}"),
         "probe_version": probe.version().to_string(),
@@ -1595,4 +1657,16 @@ installed_case!(
     ClaudeCode,
     true,
     Cancel
+);
+installed_case!(
+    installed_codex_rejects_invalid_credentials,
+    Codex,
+    false,
+    Denied
+);
+installed_case!(
+    installed_claude_rejects_invalid_credentials,
+    ClaudeCode,
+    false,
+    Denied
 );

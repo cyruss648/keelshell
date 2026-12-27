@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Opt in to two pinned Windows CLI downloads and ten owned loopback cases.
+"""Opt in to two pinned Windows CLI downloads and twelve owned loopback cases.
 
 Requires native Windows x64 or ARM64, Python 3.11+, OpenSSL and the locked Cargo
 dependency cache. No npm install, postinstall, provider key or real login is used.
@@ -211,14 +211,28 @@ def verify(explicit):
             "Codex": distributions["codex"]["version"].removesuffix(f"-win32-{arch}"),
             "ClaudeCode": distributions["claude"]["version"],
         }
+        installed = report["installed"]
+        require(type(installed) is dict and set(installed) == {
+            f"{kind}-{mode}{action}" for kind in expected
+            for mode in ("isolated", "selected") for action in ("", "-cancel")
+        }, "installed_count")
         early = report["early_cancellation"]
-        require(set(early) == {f"{kind}-isolated-before-headers" for kind in expected}
+        require(type(early) is dict and set(early) == {f"{kind}-isolated-before-headers" for kind in expected}
                 and type(report["early_cancellation_tests"]) is int
                 and report["early_cancellation_tests"] == 2, "early_cancellation_count")
-        for suite in (report["installed"], early):
+        for suite in (installed, early):
             for name, case in suite.items():
                 require(case["version"] == expected[name.partition("-")[0]],
                         "distribution_version_mismatch")
+        denials = report.get("authentication_denials")
+        require(type(denials) is list and type(report.get("authentication_denial_tests")) is int
+                and report["authentication_denial_tests"] == len(denials) == 2,
+                "authentication_denial_count")
+        for kind, row in zip(expected, denials, strict=True):
+            require(type(row) is dict and row.get("probe_version") == expected[kind],
+                    "distribution_version_mismatch")
+            cli.checked_denial({k: v for k, v in row.items() if k != "receipt_sha256"}, kind, expected[kind])
+        cli.check_receipt_hashes(installed, early, denials)
         report["distributions"] = distributions
         return report
 

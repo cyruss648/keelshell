@@ -122,6 +122,8 @@ Shift_JIS 和 Windows-1252。选项只用于下一次打开，当前文档保持
 
 [Codex CLI 和 Claude Code](docs/product/LOCAL_AGENTS.md) 使用显式 API 凭据，每次问答隔离登录环境并关闭 CLI 工具。工作目录默认隔离，也可选择并审核绝对路径。取消立即撤销审核资格，本地清理结果另行显示。两款 CLI 在 macOS 和 Linux 上的[回环与真实网关验收](docs/testing/records/2026-12-27-local-agent-acceptance.md)已覆盖问答和取消。同一记录按平台单列 Windows 原生执行结果及桌面验收范围。
 
+开发者可以[用本机回环复验已安装的客户端](docs/testing/INSTALLED_CLI.md)，分别检查正常回复、首段后取消、响应头前取消和认证拒绝。测试由临时服务提供合成输入，无需个人登录。
+
 在应用内的 [Agent 工作流](docs/product/REVIEWED_AGENT.md)中，你发送每轮请求，逐项审核远程命令、文件读取和已有文件替换，确认结果后再准备下一轮。停止任务或失去原 SSH 会话会撤销该流程，已发出的操作可能留下未知结果。
 
 **让外部智能体使用 KeelShell**：KeelShell 提供 MCP 服务端，stdio 伴随程序连接正在运行的桌面应用。你选择可访问的 SSH 会话、工具、终端片段和目录。外部智能体可以读取授权信息，或提交命令、现有 UTF-8 文件替换提案；完整目标与内容在 KeelShell 中审阅，客户端不能自行批准。配置与八项工具见[对外 MCP 指南](docs/product/EXTERNAL_MCP.md)。

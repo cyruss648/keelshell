@@ -1,5 +1,13 @@
 # 2026-12-26 全量评审改造进度记录
 
+## 2026-12-27 实装拒绝与 Unix 信号
+
+[第 21 轮](2026-12-27-cli-auth-and-ipc-signals.md)接续 `2c3560c8`。本机 3,810 项通过、91 项忽略。
+macOS 和 Linux 各运行 8 项常规实装、2 项响应头前取消、2 项认证拒绝。两个 Unix 平台各通过
+19 个独立 IPC 测试，含复跑每端共 31 次。单独保留[验收摘要](2026-12-27-cli-auth-and-ipc-signals-evidence.json)。
+上一轮 Windows 进程回收见[提交后记录](2026-12-27-cli-review-and-abort-cleanup.md#提交后的跨平台验收)。
+本轮 Windows 401 须按新提交核对。接续按[授权反馈](../../REMEDIATION_PLAN.md#1110-p1-04-审核和授权反馈)推进。
+
 ## 2026-12-27 CLI 审核与强制中止
 
 [第 20 轮](2026-12-27-cli-review-and-abort-cleanup.md)从 `4baded5c` 继续。

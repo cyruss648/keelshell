@@ -860,3 +860,285 @@ async fn owned_output_capture_accepts_exact_quota_followed_by_eof() {
     assert_eq!(result.stderr.observed_bytes, CHILD_PIPE_LIMIT);
     assert_eq!(result.stderr.bytes.len(), CHILD_PIPE_LIMIT);
 }
+
+#[cfg(unix)]
+mod unix_signals {
+    use super::*;
+    use std::{
+        os::unix::process::ExitStatusExt,
+        process::Stdio,
+        sync::{OnceLock, atomic::AtomicUsize},
+    };
+    use tokio::{
+        process::Child,
+        time::{Instant, timeout, timeout_at},
+    };
+
+    #[derive(Default)]
+    struct HeldQuery {
+        calls: AtomicUsize,
+        entered: Notify,
+        first: OnceLock<AuthorizationLease>,
+        released: Arc<AtomicBool>,
+        next: FixtureBackend,
+    }
+
+    impl DesktopBackend for HeldQuery {
+        fn dispatch(&self, request: AuthorizedRequest) -> BackendFuture<'_> {
+            Box::pin(async move {
+                let index = self.calls.fetch_add(1, Ordering::SeqCst);
+                request.authorization.check()?;
+                if !matches!(&request.operation, Operation::ListSessions)
+                    || request.proposal.is_some()
+                    || request.file_proposal.is_some()
+                {
+                    return Err(McpFailure::Forbidden);
+                }
+                match index {
+                    0 => {
+                        // Only this first future can trip the marker. Both later
+                        // queries use a separate backend and a different marker.
+                        let _held = DropMarker(self.released.clone());
+                        self.first
+                            .set(request.authorization)
+                            .map_err(|_| McpFailure::BackendFailure)?;
+                        self.entered.notify_one();
+                        std::future::pending().await
+                    }
+                    1 | 2 => self.next.dispatch(request).await,
+                    _ => Err(McpFailure::Forbidden),
+                }
+            })
+        }
+    }
+
+    async fn send_signal(child: &mut Child, sender: &mut Option<Child>, signal: i32) -> Option<()> {
+        if child.try_wait().ok()?.is_some() {
+            return None;
+        }
+        if signal == 9 {
+            return child.start_kill().ok();
+        }
+        let name = match signal {
+            2 => "-INT",
+            15 => "-TERM",
+            _ => return None,
+        };
+        let pid = i32::try_from(child.id()?).ok().filter(|pid| *pid > 1)?;
+        // Only a positive PID, never a group signal. Wait for this sender
+        // before reaping the target. Joining its private group also pins
+        // that numeric group ID if sender cleanup itself stalls.
+        let helper = Command::new("/bin/kill")
+            .arg(name)
+            .arg(pid.to_string())
+            .process_group(pid)
+            .env_clear()
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .ok()?;
+        sender
+            .insert(helper)
+            .wait()
+            .await
+            .ok()?
+            .success()
+            .then_some(())
+    }
+
+    async fn reap(child: &mut Child) -> bool {
+        match child.try_wait() {
+            Ok(Some(_)) => return true,
+            Err(_) => return false,
+            Ok(None) => {}
+        }
+        let _ = child.start_kill();
+        matches!(
+            timeout(CHILD_CLEANUP_DEADLINE, child.wait()).await,
+            Ok(Ok(_))
+        )
+    }
+
+    async fn interrupt(
+        host: &DesktopIpcHost,
+        backend: &HeldQuery,
+        signal: i32,
+    ) -> Result<(), &'static str> {
+        let (address, secret) = fields(host);
+        let mut child = Command::new(env!("CARGO_BIN_EXE_keelshell-mcp"))
+            .process_group(0)
+            .env_clear()
+            .env(MCP_ADDRESS_ENV, address)
+            .env(MCP_SECRET_ENV, secret)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|_| "spawn")?;
+        // Take stdin out of Child so wait() cannot manufacture an input EOF.
+        let mut input = child.stdin.take().unwrap();
+        let mut sender = None;
+        let mut stage = "initialize";
+        let outcome = timeout(Duration::from_secs(10), async {
+            let mut out = BufReader::new(child.stdout.take()?.take(CHILD_PIPE_LIMIT as u64 + 1));
+            let mut err = child.stderr.take()?;
+            let mut frame = serde_json::to_vec(&initialize()).ok()?;
+            frame.push(b'\n');
+            input.write_all(&frame).await.ok()?;
+            input.flush().await.ok()?;
+            frame.clear();
+            let size = out.read_until(b'\n', &mut frame).await.ok()?;
+            if size > CHILD_PIPE_LIMIT || !frame.ends_with(b"\n") {
+                return None;
+            }
+            let reply: Value = serde_json::from_slice(&frame).ok()?;
+            if reply["id"] != 1
+                || reply.get("error").is_some()
+                || reply["result"]["protocolVersion"] != "2025-06-18"
+            {
+                return None;
+            }
+            stage = "admit";
+            let mut query =
+                b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n".to_vec();
+            serde_json::to_writer(&mut query, &list_sessions(2)).ok()?;
+            query.push(b'\n');
+            // Start the release deadline before dispatch. The separate five-
+            // second backend timeout must never count as signal retirement.
+            let end = Instant::now() + Duration::from_secs(3);
+            input.write_all(&query).await.ok()?;
+            input.flush().await.ok()?;
+            timeout_at(end, backend.entered.notified()).await.ok()?;
+            backend.first.get()?.check().ok()?;
+            if backend.released.load(Ordering::SeqCst)
+                || host.listener_stopped()
+                || Instant::now() >= end
+            {
+                return None;
+            }
+            stage = "signal";
+            timeout_at(end, send_signal(&mut child, &mut sender, signal))
+                .await
+                .ok()??;
+            stage = "exit";
+            if timeout_at(end, child.wait()).await.ok()?.ok()?.signal() != Some(signal) {
+                return None;
+            }
+            stage = "release";
+            while !backend.released.load(Ordering::SeqCst) && Instant::now() < end {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            if Instant::now() >= end
+                || !backend.released.load(Ordering::SeqCst)
+                || backend.calls.load(Ordering::SeqCst) != 1
+                || host.listener_stopped()
+            {
+                return None;
+            }
+            backend.first.get()?.check().ok()?;
+            stage = "unexpected output";
+            let mut byte = [0];
+            (out.read(&mut byte).await.ok()? == 0 && err.read(&mut byte).await.ok()? == 0)
+                .then_some(())
+        })
+        .await;
+        // Cleanup is outside the observation budget. Never turn a timeout,
+        // an unexpected exit or a forced cleanup into a successful case.
+        let sent = match &mut sender {
+            Some(sender) => reap(sender).await,
+            None => true,
+        };
+        let stopped = reap(&mut child).await;
+        drop(input);
+        if !sent || !stopped {
+            return Err("cleanup");
+        }
+        matches!(outcome, Ok(Some(()))).then_some(()).ok_or(stage)
+    }
+
+    async fn query(client: &mut Client, backend: &HeldQuery, id: usize) -> bool {
+        client.send(list_sessions(id)).await;
+        let reply = client.read().await;
+        reply["id"] == id
+            && reply.get("error").is_none()
+            && matches!(
+                reply["result"].get("isError"),
+                None | Some(Value::Bool(false))
+            )
+            && reply["result"]["structuredContent"]["sessions"][0]["target"] == json!(target())
+            && backend
+                .first
+                .get()
+                .is_some_and(|lease| lease.check().is_ok())
+    }
+
+    async fn exercise(signal: i32) {
+        let backend = Arc::new(HeldQuery::default());
+        let policy = PolicyController::default();
+        policy
+            .replace(AccessPolicy::enabled(vec![grant()]).unwrap())
+            .unwrap();
+        let server =
+            KeelShellMcpServer::new(backend.clone(), policy, 1, Duration::from_secs(5)).unwrap();
+        let activity = DesktopIpcActivity::default();
+        let host = activity.bind(server).await.unwrap();
+        // Listener slots and the single backend request permit are distinct.
+        // Complete discovery on a second, idle connection before interrupting
+        // the companion. This client never reconnects or retries a request.
+        let mut sibling = timeout(Duration::from_secs(5), async {
+            let mut peer = Client::connect(&host).await;
+            peer.send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}))
+                .await;
+            let reply = peer.read().await;
+            assert!(
+                reply["id"] == 2
+                    && reply["result"]["tools"]
+                        .as_array()
+                        .is_some_and(|tools| tools.len() == 8)
+            );
+            peer
+        })
+        .await
+        .unwrap();
+        assert_eq!(backend.calls.load(Ordering::SeqCst), 0);
+        let result = interrupt(&host, &backend, signal).await;
+        let survived = result.is_ok()
+            && timeout(Duration::from_secs(5), query(&mut sibling, &backend, 3))
+                .await
+                .unwrap_or(false)
+            && backend.calls.load(Ordering::SeqCst) == 2
+            && !host.listener_stopped();
+        let resumed = survived
+            && timeout(Duration::from_secs(5), async {
+                let mut next = Client::connect(&host).await;
+                query(&mut next, &backend, 4).await && !host.listener_stopped()
+            })
+            .await
+            .unwrap_or(false);
+        let closed = host.close().await;
+        drop(sibling);
+        assert!(closed.is_ok() && activity.is_idle());
+        assert_eq!(result, Ok(()));
+        assert!(survived, "original sibling connection lost");
+        assert!(resumed, "same-authority reconnect failed");
+        assert_eq!(backend.calls.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn sigint_releases_only_its_connection() {
+        exercise(2).await;
+    }
+
+    #[tokio::test]
+    async fn sigterm_releases_only_its_connection() {
+        exercise(15).await;
+    }
+
+    #[tokio::test]
+    async fn sigkill_releases_only_its_connection() {
+        exercise(9).await;
+    }
+}
